@@ -77,7 +77,13 @@ export function wireRoller(root, { asName = () => S.me?.char_name || '', onRolle
     onRolled?.(r);
     return r;
   };
-  act($('#droll', root), () => doRoll(ex.value, $('#dlabel', root).value));
+  // A successful roll clears the box, the label and advantage, ready for the next roll. Who-sees-it stays.
+  act($('#droll', root), async () => {
+    const r = await doRoll(ex.value, $('#dlabel', root).value);
+    if (!r) return;
+    ex.value = ''; $('#dlabel', root).value = '';
+    mode = 'normal'; $$('[data-mode]', root).forEach(x => { const on = x.dataset.mode === 'normal'; x.classList.toggle('on', on); x.setAttribute('aria-checked', on); });
+  });
   ex.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); $('#droll', root).click(); } };
   root.addEventListener('click', e => { const b = e.target.closest('[data-q]'); if (!b || b.disabled) return; b.disabled = true; doRoll(b.dataset.q, b.dataset.l).catch(fail).finally(() => b.disabled = false); });
   return doRoll;
