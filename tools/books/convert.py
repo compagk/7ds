@@ -159,9 +159,19 @@ class Page:
         # Group pairs that share a left edge and a definition column.
         groups = {}
         for L, R in pairs:
+            # Three or more columns are a real table for find_tables, not a term list.
+            if any(o is not L and o is not R and abs(o['y0'] - L['y0']) < 2.5 and (o['x1'] <= L['x0'] + 2 or o['x0'] >= R['x1'] - 2) for o in lines): continue
             groups.setdefault(round(L['x0'] / 4), []).append((L, R))
-        used, out = set(), []
+        split = []
         for g in groups.values():
+            g.sort(key=lambda p: p[1]['x0'])
+            cur = [g[0]]
+            for p in g[1:]:
+                if p[1]['x0'] - cur[-1][1]['x0'] > 30: split.append(cur); cur = [p]
+                else: cur.append(p)
+            split.append(cur)
+        used, out = set(), []
+        for g in split:
             g.sort(key=lambda p: p[0]['y0'])
             if len({round(L['y0']) for L, _ in g}) < 3: continue
             if max(R['x0'] for _, R in g) - min(R['x0'] for _, R in g) > 40: continue

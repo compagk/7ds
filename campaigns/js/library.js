@@ -70,7 +70,7 @@ export async function page(m, parts, cid) {
 // The book's own first heading usually repeats the section title shown above it.
 function dropTitle(html, title) {
   const norm = t => t.toLowerCase().replace(/[^a-z0-9]+/g, '');
-  return html.replace(/^(<section[^>]*>)?<h2>([^<]*)<\/h2>/, (all, sec, h) => norm(h.replace(/&amp;/g, '&')) === norm(title) ? (sec || '') : all);
+  return html.replace(/^(<section[^>]*>)?((?:<figure>.*?<\/figure>\s*)?(?:<p class="label">[^<]*<\/p>\s*)?)<h2>([^<]*)<\/h2>/, (all, sec, pre, h) => norm(h.replace(/&amp;/g, '&')) === norm(title) ? (sec || '') + pre : all);
 }
 
 // Used by the adventure guide to show a scene's book text with working links and images.
