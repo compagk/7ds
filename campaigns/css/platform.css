@@ -345,3 +345,10 @@ details.x>div{padding:0 12px 12px}
 .vtt.previewing .vtok{cursor:default}
 @media(max-width:1200px){.vtt,.vtt.player{grid-template-columns:1fr;height:auto}.vtt-stage{height:75vh}.vtt-chat{height:60vh}.vtt-side{max-height:none}}
 #vfogshape[hidden],.vbsize[hidden]{display:none}
+
+/* 3D dice overlay */
+.dice3d{position:fixed;inset:0;width:100vw;height:100vh;pointer-events:none;z-index:9000;display:none}
+.dice3d.show{display:block}
+.dice3d-total{position:fixed;left:50%;transform:translate(-50%,8px);z-index:9001;pointer-events:none;display:flex;align-items:baseline;gap:10px;background:rgba(15,51,71,.92);color:#f6ecd3;padding:6px 16px;border-radius:999px;box-shadow:0 6px 24px rgba(0,0,0,.35);opacity:0;transition:opacity .25s,transform .25s;max-width:90vw;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dice3d-total.show{opacity:1;transform:translate(-50%,0)}
+.dice3d-total b{font:700 28px Cinzel,Georgia,serif;color:#e0b24f}

@@ -53,6 +53,7 @@ export function rollerPanel({ compact = false } = {}) {
    <div class="row" style="margin-top:8px"><div class="seg" role="radiogroup" aria-label="Advantage">${[['normal', 'Normal'], ['advantage', 'Advantage'], ['disadvantage', 'Disadvantage']].map(([k, l]) => `<button type="button" data-mode="${k}" class="${k === 'normal' ? 'on' : ''}" role="radio" aria-checked="${k === 'normal'}">${l}</button>`).join('')}</div></div>
    <div class="row" style="margin-top:8px"><label class="fld" style="margin:0;flex:1"><span>Who sees it</span><select id="dvis">${Object.entries(VIS).map(([k, [l, d]]) => `<option value="${k}" ${k === savedVis ? 'selected' : ''}>${l}: ${d}</option>`).join('')}</select></label></div>
    <div id="dwho" class="pill-list" style="margin-top:6px" ${savedVis === 'whisper' ? '' : 'hidden'}>${others.map(p => `<label class="check" style="margin:0 8px 0 0"><input type="checkbox" value="${p.user_id}"> ${esc(p.char_name || p.display_name)}${p.role === 'gm' ? ' (DM)' : ''}</label>`).join('') || '<span class="note">Nobody else is in the campaign yet.</span>'}</div>
+   <label class="check" style="margin-top:8px"><input type="checkbox" id="d3d" ${localStorage.getItem('7ds-dice3d') === 'off' ? '' : 'checked'}> 🎲 Show 3D dice when rolling</label>
    ${compact ? '' : '<p class="note">Public rolls appear in the Dice rolls channel with every die shown. Rolls are made on the server and cannot be changed afterwards.</p>'}
   </div>`;
 }
@@ -69,12 +70,14 @@ export function wireRoller(root, { asName = () => S.me?.char_name || '', onRolle
   });
   $$('[data-mode]', root).forEach(b => b.onclick = () => { mode = b.dataset.mode; $$('[data-mode]', root).forEach(x => { x.classList.toggle('on', x === b); x.setAttribute('aria-checked', x === b); }); });
   const vis = $('#dvis', root);
+  const d3 = $('#d3d', root); if (d3) d3.onchange = () => localStorage.setItem('7ds-dice3d', d3.checked ? 'on' : 'off');
   vis.onchange = () => { $('#dwho', root).hidden = vis.value !== 'whisper'; localStorage.setItem('7ds-roll-vis-' + S.camp.id, vis.value); };
   const doRoll = async (expr, label) => {
     expr = (expr || '').trim(); if (!expr) { toast('Type dice to roll, like 1d20+3.', { err: true }); return; }
     const who = $$('#dwho input:checked', root).map(i => i.value);
     const r = await q(sb.rpc('roll_dice', { p_campaign: S.camp.id, p_expression: expr, p_label: label || '', p_visibility: vis.value, p_whisper_to: who, p_as_name: asName(), p_mode: /(^|\+)1?d20(?!\d)/.test(expr) ? mode : 'normal' }));
     onRolled?.(r);
+    import('./dice3d.js').then(d => d.showDice(r, { mine: true })).catch(() => {});
     return r;
   };
   // A successful roll clears the box, the label and advantage, ready for the next roll. Who-sees-it stays.
