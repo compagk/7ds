@@ -22,7 +22,9 @@ export async function open3d(wrap, ctx) {
   const camera = new T.PerspectiveCamera(42, 1, 0.5, 6000);
   scene.add(new T.HemisphereLight(0xfff3dc, 0x1c2b38, 1.6));
   const sun = new T.DirectionalLight(0xffffff, 2.2); sun.position.set(-60, 140, 80); sun.castShadow = true;
-  sun.shadow.mapSize.set(2048, 2048); Object.assign(sun.shadow.camera, { left: -90, right: 90, top: 90, bottom: -90, far: 400 }); scene.add(sun, sun.target);
+  sun.shadow.mapSize.set(2048, 2048); Object.assign(sun.shadow.camera, { left: -90, right: 90, top: 90, bottom: -90, far: 400 });
+  sun.shadow.normalBias = 0.1; // without it, models shadow themselves in rings and stripes
+  scene.add(sun, sun.target);
   const controls = new T.OrbitControls(camera, renderer.domElement);
   controls.maxPolarAngle = Math.PI / 2 - 0.04; controls.minDistance = 5; controls.maxDistance = 600; controls.screenSpacePanning = false;
 
