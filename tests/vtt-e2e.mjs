@@ -68,6 +68,8 @@ await step('the DM loads the book handouts, GM only', async () => {
   const n = await gm.locator('[data-hs]').count(); if (n < 100) throw new Error('only ' + n + ' handouts');
   await gm.waitForTimeout(2500); await shot(gm, 'vtt-01-handouts');
   await gm.click('#hbook'); await gm.click('[data-hx=dawning-sea]'); await gm.waitForSelector('text=already here');
+  const pages = await gm.$$eval('.card .prose', els => els.map(e => +((/page (\d+)/.exec(e.textContent) || [])[1] || 0)).filter(Boolean));
+  if (pages.some((p, i) => i && p < pages[i - 1])) throw new Error('handouts not in book order: ' + pages.join(','));
   await mara.goto(`${BASE}/campaigns/#/c/${cid}/handouts`); await mara.waitForTimeout(1500);
   if (await mara.locator('[data-file]').count()) throw new Error('player sees GM-only handouts');
 });
@@ -75,6 +77,10 @@ await step('the DM makes a board from a book player map and puts it on the table
   await gm.goto(`${BASE}/campaigns/#/c/${cid}/table`); await gm.waitForSelector('#nb');
   await gm.click('#nb'); await gm.fill('#bf input[name=name]', 'Harbor'); await gm.fill('#bf input[name=grid]', '20'); await gm.click('#bf button.primary');
   await gm.waitForSelector('#vmap'); await gm.waitForFunction(() => document.querySelector('#vmap').naturalWidth > 0, null, { timeout: 15000 });
+  await gm.click('#bedit'); await gm.waitForSelector('#bf select[name=book]');
+  const opts = await gm.$$eval('#bf select[name=book] option', o => o.map(x => +x.value.match(/(\d{4})\.jpg$/)[1]));
+  if (opts.some((p, i) => i && p < opts[i - 1])) throw new Error('book maps not in book order: ' + opts.join(','));
+  await gm.click('#bcancel');
   await gm.click('#ont'); await gm.waitForSelector('text=On the table: players see this');
   await gm.click('[data-tab=tokens]'); await gm.click('#tparty'); await gm.waitForSelector('.vtok[aria-label="Mara"]');
   await gm.click('#tnew'); await gm.fill('#tf input[name=label]', 'Sea wolf'); await gm.click('#tf button.primary'); await gm.waitForSelector('.vtok.hid[aria-label="Sea wolf"]');
