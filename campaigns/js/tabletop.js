@@ -23,7 +23,7 @@ export async function tablePage(m) {
      <div id="vpanel"></div></aside>` : ''}
    <section class="vtt-stage" aria-label="Map">
      <div class="vtt-bar"><b id="vtitle">The table</b><span id="vlive"></span><span class="spacer"></span>
-       ${gm ? `<div class="seg" role="group" aria-label="Tool"><button data-tool="move" class="on" title="Move tokens">✋ Move</button><button data-tool="reveal" title="Drag to reveal part of the map">☀ Reveal</button><button data-tool="cover" title="Drag to hide part of the map again">☁ Hide</button><button data-tool="ping" title="Click to point something out">📍 Ping</button><button data-tool="crop" title="Drag a box: players see only that part of the map">✂️ Crop view</button></div>`
+       ${gm ? `<div class="seg" role="group" aria-label="Tool"><button data-tool="move" class="on" title="Move tokens">✋ Move</button><button data-tool="reveal" title="Drag to reveal part of the map">☀ Reveal</button><button data-tool="cover" title="Drag to hide part of the map again">☁ Hide</button><button data-tool="ping" title="Click to point something out">📍 Ping</button><button data-tool="crop" title="Drag a box: players see only that part of the map">✂️ Crop view</button></div><span class="seg" id="vfogshape" hidden role="group" aria-label="Fog shape"><button data-shape="box" class="on" title="Drag a box">▭ Box</button><button data-shape="brush" title="Paint freely, like an eraser (Reveal) or a brush (Hide)">🖌 Brush</button><label class="vbsize" title="Brush size"><span class="sr">Brush size</span><input type="range" id="vbsize" min="1" max="20" value="4" aria-label="Brush size"></label></span>`
          : `<button class="small" data-tool="ping" title="Click the map to point something out">📍 Ping</button>${!gm ? `<a class="btn small" href="${route('home')}">‹ Leave</a>` : ''}`}
        ${gm ? '<button class="small" id="vrot" hidden title="Turn the map a quarter turn clockwise for everyone (fog, crop and tokens turn with it)">↻ Rotate</button><button class="small" id="vwhole" hidden title="Switch between the cropped part and the whole map">🗺 Whole map</button><button class="small" id="vprev" aria-pressed="false" title="See the map the way players see it">👁 Preview as players</button>' : ''}
        <button class="small" id="zout" aria-label="Zoom out">−</button><button class="small" id="zin" aria-label="Zoom in">+</button></div>
@@ -40,7 +40,13 @@ export async function tablePage(m) {
   wireRoller($('.vtt-chat', m), { onRolled: r => { $('#lastroll', m).innerHTML = rollCard(r); } });
   if (gm) $('#vwhole', m).onclick = () => { st.gmWhole = !st.gmWhole; layout(); };
   if (gm) act($('#vrot', m), rotateBoard);
-  $$('[data-tool]', m).forEach(b => b.onclick = () => { st.tool = st.tool === b.dataset.tool && !gm ? 'move' : b.dataset.tool; if (b.dataset.tool === 'crop' && !st.gmWhole) { st.gmWhole = true; layout(); } $$('[data-tool]', m).forEach(x => x.classList.toggle('on', x.dataset.tool === st.tool)); });
+  $$('[data-tool]', m).forEach(b => b.onclick = () => { st.tool = st.tool === b.dataset.tool && !gm ? 'move' : b.dataset.tool; if (b.dataset.tool === 'crop' && !st.gmWhole) { st.gmWhole = true; layout(); } $$('[data-tool]', m).forEach(x => x.classList.toggle('on', x.dataset.tool === st.tool)); fogBar(); });
+  if (gm) {
+    st.fogShape = localStorage.getItem('7ds-vtt-fogshape') === 'brush' ? 'brush' : 'box';
+    $('#vbsize', m).value = +localStorage.getItem('7ds-vtt-brush') || 4;
+    $$('[data-shape]', m).forEach(b => b.onclick = () => { st.fogShape = b.dataset.shape; localStorage.setItem('7ds-vtt-fogshape', st.fogShape); fogBar(); });
+    $('#vbsize', m).oninput = e => localStorage.setItem('7ds-vtt-brush', e.target.value);
+  }
   if (gm) $('#vprev', m).onclick = () => { st.preview = !st.preview; const b = $('#vprev', m); b.setAttribute('aria-pressed', st.preview); b.classList.toggle('primary', st.preview); m.querySelector('.vtt').classList.toggle('previewing', st.preview); draw(); };
   act($('#zin', m), () => { st.zoom = Math.min(4, st.zoom * 1.25); layout(); });
   act($('#zout', m), () => { st.zoom = Math.max(0.4, st.zoom / 1.25); layout(); });
@@ -112,11 +118,12 @@ function draw() {
   else $('#vlive', st.m).innerHTML = st.gm ? (b ? (onTable ? '<span class="tag ok">On the table: players see this</span>' : '<span class="tag gm">Only you can see this board</span>') : '') : (b ? '<span class="tag ok">Live</span>' : '');
   if (!b) { board.innerHTML = `<div class="empty" style="margin:40px">${st.gm ? 'Create a board from the Boards tab: pick one of the book\'s player maps, a handout or your own picture.' : 'Waiting for the Dungeon Master to put a map on the table.'}</div>`; board.style.width = ''; board.style.height = ''; return; }
   board.innerHTML = `<div id="vin">${st.mapUrl ? `<img id="vmap" src="${esc(st.mapUrl)}" alt="${esc(b.name)}" draggable="false">` : '<div id="vmap" class="vtt-blank"></div>'}
-    <canvas id="vgrid" aria-hidden="true"></canvas><canvas id="vfog" aria-hidden="true"></canvas><div id="vtokens"></div><div id="vcropline" hidden><span>Players' view</span></div><div id="vsel" hidden></div></div>`;
+    <canvas id="vgrid" aria-hidden="true"></canvas><canvas id="vfog" aria-hidden="true"></canvas><div id="vtokens"></div><div id="vcropline" hidden><span>Players' view</span></div><div id="vsel" hidden></div><div id="vbcur" hidden></div></div>`;
   const img = $('#vmap', board);
   if (img.tagName === 'IMG' && !img.complete) img.onload = layout;
   layout();
   wireBoard();
+  fogBar();
 }
 
 // The part of the map players see: the board's crop, or all of it. The DM sees all of it unless previewing.
@@ -184,15 +191,36 @@ function drawGrid() {
   g.stroke();
 }
 
+// Reveal and Hide work with a dragged box or a free brush. The box/brush choice shows only with them.
+function fogBar() {
+  const bar = $('#vfogshape', st.m); if (!bar) return;
+  bar.hidden = !(st.tool === 'reveal' || st.tool === 'cover');
+  $$('[data-shape]', bar).forEach(x => x.classList.toggle('on', x.dataset.shape === st.fogShape));
+  $('.vbsize', bar).hidden = st.fogShape !== 'brush';
+  const board = $('#vboard', st.m); if (board) board.classList.toggle('brushing', !bar.hidden && st.fogShape === 'brush');
+}
+// Brush radius, as a fraction of sqrt(map width x map height), so it stays the same when the map turns.
+const brushR = () => (+$('#vbsize', st.m)?.value || 4) / 200;
+
+// Fog shapes: a box {x,y,w,h} or a brush stroke {p:[x0,y0,x1,y1,...], r}; c = paints fog back on.
+function fogShape(g, r, W, H) {
+  if (r.p) {
+    const p = r.p; g.lineWidth = 2 * r.r * Math.sqrt(W * H); g.lineCap = g.lineJoin = 'round';
+    g.beginPath(); g.moveTo(p[0] * W, p[1] * H);
+    if (p.length < 4) g.lineTo(p[0] * W + 0.01, p[1] * H); else for (let i = 2; i + 1 < p.length; i += 2) g.lineTo(p[i] * W, p[i + 1] * H);
+    g.stroke();
+  } else g.fillRect(r.x * W, r.y * H, r.w * W, r.h * H);
+}
+
 function drawFog() {
   const c = $('#vfog', st.m); if (!c) return; const g = c.getContext('2d'); g.clearRect(0, 0, c.width, c.height);
   if (!st.board.fog) return;
   g.globalCompositeOperation = 'source-over'; g.fillStyle = dmView() ? 'rgba(10,20,30,.55)' : '#0b1620'; g.fillRect(0, 0, c.width, c.height);
-  for (const r of st.board.reveals || []) {
-    g.globalCompositeOperation = r.c ? 'source-over' : 'destination-out';
-    g.fillStyle = dmView() ? 'rgba(10,20,30,.55)' : '#0b1620';
-    if (r.c) g.clearRect(r.x * c.width, r.y * c.height, r.w * c.width, r.h * c.height);
-    g.fillRect(r.x * c.width, r.y * c.height, r.w * c.width, r.h * c.height);
+  const fog = dmView() ? 'rgba(10,20,30,.55)' : '#0b1620';
+  for (const r of [...(st.board.reveals || []), ...(st.stroke ? [st.stroke] : [])]) {
+    // Clear first, then paint fog back, so overlapping see-through fog doesn't get darker for the DM.
+    g.globalCompositeOperation = 'destination-out'; g.fillStyle = g.strokeStyle = '#000'; fogShape(g, r, c.width, c.height);
+    if (r.c) { g.globalCompositeOperation = 'source-over'; g.fillStyle = g.strokeStyle = fog; fogShape(g, r, c.width, c.height); }
   }
   g.globalCompositeOperation = 'source-over';
 }
@@ -208,6 +236,7 @@ const initials = n => String(n).split(/\s+/).map(x => x[0]).join('').slice(0, 3)
 // ------------------------------------------------------------------ interaction
 function wireBoard() {
   const board = $('#vboard', st.m), inner = $('#vin', board);
+  if (st.gm) { board.onpointermove = brushCursor; board.onpointerleave = () => { const c = $('#vbcur', board); if (c) c.hidden = true; }; }
   const pos = e => { const r = inner.getBoundingClientRect(); return { x: Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)), y: Math.max(0, Math.min(1, (e.clientY - r.top) / r.height)) }; };
   board.onpointerdown = e => {
     if (e.button !== 0) return;
@@ -222,10 +251,21 @@ function wireBoard() {
       st.drag = { id: t.id, sent: 0, moved: false };
       board.onpointermove = ev => { const q2 = pos(ev); t.x = q2.x; t.y = q2.y; st.drag.moved = true; drawTokens();
         if (Date.now() - st.drag.sent > 120) { st.drag.sent = Date.now(); st.rt?.send({ type: 'broadcast', event: 'drag', payload: { id: t.id, x: t.x, y: t.y } }); } };
-      board.onpointerup = async () => { board.onpointermove = board.onpointerup = null; const moved = st.drag.moved; st.drag = null;
+      board.onpointerup = async () => { board.onpointermove = st.gm ? brushCursor : null; board.onpointerup = null; const moved = st.drag.moved; st.drag = null;
         if (!moved) { if (st.gm) tokenDialog(t); return; }
         const sn = snap(t); t.x = sn.x; t.y = sn.y; drawTokens();
         try { if (st.gm) await q(sb.from('vtt_tokens').update({ x: t.x, y: t.y }).eq('id', t.id)); else await q(sb.rpc('vtt_move', { p_token: t.id, p_x: t.x, p_y: t.y })); } catch (x) { fail(x); reload(); } };
+      return;
+    }
+    if (st.gm && (st.tool === 'reveal' || st.tool === 'cover') && st.fogShape === 'brush') {
+      e.preventDefault(); board.setPointerCapture(e.pointerId);
+      const { w, h } = mapSize(), k = Math.sqrt(w * h), r = brushR(), r4 = v => Math.round(v * 1e4) / 1e4;
+      st.stroke = { p: [r4(p.x), r4(p.y)], r: r4(r), ...(st.tool === 'cover' ? { c: true } : {}) };
+      let last = p; drawFog();
+      board.onpointermove = ev => { const q2 = pos(ev); brushCursor(ev);
+        if (Math.hypot((q2.x - last.x) * w, (q2.y - last.y) * h) < Math.max(2, r * k / 3)) return;
+        last = q2; st.stroke.p.push(r4(q2.x), r4(q2.y)); drawFog(); };
+      board.onpointerup = () => { board.onpointermove = brushCursor; board.onpointerup = null; const sk = st.stroke; st.stroke = null; saveFog(sk); };
       return;
     }
     if (st.gm && (st.tool === 'reveal' || st.tool === 'cover' || st.tool === 'crop')) {
@@ -235,7 +275,7 @@ function wireBoard() {
       const show = () => { const { w, h } = mapSize(); Object.assign(sel.style, { left: Math.min(a.x, b.x) * w + 'px', top: Math.min(a.y, b.y) * h + 'px', width: Math.abs(a.x - b.x) * w + 'px', height: Math.abs(a.y - b.y) * h + 'px' }); sel.className = st.tool; };
       show();
       board.onpointermove = ev => { b = pos(ev); show(); };
-      board.onpointerup = async () => { board.onpointermove = board.onpointerup = null; sel.hidden = true;
+      board.onpointerup = async () => { board.onpointermove = st.gm ? brushCursor : null; board.onpointerup = null; sel.hidden = true;
         const r = { x: Math.min(a.x, b.x), y: Math.min(a.y, b.y), w: Math.abs(a.x - b.x), h: Math.abs(a.y - b.y) };
         if (r.w < 0.005 || r.h < 0.005) return;
         if (st.tool === 'crop') {
@@ -245,11 +285,29 @@ function wireBoard() {
           return;
         }
         if (st.tool === 'cover') r.c = true;
-        const reveals = [...(st.board.reveals || []), r].slice(-300);
-        st.board.reveals = reveals; drawFog();
-        try { await q(sb.from('vtt_boards').update({ reveals, fog: true }).eq('id', st.board.id)); st.board.fog = true; } catch (x) { fail(x); } };
+        saveFog(r); };
     }
   };
+}
+
+// The brush outline under the DM's pointer.
+function brushCursor(e) {
+  const cur = $('#vbcur', st.m); if (!cur) return;
+  const on = st.gm && !st.preview && (st.tool === 'reveal' || st.tool === 'cover') && st.fogShape === 'brush';
+  cur.hidden = !on; if (!on) return;
+  const inner = $('#vin', st.m).getBoundingClientRect(), { w, h } = mapSize(), d = 2 * brushR() * Math.sqrt(w * h);
+  Object.assign(cur.style, { width: d + 'px', height: d + 'px', left: e.clientX - inner.left - d / 2 + 'px', top: e.clientY - inner.top - d / 2 + 'px' });
+  cur.className = st.tool;
+}
+
+// Adds a fog shape and saves. Anything before the last full-map "reveal all" no longer shows, so it is dropped.
+async function saveFog(shape) {
+  let reveals = [...(st.board.reveals || []), shape];
+  const full = reveals.findLastIndex(r => !r.p && r.x <= 0 && r.y <= 0 && r.w >= 1 && r.h >= 1);
+  if (full > 0) reveals = reveals.slice(full);
+  reveals = reveals.slice(-600);
+  st.board.reveals = reveals; drawFog();
+  try { await q(sb.from('vtt_boards').update({ reveals, fog: true }).eq('id', st.board.id)); st.board.fog = true; } catch (x) { fail(x); }
 }
 
 function snap(t) {
@@ -395,7 +453,7 @@ function boardsPanel(el) {
       <p class="note" style="margin:6px 0 0">${st.board.crop ? 'The map is cropped: everyone sees just that part, blown up. 🗺 Whole map (above the map) shows you all of it.' : 'Players see the whole map. Use ✂️ Crop view to show them just part of it.'}</p>
       ${st.board.crop ? '<button class="small" id="cropclear" style="width:100%">Remove the crop (everyone sees the whole map)</button>' : ''}
       <div class="row" style="margin-top:6px"><button class="small" id="bedit">Rename or change map</button><button class="small danger" id="bdel">Delete</button></div>
-      <p class="note">Use ☀ Reveal and ☁ Hide above the map to drag areas open or closed. Alt-click (or 📍) pings a spot for everyone.</p></div>` : ''}`;
+      <p class="note">Use ☀ Reveal and ☁ Hide above the map to open or close areas: drag a ▭ Box, or pick 🖌 Brush to paint like an eraser (Reveal) or paint fog back on (Hide). Alt-click (or 📍) pings a spot for everyone.</p></div>` : ''}`;
   act($('#nb', el), () => boardDialog());
   $$('[data-b]', el).forEach(a => a.onclick = async e => { e.preventDefault(); st.editId = a.dataset.b; st.gmWhole = false; await reload(); boardsPanel(el); });
   if (!st.board) return;
