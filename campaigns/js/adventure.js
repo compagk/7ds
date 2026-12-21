@@ -3,7 +3,7 @@ import { sb, S, $, $$, esc, q, toast, fail, act, dialog, closeDialog, route, fmt
 import { enhanceBook } from './library.js';
 import { createEncounter } from './combat.js';
 import { rewardDialog, loadSheets } from './party.js';
-import { handoutDialog, codexDialog, loadBookCodex } from './records.js';
+import { handoutDialog, codexDialog, loadBookCodex, loadBookHandouts } from './records.js';
 
 const KIDS = { adventure: 'chapter', chapter: 'location', location: 'scene', scene: null };
 const ICON = { open: '○', in_progress: '◐', completed: '●', skipped: '⤼' };
@@ -73,7 +73,8 @@ async function importDialog(m) {
     if (cache?.nodes?.length && !await confirmBox('This adds a second copy alongside what is already in the guide.', 'Load anyway')) return;
     const n = await q(sb.rpc('import_adventure', { p_campaign: S.camp.id, p_doc: b.dataset.imp }));
     const c = await loadBookCodex(b.dataset.imp).catch(e => { fail(e); return 0; });
-    closeDialog(); toast(`Loaded ${n} parts of the adventure${c ? ` and ${c} quests, people and places (GM only until you share them)` : ''}.`); guidePage(m);
+    const h = await loadBookHandouts(b.dataset.imp).catch(e => { fail(e); return 0; });
+    closeDialog(); toast(`Loaded ${n} parts of the adventure${c ? `, ${c} quests, people and places` : ''}${h ? ` and ${h} handouts and maps` : ''}. Everything stays GM only until you share it.`); guidePage(m);
   }));
 }
 
