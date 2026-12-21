@@ -47,7 +47,7 @@ if (!SKIP) await step('admin installs the bundles', async () => {
   await admin.click('#install');
   await admin.waitForFunction(n => (document.querySelector('#log')?.textContent.match(/: done/g) || []).length >= n, files.length, { timeout: 180000 });
 });
-if (!SKIP) await step('admin uploads the images', async () => {
+if (!SKIP && !process.env.SKIP_IMAGES) await step('admin uploads the images', async () => {
   await admin.waitForSelector('#imgs');
   await admin.setInputFiles('#imgs', `${LIB}/images`);
   await admin.click('#upimgs');
@@ -104,6 +104,14 @@ await step('the DM loads The Dawning Sea into the guide', async () => {
   await gm.waitForFunction(() => [...document.querySelectorAll('#main figure img')].length > 0 && [...document.querySelectorAll('#main figure img')].every(i => i.complete && i.naturalWidth > 0), null, { timeout: 20000 });
   await gm.click('#booktext summary'); await gm.waitForTimeout(1500);
   await shot(gm, 'lib-06-guide-scene', true);
+});
+await step('the adventure filled the quests, NPCs and places, GM only', async () => {
+  await gm.goto(`${BASE}/campaigns/#/c/${cid}/quests`); await gm.waitForSelector('.list li');
+  if ((await gm.locator('.list li').count()) < 10) throw new Error('quests missing');
+  await shot(gm, 'lib-07-quests');
+  await gm.goto(`${BASE}/campaigns/#/c/${cid}/codex/npc`); await gm.waitForSelector('.list li');
+  if ((await gm.locator('.list li').count()) < 20) throw new Error('NPCs missing');
+  await gm.click('#frombook'); await gm.click('[data-cx=dawning-sea]'); await gm.waitForSelector('text=already here');
 });
 await step('the DM reveals a player map', async () => {
   const b = gm.locator('[data-reveal]').first();

@@ -34,6 +34,7 @@ export async function page(m) {
       for (let i = 0; i < (b.adventure || []).length; i += 40) { await q(sb.rpc('admin_library_adventure', { p_doc: b.doc.doc, p_rows: b.adventure.slice(i, i + 40) })); log(`  adventure ${Math.min(i + 40, b.adventure.length)} / ${b.adventure.length}`); }
       log(`${b.doc.title}: done`);
     }
+    (await import('./library.js')).resetLibraryCache();
     toast('Library installed.'); setTimeout(() => page(m), 800);
   });
   act($('#upimgs'), async () => {

@@ -7,12 +7,18 @@ const QUICK = {
   'adventure-book': ['At the table', 'Session navigator', 'Quick rules', 'Combat profiles', 'Encounter support', 'Shops and rumors'],
   'godshard-reference': []
 };
-let docs = null; const toc = new Map();
+// The book list and tables of contents are cached briefly; an empty list is never cached, so books
+// installed while the site is open show up without a reload.
+let docs = null, docsAt = 0; const toc = new Map();
+export function resetLibraryCache() { docs = null; toc.clear(); }
 const link = (cid, ...p) => (cid ? `#/c/${cid}/library/` : '#/library/') + p.filter(Boolean).map(encodeURIComponent).join('/');
 
-async function loadDocs() { if (!docs) docs = await q(sb.from('library_docs').select('doc,title,kind,audience,summary,pdf_path,sort').order('sort')); return docs; }
+async function loadDocs() {
+  if (!docs || !docs.length || Date.now() - docsAt > 5 * 60e3) { docs = await q(sb.from('library_docs').select('doc,title,kind,audience,summary,pdf_path,sort').order('sort')); docsAt = Date.now(); toc.clear(); }
+  return docs;
+}
 async function loadToc(doc) {
-  if (!toc.has(doc)) toc.set(doc, await q(sb.from('library_sections').select('id,ord,level,title,page,pages').eq('doc', doc).order('ord')));
+  if (!toc.get(doc)?.length) toc.set(doc, await q(sb.from('library_sections').select('id,ord,level,title,page,pages').eq('doc', doc).order('ord')));
   return toc.get(doc);
 }
 
