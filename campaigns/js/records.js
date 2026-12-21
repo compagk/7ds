@@ -181,9 +181,11 @@ function journalDialog(r, done) {
 }
 
 // ---------------------------------------------------------------- handouts
+// Book handouts in the order of the book; ones you made yourself come after, newest first.
+const inBookOrder = async rows => { try { return (await import('./booksort.js')).bookSort(rows); } catch { return rows; } };
 export async function handoutsPage(m, focus) {
   const gm = isGM();
-  const rows = await q(sb.from('handouts').select('*').eq('campaign_id', S.camp.id).order('created_at', { ascending: false }));
+  const rows = await inBookOrder(await q(sb.from('handouts').select('*').eq('campaign_id', S.camp.id).order('created_at', { ascending: false })));
   m.innerHTML = `<div class="pagehead"><div><h1>${gm ? 'Handouts & maps' : 'Shared handouts'}</h1><p>${gm ? 'Upload letters, maps and pictures. Players only see what you reveal, and the files themselves stay locked until then.' : 'Letters, maps and pictures your Dungeon Master has shared.'}</p></div>${gm ? '<div class="row"><button id="hbook">📚 Load from the book</button><button class="primary" id="nh">➕ New handout</button></div>' : ''}</div>
    ${rows.length ? `<div class="cards">${rows.map(h => `<article class="card" id="h-${h.id}" ${h.id === focus ? 'style="border-color:var(--brass);border-width:2px"' : ''}><div class="row"><h3 style="margin:0">${esc(h.title)}</h3><span class="tag">${h.kind}</span>${gm ? audTag(h) : ''}</div>
      ${h.file_path ? (/\.pdf$/i.test(h.file_path) ? `<p><a class="btn" data-file="${esc(h.file_path)}" target="_blank" rel="noopener">📄 Open PDF</a></p>` : `<a data-file="${esc(h.file_path)}" target="_blank" rel="noopener"><img data-file="${esc(h.file_path)}" alt="${esc(h.title)}" style="width:100%;max-height:420px;object-fit:contain;border-radius:8px;margin-top:8px;background:var(--paper2)"></a>`) : ''}
