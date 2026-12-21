@@ -662,7 +662,7 @@ function modelsPanel(el) {
       if (magic !== 'glTF') throw new Error('That file is not a .glb model.');
       const btn = $('button', f); btn.disabled = true; btn.textContent = 'Uploading…';
       const path = `${S.camp.id}/gm/models-${Date.now().toString(36)}-${crypto.randomUUID().slice(0, 8)}.glb`;
-      await q(sb.storage.from('files').upload(path, file, { contentType: 'model/gltf-binary', upsert: false }));
+      await q(sb.storage.from('files').upload(path, new Blob([file], { type: 'model/gltf-binary' }), { contentType: 'model/gltf-binary', upsert: false }));
       await q(sb.from('vtt_models').insert({ campaign_id: S.camp.id, name: (f.name.value.trim() || file.name.replace(/\.glb$/i, '')).slice(0, 120), path, bytes: file.size }));
       toast('Model added.'); await reload(); modelsPanel(el);
     } catch (x) { fail(x); const btn = $('button', f); btn.disabled = false; btn.textContent = '⬆ Upload'; }

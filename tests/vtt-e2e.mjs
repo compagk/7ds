@@ -293,7 +293,7 @@ await step('the DM rotates the board and fog, tokens and players turn with it', 
 });
 await step('the DM uploads a 3D model; players can only load it once it is in play', async () => {
   await gm.click('[data-tab=models]');
-  await gm.setInputFiles('#mup input[type=file]', { name: 'tower.glb', mimeType: 'model/gltf-binary', buffer: glbBox(3) });
+  await gm.setInputFiles('#mup input[type=file]', { name: 'tower.glb', mimeType: 'application/octet-stream', buffer: glbBox(3) });
   await gm.fill('#mup input[name=name]', 'Tower'); await gm.click('#mup button');
   await gm.waitForSelector('[data-place]');
   const path = psql(`select path from vtt_models where campaign_id = '${cid}'`);
