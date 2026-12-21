@@ -143,6 +143,26 @@ await step('the DM shows a handout and it pops up for players', async () => {
   await shot(mara, 'vtt-04-spotlight'); await mara.click('#vvclose');
   if (!(await mara.locator('#vview').isHidden())) throw new Error('viewer did not close');
 });
+await step('the DM crops a handout and players see only that part', async () => {
+  await gm.waitForSelector('#vview .vcrop img'); await gm.waitForFunction(() => document.querySelector('#vview .vcrop img').naturalWidth > 0);
+  await gm.click('#vvcrop');
+  const b = await gm.locator('#vview .vcrop').boundingBox();
+  await gm.mouse.move(b.x + b.width * .25, b.y + b.height * .3); await gm.mouse.down(); await gm.mouse.move(b.x + b.width * .75, b.y + b.height * .6, { steps: 5 }); await gm.mouse.up();
+  await gm.click('#vvshow'); await gm.waitForSelector('#vvwhole');
+  await mara.waitForFunction(() => { const i = document.querySelector('#vview .vcrop img'); return i && parseFloat(i.style.left) < -10 && parseFloat(i.style.top) < -10; }, null, { timeout: 8000 });
+  const r = await mara.evaluate(() => { const c = document.querySelector('#vview .vcrop').getBoundingClientRect(); return c.width / c.height; });
+  if (Math.abs(r - (0.5 * 980) / (0.3 * 1268)) > 0.25 && Math.abs(r - (0.5 * 1163) / (0.3 * 1505)) > 0.25 && Math.abs(r - (0.5 * 1800) / (0.3 * 1391)) > 0.25) throw new Error('crop shape off: ' + r);
+  await shot(mara, 'vtt-07-crop'); await shot(gm, 'vtt-08-gm-crop');
+  // a player can't crop or show anything
+  const token = await mara.evaluate(() => JSON.parse(localStorage.getItem('sb-127-auth-token')));
+  const { createClient } = await import('@supabase/supabase-js');
+  const sb = createClient(CFG.url, CFG.key, { auth: { persistSession: false } }); await sb.auth.setSession({ access_token: token.access_token, refresh_token: token.refresh_token });
+  const st = await sb.from('vtt_state').select('spotlight,spotlight_crop').single(); if (st.error) throw st.error;
+  const r2 = await sb.rpc('vtt_spotlight_crop', { p_campaign: cid, p_handout: st.data.spotlight, p_crop: { x: 0, y: 0, w: 1, h: 1 } });
+  if (!r2.error) throw new Error('player could crop');
+  await gm.click('#vvwhole'); await mara.waitForFunction(() => { const i = document.querySelector('#vview .vcrop img'); return i && Math.abs(parseFloat(i.style.left)) < 1; }, null, { timeout: 8000 });
+  await mara.click('#vvclose');
+});
 await step('players stay on the table: chat links, handouts and sheet open inside it', async () => {
   const url = mara.url();
   await mara.locator('.vtt-chat a:has-text("Open handout")').first().click();
