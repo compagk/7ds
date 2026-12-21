@@ -789,7 +789,7 @@ const start=d=>{if(d&&d.chars&&d.chars.length&&!db.chars.length)db=Object.assign
  const th=location.hash.slice(1);if(TABS.some(t=>t[0]===th))db.tab=th;
  if(PCHAR&&db.chars.some(c=>c.id===PCHAR)){db.cur=PCHAR;db.view=null;}
  if(QS.get('new')==='1'&&db.view!=='build'){db.draft=newDraft();db.view='build';}
- const bc=document.getElementById('bcamp');if(bc){bc.hidden=!window.supabase||window.claude;if(CAMP)bc.href='campaigns/#/c/'+encodeURIComponent(CAMP)+'/character';}
+ const bc=document.getElementById('bcamp');if(bc){bc.hidden=!window.supabase||window.claude;if(CAMP)bc.href='../campaigns/#/c/'+encodeURIComponent(CAMP)+'/character';}
  render();cbtn();};
 window.claude?.hot?.ready?window.claude.hot.ready(start):start(window.claude?.hot?.data);
 }
