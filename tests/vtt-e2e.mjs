@@ -315,6 +315,28 @@ await step('the DM uploads a 3D model; players can only load it once it is in pl
   await gm.selectOption('#tf select[name=model]', { label: 'Tower' }); await gm.click('#tf button.primary');
   await gm.waitForFunction(() => !document.querySelector('#dlg[open]'));
 });
+await step('the DM uploads several models at once; bad files are listed and the rest go in', async () => {
+  const count = () => +psql(`select count(*) from vtt_models where campaign_id = '${cid}'`);
+  const glb = (name, h) => ({ name, mimeType: 'application/octet-stream', buffer: glbBox(h) });
+  const before = count(), batch = [glb('Pier.glb', 1), glb('Crab.GLB', 2), { name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('hello') }, { name: 'Broken.glb', mimeType: '', buffer: Buffer.from('not a model') }, glb('Rock.glb', 4)];
+  await gm.click('[data-tab=models]'); await gm.setInputFiles('#mup input[type=file]', batch);
+  if (await gm.isVisible('#mup input[name=name]')) throw new Error('name box should be hidden for several files');
+  await gm.click('#mup button:text("Upload 5 models")');
+  // Switching tabs while it runs must not stop the upload or paint over the other tab.
+  await gm.click('[data-tab=tokens]'); await gm.waitForSelector('.toast:has-text("3 models added")'); await gm.waitForTimeout(500);
+  if (await gm.locator('#mup').count()) throw new Error('the upload painted over another tab');
+  await gm.click('[data-tab=models]');
+  const skipped = await gm.textContent('#mskips');
+  if (!/notes\.txt: Only \.glb/.test(skipped) || !/Broken\.glb: That file is not a \.glb/.test(skipped)) throw new Error('skipped files not explained: ' + skipped);
+  if (count() !== before + 3) throw new Error('expected 3 new models');
+  const types = psql(`select distinct o.metadata->>'mimetype' from storage.objects o join vtt_models m on m.path = o.name where m.campaign_id = '${cid}'`);
+  if (types !== 'model/gltf-binary') throw new Error('wrong file type in storage: ' + types);
+  await shot(gm, 'vtt-18-gm-many-models'); await gm.click('#mskipsx');
+  // The same files again add nothing twice.
+  await gm.setInputFiles('#mup input[type=file]', [batch[0], batch[1], glb('Buoy.glb', 5)]); await gm.click('#mup button');
+  await gm.waitForSelector('#mskips'); if (count() !== before + 4) throw new Error('a model was added twice');
+  await gm.click('#mskipsx');
+});
 await step('the 3D view shows the board, fog, tokens and scenery for the DM and players', async () => {
   for (const p of [gm, mara]) {
     await p.click('#v3d'); await p.waitForSelector('canvas.v3d-canvas');
