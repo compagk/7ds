@@ -1,0 +1,29 @@
+# Campaign platform: database setup
+
+The site is static (GitHub Pages). Everything that must be private or trusted lives in Supabase:
+row-level security on every table, server-side functions for anything that changes several rows,
+and storage policies for files.
+
+## First-time setup (Supabase dashboard)
+
+1. **SQL Editor**: run the migrations in order. Each is safe to run again.
+   - `migrations/20261220000000_characters.sql` (already live; included for completeness)
+   - `migrations/20261221000000_campaign_platform.sql`
+   - `migrations/20261221010000_library.sql`
+2. **Authentication → URL configuration**: Site URL `https://compagk.github.io/7ds/`, and add
+   `https://compagk.github.io/7ds/**` to the redirect URLs (sign-up confirmation and password reset).
+3. **Make yourself the platform administrator** (SQL Editor, with your own sign-in email):
+   `insert into public.platform_admins (user_id) select id from auth.users where email = 'you@example.com';`
+4. On the site, open **Profile → Open administration** and install the library: the `.json` bundles,
+   then the `images` folder, then the web-sized PDFs (one per book).
+
+## Tests
+
+Against a local stack (`supabase start`, then apply the migrations):
+
+```
+cd tests && npm install
+SB_KEY=<local publishable key> npm test                       # permissions with 2 DMs and 3 players
+SB_KEY=... NODE_PATH=$(npm root -g) node e2e.mjs                # browser walkthrough
+SB_KEY=... LIB=<library-out> NODE_PATH=$(npm root -g) node library-e2e.mjs
+```

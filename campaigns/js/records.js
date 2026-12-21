@@ -1,0 +1,248 @@
+// Quest log and codex, GM notes, journal, handouts and sessions.
+import { sb, S, $, $$, esc, q, toast, fail, act, dialog, closeDialog, on, isGM, route, fmt, ago, when, toLocalInput, uploadFile, hydrateFiles, confirmBox, nameOf } from './core.js';
+
+const KINDS = { quest: ['Quests', 'Quest', '📜'], npc: ['NPCs', 'NPC', '🧑'], faction: ['Factions', 'Faction', '🏴'], location: ['Locations', 'Location', '🏝'], event: ['World events', 'Event', '🌊'], item: ['Important items', 'Item', '💎'], lore: ['Lore', 'Lore', '📚'] };
+const STATUS = { quest: ['active', 'rumor', 'completed', 'failed'], npc: ['', 'ally', 'friendly', 'neutral', 'wary', 'hostile', 'dead'], faction: ['', 'allied', 'friendly', 'neutral', 'unfriendly', 'hostile'], location: ['', 'unvisited', 'visited', 'cleared'], event: ['', 'upcoming', 'underway', 'past'], item: ['', 'held', 'lost', 'sought'], lore: [''] };
+const audTag = r => r.audience === 'party' ? '<span class="tag ok">Shared with party</span>' : r.audience === 'some' ? `<span class="tag purple">Shared with ${esc((r.audience_users || []).map(u => S.party.find(p => p.user_id === u)?.char_name || nameOf(u)).join(', '))}</span>` : '<span class="tag gm">GM only</span>';
+const players = () => S.party.filter(p => p.role === 'player' && p.status === 'active');
+function audienceFields(r = {}) {
+  return `<fieldset style="border:1px solid var(--line);border-radius:8px"><legend>Who can see it</legend>
+   <label class="check"><input type="radio" name="aud" value="gm" ${(r.audience || 'gm') === 'gm' ? 'checked' : ''}> Only Dungeon Masters</label>
+   <label class="check"><input type="radio" name="aud" value="party" ${r.audience === 'party' ? 'checked' : ''}> The whole party</label>
+   <label class="check"><input type="radio" name="aud" value="some" ${r.audience === 'some' ? 'checked' : ''}> Only these players:</label>
+   <div class="pill-list" style="padding-left:24px">${players().map(p => `<label class="check"><input type="checkbox" name="au" value="${p.user_id}" ${(r.audience_users || []).includes(p.user_id) ? 'checked' : ''}> ${esc(p.char_name || p.display_name)}</label>`).join('') || '<span class="note">No players yet</span>'}</div></fieldset>`;
+}
+const readAudience = d => { const aud = $('[name=aud]:checked', d)?.value || 'gm'; const users = $$('[name=au]:checked', d).map(i => i.value); if (aud === 'some' && !users.length) throw new Error('Pick at least one player, or choose another option.'); return { audience: aud, audience_users: aud === 'some' ? users : [] }; };
+
+async function gmNote(type, id) { return (await q(sb.from('gm_notes').select('*').eq('campaign_id', S.camp.id).eq('subject_type', type).eq('subject_id', id).limit(1)))[0] || null; }
+async function saveGmNote(type, id, body, title = '') {
+  const cur = await gmNote(type, id);
+  if (cur) await q(sb.from('gm_notes').update({ body, title }).eq('id', cur.id));
+  else if (body.trim()) await q(sb.from('gm_notes').insert({ campaign_id: S.camp.id, subject_type: type, subject_id: id, body, title }));
+}
+
+// ---------------------------------------------------------------- codex (quests, NPCs, factions, places, events, items, lore)
+export async function codexPage(m, kind = 'quest', focus) {
+  if (!KINDS[kind]) kind = 'npc';
+  const gm = isGM();
+  const rows = await q(sb.from('codex').select('*').eq('campaign_id', S.camp.id).eq('kind', kind).order('sort').order('created_at'));
+  const notes = gm ? await q(sb.from('gm_notes').select('subject_id,body').eq('campaign_id', S.camp.id).eq('subject_type', 'codex')) : [];
+  const noteOf = id => notes.find(n => n.subject_id === id)?.body;
+  const tabs = kind === 'quest' && !gm ? '' : `<nav class="tabs">${Object.entries(KINDS).filter(([k]) => gm ? k !== 'quest' : true).map(([k, [l, , ic]]) => `<a href="${route(gm ? 'codex' : 'quests', k)}" class="${k === kind ? 'on' : ''}">${ic} ${l}</a>`).join('')}</nav>`;
+  const groups = kind === 'quest' ? [['Active', r => !r.status || r.status === 'active'], ['Rumors and leads', r => r.status === 'rumor'], ['Completed', r => r.status === 'completed'], ['Failed', r => r.status === 'failed']] : [['', () => true]];
+  const item = r => `<li id="x-${r.id}"><div class="main"><div class="t">${esc(r.name)} ${r.status && kind !== 'quest' ? `<span class="tag">${esc(r.status)}</span>` : ''}${r.value != null && (kind === 'faction' || kind === 'npc') ? ` <span class="tag ${r.value > 0 ? 'ok' : r.value < 0 ? 'warn' : ''}">${kind === 'faction' ? 'Reputation' : 'Attitude'} ${r.value > 0 ? '+' : ''}${r.value}</span>` : ''} ${gm ? audTag(r) : ''}</div>
+     ${r.summary ? `<div class="prose">${fmt(r.summary)}</div>` : ''}${gm && noteOf(r.id) ? `<div class="secret prose">${fmt(noteOf(r.id))}</div>` : ''}${r.data?.updates?.length ? `<ul class="act">${r.data.updates.map(u => `<li>${esc(u.text)}<time>${esc(ago(u.at))}</time></li>`).join('')}</ul>` : ''}</div>
+     ${gm ? `<div class="row"><button class="small" data-edit="${r.id}">Edit</button>${r.audience === 'gm' ? `<button class="small primary" data-share="${r.id}">Share with party</button>` : ''}</div>` : ''}</li>`;
+  const label = gm ? KINDS[kind][0] : kind === 'quest' ? 'Quest log' : KINDS[kind][0];
+  m.innerHTML = `<div class="pagehead"><div><h1>${gm && kind !== 'quest' ? 'NPCs, factions & places' : label}</h1><p>${gm ? 'Everything starts hidden. Share an entry with the whole party or with chosen players when they learn of it.' : 'What your crew knows so far.'}</p></div>${gm ? `<button class="primary" id="add">➕ New ${KINDS[kind][1].toLowerCase()}</button>` : ''}</div>
+   ${!gm ? `<nav class="tabs">${Object.entries(KINDS).map(([k, [l, , ic]]) => `<a href="${route('quests', k)}" class="${k === kind ? 'on' : ''}">${ic} ${l}</a>`).join('')}</nav>` : tabs}
+   ${rows.length ? groups.map(([g, f]) => { const list = rows.filter(f); return list.length ? `<section class="card">${g ? `<h2>${g}</h2>` : ''}<ul class="list">${list.map(item).join('')}</ul></section>` : ''; }).join('') : `<div class="empty">${gm ? 'Nothing here yet.' : 'Nothing has been shared with you yet.'}</div>`}`;
+  if (gm) {
+    act($('#add', m), () => codexDialog(kind, null, () => codexPage(m, kind)));
+    $$('[data-edit]', m).forEach(b => act(b, () => codexDialog(kind, rows.find(r => r.id === b.dataset.edit), () => codexPage(m, kind))));
+    $$('[data-share]', m).forEach(b => act(b, async () => { const r = rows.find(x => x.id === b.dataset.share); await q(sb.from('codex').update({ audience: 'party' }).eq('id', r.id)); toast(`${esc(r.name)} is now visible to the party.`); codexPage(m, kind); }));
+  }
+  if (focus) $('#x-' + focus, m)?.scrollIntoView({ behavior: 'smooth' });
+  on('codex', () => { if (!$('#dlg').open) codexPage(m, kind); });
+}
+
+export async function codexDialog(kind, r, done) {
+  const note = r ? (await gmNote('codex', r.id))?.body || '' : '';
+  const k = KINDS[kind];
+  const d = dialog(`<form id="xf"><h2>${r ? 'Edit' : 'New'} ${k[1].toLowerCase()}</h2>
+   <label class="fld"><span>Name</span><input name="name" maxlength="160" required value="${esc(r?.name || '')}"></label>
+   <div class="grid2"><label class="fld"><span>Status</span><select name="status">${STATUS[kind].map(s => `<option value="${s}" ${(r?.status || (kind === 'quest' ? 'active' : '')) === s ? 'selected' : ''}>${s || '—'}</option>`).join('')}</select></label>
+   ${kind === 'faction' || kind === 'npc' ? `<label class="fld"><span>${kind === 'faction' ? 'Reputation (−10 to +10)' : 'Attitude to the crew (−3 to +3)'}</span><input type="number" name="value" min="${kind === 'faction' ? -10 : -3}" max="${kind === 'faction' ? 10 : 3}" value="${r?.value ?? 0}"></label>` : ''}</div>
+   <label class="fld"><span>What the players know (shown to whoever you share it with)</span><textarea name="summary" rows="5" maxlength="8000">${esc(r?.summary || '')}</textarea></label>
+   ${kind === 'quest' ? `<label class="fld"><span>Add a quest update (players see it with a date)</span><input name="upd" maxlength="300" placeholder="The harbormaster pointed us to the old lighthouse."></label>` : ''}
+   <label class="fld"><span>🔒 Secret GM notes (never shown to players)</span><textarea name="note" rows="4">${esc(note)}</textarea></label>
+   ${audienceFields(r || {})}
+   <div class="row end" style="margin-top:12px">${r ? '<button type="button" class="danger" id="xdel">Delete</button><span class="spacer"></span>' : ''}<button type="button" onclick="this.closest('dialog').close()">Cancel</button><button class="primary">Save</button></div></form>`, { wide: true });
+  $('#xf', d).onsubmit = async e => {
+    e.preventDefault(); const v = Object.fromEntries(new FormData(e.target));
+    try {
+      const aud = readAudience(d);
+      const data = { ...(r?.data || {}) };
+      if (v.upd?.trim()) data.updates = [{ text: v.upd.trim(), at: new Date().toISOString() }, ...(data.updates || [])].slice(0, 30);
+      const row = { campaign_id: S.camp.id, kind, name: v.name.trim(), summary: v.summary, status: v.status || '', value: v.value === undefined || v.value === '' ? null : +v.value, data, ...aud };
+      const saved = r ? await q(sb.from('codex').update(row).eq('id', r.id).select().single()) : await q(sb.from('codex').insert(row).select().single());
+      await saveGmNote('codex', saved.id, v.note || '', saved.name);
+      closeDialog(); toast('Saved.'); done?.(saved);
+    } catch (x) { fail(x); }
+  };
+  act($('#xdel', d), async () => { if (!await confirmBox(`Delete ${esc(r.name)}?`, 'Delete', true)) return; await q(sb.from('codex').delete().eq('id', r.id)); closeDialog(); done?.(); });
+}
+
+// ---------------------------------------------------------------- GM notes
+export async function notesPage(m, focus) {
+  const notes = await q(sb.from('gm_notes').select('*').eq('campaign_id', S.camp.id).eq('subject_type', 'campaign').order('updated_at', { ascending: false }));
+  const cur = notes.find(n => n.id === focus) || null;
+  m.innerHTML = `<div class="pagehead"><div><h1>🔒 GM notes</h1><p>Private to Dungeon Masters. Players can never load these, even by asking the server directly.</p></div><button class="primary" id="nn">New note</button></div>
+   <div class="guide"><nav class="tree"><ul>${notes.map(n => `<li><a href="${route('notes', n.id)}" class="${n.id === focus ? 'on' : ''}">${esc(n.title || 'Untitled')}<span class="spacer"></span><small class="note">${esc(ago(n.updated_at))}</small></a></li>`).join('') || '<li class="note" style="padding:8px">No notes yet.</li>'}</ul></nav>
+   <section class="card">${cur ? `<form id="nf"><input name="title" maxlength="160" value="${esc(cur.title)}" aria-label="Title" style="font:700 20px Cinzel,serif"><textarea name="body" rows="22" style="margin-top:8px" aria-label="Note">${esc(cur.body)}</textarea>
+     <div class="row" style="margin-top:8px"><span class="note" id="nst">Saved ${esc(ago(cur.updated_at))}</span><span class="spacer"></span><button type="button" class="danger" id="ndel">Delete</button></div></form>` : '<p class="muted">Pick a note or start a new one. Notes save automatically as you type.</p>'}</section></div>`;
+  act($('#nn', m), async () => { const n = await q(sb.from('gm_notes').insert({ campaign_id: S.camp.id, subject_type: 'campaign', title: 'New note' }).select().single()); location.hash = route('notes', n.id); });
+  if (!cur) return;
+  let t; const f = $('#nf', m);
+  f.oninput = () => { $('#nst').textContent = 'Saving…'; clearTimeout(t); t = setTimeout(async () => { try { await q(sb.from('gm_notes').update({ title: f.title.value, body: f.body.value }).eq('id', cur.id)); $('#nst').textContent = 'Saved'; } catch (x) { $('#nst').textContent = 'Not saved: ' + x.message; } }, 700); };
+  act($('#ndel', m), async () => { if (!await confirmBox('Delete this note?', 'Delete', true)) return; await q(sb.from('gm_notes').delete().eq('id', cur.id)); location.hash = route('notes'); });
+}
+
+// ---------------------------------------------------------------- journal
+const JK = { note: 'Note', discovery: 'Discovery', location: 'Location', npc: 'Person', quest: 'Quest update', item: 'Important item', summary: 'Session summary', map: 'Map', lore: 'Lore' };
+const JS = { draft: ['Draft (only you)', ''], submitted: ['Waiting for DM approval', 'warn'], published: ['Shared with the party', 'ok'], gm: ['GM only', 'gm'] };
+export async function journalPage(m, filter = 'all') {
+  const gm = isGM();
+  const rows = await q(sb.from('journal_entries').select('*').eq('campaign_id', S.camp.id).order('updated_at', { ascending: false }));
+  const waiting = rows.filter(r => r.status === 'submitted' && r.author !== S.user.id);
+  const shown = rows.filter(r => filter === 'all' ? true : filter === 'mine' ? r.author === S.user.id : filter === 'review' ? r.status === 'submitted' : r.kind === filter);
+  m.innerHTML = `<div class="pagehead"><div><h1>Campaign journal</h1><p>${gm ? 'Players write here. Entries reach the whole party once you approve them.' : 'Write down what your crew discovers. The Dungeon Master approves entries before the whole party sees them.'}</p></div><button class="primary" id="nj">✒️ New entry</button></div>
+   <nav class="tabs"><a href="${route('journal', 'all')}" class="${filter === 'all' ? 'on' : ''}">Everything</a><a href="${route('journal', 'mine')}" class="${filter === 'mine' ? 'on' : ''}">Mine</a>${gm ? `<a href="${route('journal', 'review')}" class="${filter === 'review' ? 'on' : ''}">To approve ${waiting.length ? `<span class="badge">${waiting.length}</span>` : ''}</a>` : ''}
+    ${Object.entries(JK).map(([k, l]) => `<a href="${route('journal', k)}" class="${filter === k ? 'on' : ''}">${l}</a>`).join('')}</nav>
+   ${shown.length ? shown.map(r => `<article class="card"><div class="row"><h3 style="margin:0">${esc(r.title)}</h3><span class="tag">${esc(JK[r.kind])}</span>${r.status !== 'published' || gm ? `<span class="tag ${JS[r.status][1]}">${JS[r.status][0]}</span>` : ''}<span class="spacer"></span><span class="note">${esc(nameOf(r.author))} · ${esc(ago(r.updated_at))}</span></div>
+     ${r.image_url ? `<img data-file="${esc(r.image_url)}" alt="" style="max-width:100%;max-height:360px;border-radius:8px;margin-top:8px">` : ''}<div class="prose" style="margin-top:6px">${fmt(r.body)}</div>
+     <div class="row" style="margin-top:8px">${r.author === S.user.id || gm ? `<button class="small" data-je="${r.id}">Edit</button>` : ''}${gm && r.status !== 'published' ? `<button class="small primary" data-js="${r.id}" data-to="published">Share with party</button>` : ''}${gm && r.status === 'published' ? `<button class="small" data-js="${r.id}" data-to="gm">Hide from players</button>` : ''}${!gm && r.author === S.user.id && r.status === 'draft' ? `<button class="small primary" data-js="${r.id}" data-to="submitted">Send to the DM</button>` : ''}</div></article>`).join('')
+     : '<div class="empty">No entries here yet.</div>'}`;
+  await hydrateFiles(m);
+  act($('#nj', m), () => journalDialog(null, () => journalPage(m, filter)));
+  $$('[data-je]', m).forEach(b => act(b, () => journalDialog(rows.find(r => r.id === b.dataset.je), () => journalPage(m, filter))));
+  $$('[data-js]', m).forEach(b => act(b, async () => { await q(sb.from('journal_entries').update({ status: b.dataset.to }).eq('id', b.dataset.js)); toast(b.dataset.to === 'published' ? 'Shared with the party.' : b.dataset.to === 'submitted' ? 'Sent to the Dungeon Master.' : 'Hidden from players.'); journalPage(m, filter); }));
+  on('journal_entries', () => { if (!$('#dlg').open) journalPage(m, filter); });
+}
+
+function journalDialog(r, done) {
+  const gm = isGM();
+  const d = dialog(`<form id="jf"><h2>${r ? 'Edit entry' : 'New journal entry'}</h2>
+   <div class="grid2"><label class="fld"><span>Title</span><input name="title" maxlength="160" required value="${esc(r?.title || '')}"></label>
+   <label class="fld"><span>Kind</span><select name="kind">${Object.entries(JK).map(([k, l]) => `<option value="${k}" ${r?.kind === k ? 'selected' : ''}>${l}</option>`).join('')}</select></label></div>
+   <label class="fld"><span>Entry</span><textarea name="body" rows="8" maxlength="20000">${esc(r?.body || '')}</textarea></label>
+   <label class="fld"><span>Picture or sketch (optional)</span><input type="file" name="img" accept="image/*"></label>
+   <label class="fld"><span>Visibility</span><select name="status">${(gm ? ['published', 'gm', 'draft'] : ['submitted', 'draft']).map(s => `<option value="${s}" ${(r?.status || (gm ? 'published' : 'submitted')) === s ? 'selected' : ''}>${JS[s][0]}</option>`).join('')}</select></label>
+   ${r && !gm && r.status === 'published' ? '<p class="note">Changing a shared entry sends it back to the Dungeon Master for approval.</p>' : ''}
+   <div class="row end">${r ? '<button type="button" class="danger" id="jdel">Delete</button><span class="spacer"></span>' : ''}<button type="button" onclick="this.closest('dialog').close()">Cancel</button><button class="primary">Save</button></div></form>`, { wide: true });
+  $('#jf', d).onsubmit = async e => {
+    e.preventDefault(); const f = e.target; const v = Object.fromEntries(new FormData(f));
+    try {
+      const file = f.img.files[0]; const img = file ? await uploadFile(file, 'shared/' + S.user.id) : r?.image_url || null;
+      const row = { campaign_id: S.camp.id, title: v.title.trim(), kind: v.kind, body: v.body, status: v.status, image_url: img };
+      if (r) await q(sb.from('journal_entries').update(row).eq('id', r.id)); else await q(sb.from('journal_entries').insert(row));
+      closeDialog(); toast('Journal saved.'); done?.();
+    } catch (x) { fail(x); }
+  };
+  act($('#jdel', d), async () => { if (!await confirmBox('Delete this entry?', 'Delete', true)) return; await q(sb.from('journal_entries').delete().eq('id', r.id)); closeDialog(); done?.(); });
+}
+
+// ---------------------------------------------------------------- handouts
+export async function handoutsPage(m, focus) {
+  const gm = isGM();
+  const rows = await q(sb.from('handouts').select('*').eq('campaign_id', S.camp.id).order('created_at', { ascending: false }));
+  m.innerHTML = `<div class="pagehead"><div><h1>${gm ? 'Handouts & maps' : 'Shared handouts'}</h1><p>${gm ? 'Upload letters, maps and pictures. Players only see what you reveal, and the files themselves stay locked until then.' : 'Letters, maps and pictures your Dungeon Master has shared.'}</p></div>${gm ? '<button class="primary" id="nh">➕ New handout</button>' : ''}</div>
+   ${rows.length ? `<div class="cards">${rows.map(h => `<article class="card" id="h-${h.id}" ${h.id === focus ? 'style="border-color:var(--brass);border-width:2px"' : ''}><div class="row"><h3 style="margin:0">${esc(h.title)}</h3><span class="tag">${h.kind}</span>${gm ? audTag(h) : ''}</div>
+     ${h.file_path ? (/\.pdf$/i.test(h.file_path) ? `<p><a class="btn" data-file="${esc(h.file_path)}" target="_blank" rel="noopener">📄 Open PDF</a></p>` : `<a data-file="${esc(h.file_path)}" target="_blank" rel="noopener"><img data-file="${esc(h.file_path)}" alt="${esc(h.title)}" style="width:100%;max-height:420px;object-fit:contain;border-radius:8px;margin-top:8px;background:var(--paper2)"></a>`) : ''}
+     ${h.body ? `<div class="prose" style="margin-top:8px">${fmt(h.body)}</div>` : ''}${h.revealed_at ? `<p class="note">Shared ${esc(ago(h.revealed_at))}</p>` : ''}
+     ${gm ? `<div class="row" style="margin-top:8px"><button class="small" data-he="${h.id}">Edit</button>${h.audience !== 'party' ? `<button class="small primary" data-hr="${h.id}">Reveal to party</button>` : `<button class="small" data-hh="${h.id}">Hide again</button>`}</div>` : ''}</article>`).join('')}</div>`
+     : `<div class="empty">${gm ? 'No handouts yet.' : 'Nothing has been shared with you yet.'}</div>`}`;
+  await hydrateFiles(m);
+  if (focus) $('#h-' + focus, m)?.scrollIntoView({ behavior: 'smooth' });
+  if (!gm) { on('handouts', () => handoutsPage(m, focus)); return; }
+  act($('#nh', m), () => handoutDialog(null, () => handoutsPage(m)));
+  $$('[data-he]', m).forEach(b => act(b, () => handoutDialog(rows.find(r => r.id === b.dataset.he), () => handoutsPage(m))));
+  $$('[data-hr]', m).forEach(b => act(b, async () => { await q(sb.rpc('reveal_handout', { p_handout: b.dataset.hr, p_audience: 'party', p_users: [], p_announce: true })); toast('Revealed and announced in General.'); handoutsPage(m); }));
+  $$('[data-hh]', m).forEach(b => act(b, async () => { await q(sb.rpc('reveal_handout', { p_handout: b.dataset.hh, p_audience: 'gm', p_users: [], p_announce: false })); handoutsPage(m); }));
+}
+
+export function handoutDialog(h, done, preset = {}) {
+  const d = dialog(`<form id="hf"><h2>${h ? 'Edit handout' : 'New handout'}</h2>
+   <div class="grid2"><label class="fld"><span>Title</span><input name="title" maxlength="160" required value="${esc(h?.title || preset.title || '')}"></label>
+   <label class="fld"><span>Kind</span><select name="kind">${['text', 'image', 'map'].map(k => `<option ${(h?.kind || preset.kind) === k ? 'selected' : ''}>${k}</option>`).join('')}</select></label></div>
+   <label class="fld"><span>Text (optional)</span><textarea name="body" rows="6" maxlength="20000">${esc(h?.body || preset.body || '')}</textarea></label>
+   <label class="fld"><span>${h?.file_path || preset.file_path ? 'Replace the file' : 'Picture, map or PDF (optional)'}</span><input type="file" name="file" accept="image/*,application/pdf"></label>
+   ${audienceFields(h || {})}
+   <div class="row end" style="margin-top:10px">${h ? '<button type="button" class="danger" id="hdel">Delete</button><span class="spacer"></span>' : ''}<button type="button" onclick="this.closest('dialog').close()">Cancel</button><button class="primary">Save</button></div></form>`, { wide: true });
+  $('#hf', d).onsubmit = async e => {
+    e.preventDefault(); const f = e.target; const v = Object.fromEntries(new FormData(f));
+    try {
+      const aud = readAudience(d);
+      const file = f.file.files[0];
+      const path = file ? await uploadFile(file, 'gm') : h?.file_path || preset.file_path || null;
+      const row = { campaign_id: S.camp.id, title: v.title.trim(), kind: v.kind, body: v.body, file_path: path };
+      const saved = h ? await q(sb.from('handouts').update(row).eq('id', h.id).select().single()) : await q(sb.from('handouts').insert({ ...row, audience: 'gm' }).select().single());
+      if (aud.audience !== (h?.audience || 'gm') || JSON.stringify(aud.audience_users) !== JSON.stringify(h?.audience_users || []))
+        await q(sb.rpc('reveal_handout', { p_handout: saved.id, p_audience: aud.audience, p_users: aud.audience_users, p_announce: aud.audience === 'party' }));
+      closeDialog(); toast('Handout saved.'); done?.(saved);
+    } catch (x) { fail(x); }
+  };
+  act($('#hdel', d), async () => { if (!await confirmBox('Delete this handout?', 'Delete', true)) return; await q(sb.from('handouts').delete().eq('id', h.id)); if (h.file_path) await sb.storage.from('files').remove([h.file_path]); closeDialog(); done?.(); });
+}
+
+// ---------------------------------------------------------------- sessions and calendar
+function ics(s) {
+  const dt = d => new Date(d).toISOString().replace(/[-:]/g, '').replace(/\.\d+/, '');
+  const end = new Date(new Date(s.starts_at).getTime() + (s.duration_min || 180) * 60e3);
+  const txt = t => String(t || '').replace(/[\\;,]/g, m => '\\' + m).replace(/\n/g, '\\n');
+  return ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//7 Deadly Seas//Campaigns//EN', 'BEGIN:VEVENT', `UID:${s.id}@7ds`, `DTSTAMP:${dt(new Date())}`, `DTSTART:${dt(s.starts_at)}`, `DTEND:${dt(end)}`,
+    `SUMMARY:${txt(S.camp.name + ': ' + (s.title || 'Session ' + (s.number || '')))}`, `DESCRIPTION:${txt(s.objectives)}`, `LOCATION:${txt(s.place)}`,
+    'BEGIN:VALARM', 'TRIGGER:-P1D', 'ACTION:DISPLAY', 'DESCRIPTION:Session tomorrow', 'END:VALARM', 'BEGIN:VALARM', 'TRIGGER:-PT1H', 'ACTION:DISPLAY', 'DESCRIPTION:Session in one hour', 'END:VALARM', 'END:VEVENT', 'END:VCALENDAR'].join('\r\n');
+}
+function downloadIcs(s) { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([ics(s)], { type: 'text/calendar' })); a.download = (s.title || 'session').replace(/[^\w]+/g, '-') + '.ics'; a.click(); }
+
+export async function sessionsPage(m, focus) {
+  const gm = isGM();
+  const [sessions, rsvps] = await Promise.all([
+    q(sb.from('campaign_sessions').select('*').eq('campaign_id', S.camp.id).order('starts_at', { ascending: false, nullsFirst: true })),
+    q(sb.from('session_rsvps').select('*').eq('campaign_id', S.camp.id))
+  ]);
+  const upcoming = sessions.filter(s => s.status === 'scheduled' || s.status === 'live').reverse();
+  const past = sessions.filter(s => s.status === 'ended' || s.status === 'cancelled');
+  const mine = s => rsvps.find(r => r.session_id === s.id && r.user_id === S.user.id)?.status;
+  const rs = s => { const list = rsvps.filter(r => r.session_id === s.id); return ['yes', 'maybe', 'no'].map(k => { const w = list.filter(r => r.status === k); return w.length ? `<span class="tag ${k === 'yes' ? 'ok' : k === 'no' ? 'warn' : ''}">${k === 'yes' ? 'Coming' : k === 'no' ? "Can't make it" : 'Maybe'}: ${esc(w.map(r => S.party.find(p => p.user_id === r.user_id)?.char_name || nameOf(r.user_id)).join(', '))}</span>` : ''; }).join(' ') || '<span class="note">No replies yet</span>'; };
+  const card = s => `<article class="card" id="s-${s.id}" ${s.id === focus ? 'style="border-color:var(--brass);border-width:2px"' : ''}><div class="row"><h3 style="margin:0">${s.number ? `Session ${s.number}: ` : ''}${esc(s.title || 'Untitled session')}</h3>${s.status === 'live' ? '<span class="tag ok">Live now</span>' : s.status === 'cancelled' ? '<span class="tag warn">Cancelled</span>' : ''}<span class="spacer"></span><b>${esc(when(s.starts_at))}</b></div>
+    ${s.place ? `<p class="note">📍 ${esc(s.place)}${s.duration_min ? ` · about ${Math.round(s.duration_min / 60 * 10) / 10} hours` : ''}</p>` : ''}
+    ${s.objectives ? `<div class="sec"><h4>Objectives</h4><div class="prose">${fmt(s.objectives)}</div></div>` : ''}
+    ${s.recap && (s.recap_published || gm) ? `<details class="x" ${s.id === focus ? 'open' : ''}><summary>Recap ${!s.recap_published ? '<span class="tag gm">Not published</span>' : ''}</summary><div class="prose">${fmt(s.recap)}</div></details>` : ''}
+    ${s.status === 'scheduled' || s.status === 'live' ? `<div class="row" style="margin-top:6px">${rs(s)}</div>${!gm ? `<div class="row" style="margin-top:8px"><span class="note">Can you come?</span>${[['yes', 'Yes'], ['maybe', 'Maybe'], ['no', 'No']].map(([k, l]) => `<button class="small ${mine(s) === k ? 'primary' : ''}" data-rsvp="${k}" data-s="${s.id}">${l}</button>`).join('')}</div>` : ''}` : ''}
+    <div class="row" style="margin-top:8px">${s.starts_at && s.status === 'scheduled' ? `<button class="small" data-ics="${s.id}">📅 Add to my calendar (with reminders)</button>` : ''}
+    ${gm ? `<button class="small" data-se="${s.id}">Edit</button>${s.status === 'scheduled' ? `<a class="btn small primary" href="${route('live', s.id)}">⚓ Start this session</a>` : ''}${s.status === 'live' ? `<a class="btn small primary" href="${route('live', s.id)}">Return to the live session</a>` : ''}${s.recap && !s.recap_published ? `<button class="small" data-pub="${s.id}">Publish recap</button>` : ''}` : ''}</div></article>`;
+  const now = new Date(); const y = now.getFullYear(), mo = now.getMonth();
+  const first = new Date(y, mo, 1), startDay = (first.getDay() + 6) % 7, days = new Date(y, mo + 1, 0).getDate();
+  const cells = []; for (let i = 0; i < 42; i++) { const d = new Date(y, mo, 1 - startDay + i); cells.push(d); }
+  const onDay = d => sessions.filter(s => s.starts_at && new Date(s.starts_at).toDateString() === d.toDateString());
+  m.innerHTML = `<div class="pagehead"><div><h1>${gm ? 'Sessions & recaps' : 'Session calendar'}</h1><p>${gm ? 'Schedule sessions, collect RSVPs, keep prep notes and publish recaps.' : 'Upcoming sessions, your RSVPs and recaps of past voyages.'}</p></div>${gm ? '<button class="primary" id="ns">📅 Schedule a session</button>' : ''}</div>
+   <div class="cols"><div><h2>Upcoming</h2>${upcoming.length ? upcoming.map(card).join('') : '<div class="empty">Nothing scheduled.</div>'}<h2 style="margin-top:20px">Past sessions</h2>${past.length ? past.map(card).join('') : '<div class="empty">No past sessions yet.</div>'}</div>
+   <section class="card"><h2>${first.toLocaleDateString(undefined, { month: 'long', year: 'numeric' })}</h2><div class="cal">${['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map(d => `<div class="h">${d}</div>`).join('')}
+    ${cells.map(d => `<div class="d ${d.getMonth() !== mo ? 'out' : ''} ${d.toDateString() === now.toDateString() ? 'today' : ''}">${d.getDate()}${onDay(d).map(s => `<a class="ev" href="${route(gm ? 'sessions' : 'calendar', s.id)}">${esc(new Date(s.starts_at).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }))} ${esc(s.title || 'Session')}</a>`).join('')}</div>`).join('')}</div></section></div>`;
+  if (focus) $('#s-' + focus, m)?.scrollIntoView({ behavior: 'smooth' });
+  $$('[data-rsvp]', m).forEach(b => act(b, async () => { await q(sb.from('session_rsvps').upsert({ session_id: b.dataset.s, campaign_id: S.camp.id, user_id: S.user.id, status: b.dataset.rsvp, updated_at: new Date().toISOString() })); toast('Thanks, your DM can see your reply.'); sessionsPage(m, focus); }));
+  $$('[data-ics]', m).forEach(b => b.onclick = () => downloadIcs(sessions.find(s => s.id === b.dataset.ics)));
+  on('session_rsvps', () => { if (!$('#dlg').open) sessionsPage(m, focus); }); on('campaign_sessions', () => { if (!$('#dlg').open) sessionsPage(m, focus); });
+  if (!gm) return;
+  act($('#ns', m), () => sessionDialog(null, sessions, () => sessionsPage(m)));
+  $$('[data-se]', m).forEach(b => act(b, () => sessionDialog(sessions.find(s => s.id === b.dataset.se), sessions, () => sessionsPage(m, b.dataset.se))));
+  $$('[data-pub]', m).forEach(b => act(b, async () => { await q(sb.rpc('publish_recap', { p_session: b.dataset.pub })); toast('Recap published to the Session recaps channel.'); sessionsPage(m); }));
+}
+
+export async function sessionDialog(s, all = [], done) {
+  const prep = s ? (await gmNote('session', s.id))?.body || '' : '';
+  const nextNum = Math.max(0, ...all.map(x => +x.number || 0)) + 1;
+  const d = dialog(`<form id="sdf"><h2>${s ? 'Edit session' : 'Schedule a session'}</h2>
+   <div class="grid3"><label class="fld"><span>Number</span><input type="number" name="number" min="0" value="${s?.number ?? nextNum}"></label>
+   <label class="fld"><span>Date and time</span><input type="datetime-local" name="starts_at" value="${esc(toLocalInput(s?.starts_at))}"></label>
+   <label class="fld"><span>Length (minutes)</span><input type="number" name="duration_min" min="0" max="1440" value="${s?.duration_min ?? 180}"></label></div>
+   <div class="grid2"><label class="fld"><span>Title</span><input name="title" maxlength="160" value="${esc(s?.title || '')}"></label><label class="fld"><span>Where (table, video link…)</span><input name="place" maxlength="300" value="${esc(s?.place || '')}"></label></div>
+   <label class="fld"><span>Objectives (players see these)</span><textarea name="objectives" rows="3" maxlength="4000">${esc(s?.objectives || '')}</textarea></label>
+   <label class="fld"><span>🔒 Prep notes (GM only)</span><textarea name="prep" rows="4">${esc(prep)}</textarea></label>
+   <label class="fld"><span>Recap</span><textarea name="recap" rows="5" maxlength="20000">${esc(s?.recap || '')}</textarea></label>
+   <label class="fld"><span>Status</span><select name="status">${['scheduled', 'live', 'ended', 'cancelled'].map(x => `<option ${(s?.status || 'scheduled') === x ? 'selected' : ''}>${x}</option>`).join('')}</select></label>
+   <div class="row end">${s ? '<button type="button" class="danger" id="sdel">Delete</button><span class="spacer"></span>' : ''}<button type="button" onclick="this.closest('dialog').close()">Cancel</button><button class="primary">Save</button></div></form>`, { wide: true });
+  $('#sdf', d).onsubmit = async e => {
+    e.preventDefault(); const v = Object.fromEntries(new FormData(e.target));
+    try {
+      const row = { campaign_id: S.camp.id, number: v.number === '' ? null : +v.number, starts_at: v.starts_at ? new Date(v.starts_at).toISOString() : null, duration_min: v.duration_min === '' ? null : +v.duration_min,
+        title: v.title, place: v.place, objectives: v.objectives, recap: v.recap, status: v.status };
+      const saved = s ? await q(sb.from('campaign_sessions').update(row).eq('id', s.id).select().single()) : await q(sb.from('campaign_sessions').insert(row).select().single());
+      await saveGmNote('session', saved.id, v.prep || '', 'Prep: ' + (saved.title || 'session'));
+      closeDialog(); toast('Session saved.'); done?.(saved);
+    } catch (x) { fail(x); }
+  };
+  act($('#sdel', d), async () => { if (!await confirmBox('Delete this session?', 'Delete', true)) return; await q(sb.from('campaign_sessions').delete().eq('id', s.id)); closeDialog(); done?.(); });
+}

@@ -1,0 +1,311 @@
+// Campaign shell: navigation, overview, character choice, crew and invitations, settings.
+import { sb, S, $, $$, esc, q, toast, fail, dialog, closeDialog, act, ago, when, artUrl, uploadArt, clearHandlers, connectRealtime, on, ART, avatar, isGM, route, confirmBox, peopleArt, notify, nameOf, PEOPLES, go } from './core.js';
+import { setChrome, fillSwitcher } from './main.js';
+
+let loadedFor = null;
+
+const NAV_PLAYER = [
+  ['Campaign', [['home', '🧭', 'Overview'], ['quests', '📜', 'Quest log'], ['journal', '📓', 'Campaign journal'], ['handouts', '🗺', 'Shared handouts'], ['party', '👥', 'Party members'], ['calendar', '📅', 'Session calendar']]],
+  ['My character', [['character', '🧑', 'Character sheet'], ['progression', '📈', 'Progression'], ['powers', '✨', 'Godshards & Unbound'], ['inventory', '🎒', 'Inventory & equipment']]],
+  ['At the table', [['dice', '🎲', 'Dice roller'], ['chat', '💬', 'Campaign chat'], ['messages', '✉️', 'Private messages']]],
+  ['Reference', [['library', '📖', 'Reference library']]]
+];
+const NAV_GM = [
+  ['Command deck', [['home', '🧭', 'Overview'], ['live', '⚓', 'Start session'], ['party', '👥', 'Party overview'], ['adventure', '🗺', 'Adventure guide'], ['encounters', '⚔️', 'Encounters']]],
+  ['The world', [['quests', '📜', 'Quests'], ['codex', '🏝', 'NPCs, factions & places'], ['notes', '🔒', 'GM notes'], ['journal', '📓', 'Campaign journal'], ['handouts', '🖼', 'Handouts & maps']]],
+  ['Sessions', [['sessions', '📅', 'Sessions & recaps']]],
+  ['At the table', [['dice', '🎲', 'Dice roller'], ['chat', '💬', 'Campaign chat'], ['messages', '✉️', 'Private messages']]],
+  ['Manage', [['crew', '🗝', 'Crew & invitations'], ['settings', '⚙️', 'Campaign settings']]],
+  ['Reference', [['library', '📖', 'Reference library']]]
+];
+const SHEET_TABS = { character: 'play', progression: 'learn', powers: 'tech', inventory: 'gear' };
+
+export async function load(cid, force) {
+  if (!force && loadedFor === cid && S.camp?.id === cid) return;
+  const [camp, me] = await Promise.all([
+    q(sb.from('campaigns').select('*').eq('id', cid).maybeSingle()),
+    q(sb.from('campaign_members').select('*').eq('campaign_id', cid).eq('user_id', S.user.id).maybeSingle())
+  ]);
+  if (!camp || !me) throw new Error('This campaign does not exist, or you are not a member of it.');
+  if (me.status !== 'active') throw new Error('The Dungeon Master has not approved you yet.');
+  S.camp = camp; S.me = me;
+  await Promise.all([loadParty(), loadChannels(), loadUnread()]);
+  if (!S.camps.length) S.camps = await q(sb.rpc('my_campaigns')).catch(() => []);
+  loadedFor = cid;
+  clearHandlers();
+  connectRealtime(cid);
+}
+export async function loadParty() { S.party = await q(sb.rpc('party', { p_campaign: S.camp.id })); S.me = { ...S.me, ...(S.party.find(p => p.user_id === S.user.id) || {}) }; }
+export async function loadChannels() { S.channels = await q(sb.from('channels').select('*').eq('campaign_id', S.camp.id).order('sort')); }
+export async function loadUnread() { S.unread = await q(sb.rpc('unread', { p_campaign: S.camp.id })).catch(() => S.unread) || { channels: {}, dms: {}, mentions: 0 }; }
+
+const unreadChat = () => Object.values(S.unread.channels || {}).reduce((a, b) => a + b, 0);
+const unreadDm = () => Object.values(S.unread.dms || {}).reduce((a, b) => a + b, 0);
+
+export function renderNav(page) {
+  const nav = $('#nav');
+  const groups = isGM() ? NAV_GM : NAV_PLAYER;
+  const badge = k => { const n = k === 'chat' ? unreadChat() : k === 'messages' ? unreadDm() : 0; return n ? `<span class="badge">${n > 99 ? '99+' : n}</span>` : ''; };
+  const art = S.camp.art_url ? artUrl(S.camp.art_url) : ART('map');
+  nav.innerHTML = `<div class="art" style="background-image:url(${esc(art)})">${esc(S.camp.name)}</div>
+   <p class="role">${isGM() ? '<span class="tag gm">Dungeon Master</span>' : `<span class="tag">Player</span> ${S.me.char_name ? '· ' + esc(S.me.char_name) : ''}`}</p>
+   ${groups.map(([g, items]) => `<h4>${g}</h4>${items.map(([k, ic, label]) => `<a href="${route(k)}" class="${k === page ? 'on' : ''}" ${k === page ? 'aria-current="page"' : ''}><span class="ic" aria-hidden="true">${ic}</span>${label}${badge(k)}</a>`).join('')}`).join('')}
+   <h4>Elsewhere</h4><a href="#/"><span class="ic" aria-hidden="true">⛵</span>All campaigns</a>`;
+}
+
+function hookGlobal() {
+  // keep unread badges current wherever you are in the campaign
+  on('messages', p => {
+    if (p.eventType !== 'INSERT') return;
+    const m = p.new;
+    if (m.author === S.user.id) return;
+    const here = location.hash.includes('/chat/' ) && location.hash.endsWith(m.channel_id) || (location.hash.endsWith('/chat') && S.channels[0]?.id === m.channel_id);
+    if (!here || document.visibilityState !== 'visible') {
+      S.unread.channels[m.channel_id] = (S.unread.channels[m.channel_id] || 0) + 1;
+      if ((m.mentions || []).includes(S.user.id)) { toast(`<b>${esc(nameOf(m.author))}</b> mentioned you: ${esc(m.body.slice(0, 120))}`); notify(`${nameOf(m.author)} mentioned you`, m.body); }
+    }
+    renderNav(currentPage);
+  });
+  on('dm_messages', p => {
+    if (p.eventType !== 'INSERT' || p.new.author === S.user.id) return;
+    const here = location.hash.endsWith('/messages/' + p.new.thread_id);
+    if (!here || document.visibilityState !== 'visible') {
+      S.unread.dms[p.new.thread_id] = (S.unread.dms[p.new.thread_id] || 0) + 1;
+      if (!here) toast(`✉️ Private message from <b>${esc(nameOf(p.new.author))}</b>`);
+      notify(`Private message from ${nameOf(p.new.author)}`, p.new.body);
+    }
+    renderNav(currentPage);
+  });
+  on('campaign_members', async () => { await loadParty(); renderNav(currentPage); });
+}
+let currentPage = 'home';
+
+export async function open(cid, parts, view) {
+  const page = parts[0] || 'home';
+  await load(cid);
+  clearHandlers(); hookGlobal();
+  currentPage = page;
+  fillSwitcher(cid);
+  const full = page === 'live' || (SHEET_TABS[page] && S.me.char_id && !isGM());
+  setChrome({ nav: page !== 'live', campName: S.camp.name, full: !!full });
+  renderNav(page);
+  const m = view;
+  if (!full) m.innerHTML = '<div class="loading">Loading…</div>';
+  const gmOnly = ['live', 'adventure', 'encounters', 'codex', 'notes', 'sessions', 'crew', 'settings'];
+  if (gmOnly.includes(page) && !isGM()) { m.innerHTML = '<div class="empty">That page is for the Dungeon Master.</div>'; return; }
+  const sub = parts.slice(1);
+  switch (page) {
+    case 'home': return overview(m);
+    case 'character': case 'progression': case 'powers': case 'inventory': return sheetPage(m, page);
+    case 'crew': return crewPage(m);
+    case 'settings': return settingsPage(m);
+    case 'chat': return (await import('./chat.js')).chatPage(m, sub[0]);
+    case 'messages': return (await import('./chat.js')).dmPage(m, sub[0]);
+    case 'dice': return (await import('./dice.js')).dicePage(m);
+    case 'party': return (await import('./party.js')).partyPage(m, sub[0]);
+    case 'quests': return (await import('./records.js')).codexPage(m, 'quest', sub[0]);
+    case 'codex': return (await import('./records.js')).codexPage(m, sub[0] || 'npc', sub[1]);
+    case 'notes': return (await import('./records.js')).notesPage(m, sub[0]);
+    case 'journal': return (await import('./records.js')).journalPage(m, sub[0]);
+    case 'handouts': return (await import('./records.js')).handoutsPage(m, sub[0]);
+    case 'calendar': case 'sessions': return (await import('./records.js')).sessionsPage(m, sub[0]);
+    case 'encounters': return (await import('./combat.js')).encountersPage(m, sub[0]);
+    case 'adventure': return (await import('./adventure.js')).guidePage(m, sub[0]);
+    case 'live': return (await import('./live.js')).livePage(m, sub[0]);
+    case 'library': return (await import('./library.js')).page(m, sub, S.camp.id);
+    default: m.innerHTML = '<div class="empty">Page not found.</div>';
+  }
+}
+
+// ---------------------------------------------------------------- overview
+async function overview(m) {
+  const cid = S.camp.id;
+  const [sessions, activity, quests, encs] = await Promise.all([
+    q(sb.from('campaign_sessions').select('*').eq('campaign_id', cid).in('status', ['scheduled', 'live']).order('starts_at', { ascending: true, nullsFirst: false }).limit(3)),
+    q(sb.from('campaign_activity').select('*').eq('campaign_id', cid).order('created_at', { ascending: false }).limit(12)),
+    q(sb.from('codex').select('id,name,status,summary').eq('campaign_id', cid).eq('kind', 'quest').neq('status', 'completed').neq('status', 'failed').order('sort').limit(6)),
+    q(sb.from('encounter_public').select('*').eq('campaign_id', cid).eq('status', 'active'))
+  ]);
+  const players = S.party.filter(p => p.role === 'player' && p.status === 'active');
+  const pending = S.party.filter(p => p.status === 'pending');
+  const art = S.camp.art_url ? artUrl(S.camp.art_url) : ART('map');
+  const ns = sessions[0];
+  m.innerHTML = `<section class="banner" style="background-image:linear-gradient(90deg,#0b2433f2 30%,#0b243344),url(${esc(art)})">
+   <p class="sub">${isGM() ? 'You are the Dungeon Master' : 'Your campaign'}</p><h1>${esc(S.camp.name)}</h1>
+   ${S.camp.description ? `<p>${esc(S.camp.description)}</p>` : ''}
+   <div class="row" style="margin-top:10px">${isGM() ? `<a class="btn primary" href="${route('live')}">⚓ Start session</a><a class="btn" href="${route('adventure')}">Adventure guide</a><a class="btn" href="${route('crew')}">Invite players</a>`
+     : `<a class="btn primary" href="${route('character')}">Open my character</a><a class="btn" href="${route('chat')}">Campaign chat</a><a class="btn" href="${route('dice')}">Roll dice</a>`}</div></section>
+  ${encs.length ? `<div class="card" style="border-color:var(--red)"><h3>⚔️ Combat in progress: ${esc(encs[0].name)}</h3><a class="btn" href="${route(isGM() ? 'encounters' : 'party')}">${isGM() ? 'Open the tracker' : 'See initiative'}</a></div>` : ''}
+  ${!isGM() && !S.me.char_id ? `<div class="card" style="border-color:var(--brass)"><h3>Choose your character</h3><p>Bring a sailor you've built, or make a new one for this campaign.</p><a class="btn primary" href="${route('character')}">Choose a character</a></div>` : ''}
+  ${isGM() && pending.length ? `<div class="card" style="border-color:var(--brass)"><h3>${pending.length} sailor${pending.length > 1 ? 's' : ''} waiting to join</h3><a class="btn primary" href="${route('crew')}">Review</a></div>` : ''}
+  <div class="cols"><div>
+   <section class="card"><h2>Next session</h2>${ns ? `<p><b>${esc(ns.title || 'Session ' + (ns.number || ''))}</b> · ${ns.status === 'live' ? '<span class="tag ok">Live now</span>' : esc(when(ns.starts_at))}</p>${ns.objectives ? `<p class="prose">${esc(ns.objectives)}</p>` : ''}<a class="btn" href="${route(isGM() ? 'sessions' : 'calendar', ns.id)}">${isGM() ? 'Manage' : 'RSVP and details'}</a>` : `<p class="muted">Nothing scheduled yet.</p>${isGM() ? `<a class="btn" href="${route('sessions')}">Schedule a session</a>` : ''}`}</section>
+   <section class="card"><h2>Active quests</h2>${quests.length ? `<ul class="list">${quests.map(x => `<li><div class="main"><div class="t">${esc(x.name)}</div><div class="note">${esc((x.summary || '').slice(0, 160))}</div></div>${x.status ? `<span class="tag">${esc(x.status)}</span>` : ''}</li>`).join('')}</ul>` : '<p class="muted">No quests yet.</p>'}<a class="btn" href="${route('quests')}">Quest log</a></section>
+  </div><div>
+   <section class="card"><h2>The crew</h2><ul class="list">${players.length ? players.map(p => `<li>${p.portrait ? `<img class="avatar" src="${esc(p.portrait)}" alt="">` : `<img class="avatar" src="${peopleArt(p.people)}" alt="">`}<div class="main"><div class="t">${esc(p.char_name || 'No character yet')}</div><div class="note">${esc(p.display_name)}${p.people ? ' · ' + esc(p.people) + ' ' + (p.level || '') : ''}</div></div></li>`).join('') : '<li class="muted">No players yet.</li>'}</ul>
+    <p class="note">Dungeon Master: ${esc(S.party.filter(p => p.role === 'gm').map(p => p.display_name).join(', '))}</p></section>
+   <section class="card"><h2>Recent activity</h2>${activity.length ? `<ul class="act">${activity.map(a => `<li>${esc(a.summary)}${a.gm_only ? ' <span class="tag gm">GM</span>' : ''}<time>${esc(ago(a.created_at))}</time></li>`).join('')}</ul>` : '<p class="muted">Quiet seas so far.</p>'}</section>
+  </div></div>`;
+}
+
+// ---------------------------------------------------------------- characters
+async function sheetPage(m, page) {
+  if (isGM()) { m.innerHTML = `<div class="empty"><p>Dungeon Masters see every sailor in the <a href="${route('party')}">Party overview</a>.</p></div>`; m.classList.remove('full'); return; }
+  if (!S.me.char_id) { m.classList.remove('full'); return choosePage(m); }
+  const tab = SHEET_TABS[page];
+  const src = `../?embed=1&campaign=${encodeURIComponent(S.camp.id)}&char=${encodeURIComponent(S.me.char_id)}#${tab}`;
+  m.innerHTML = `<iframe class="sheetframe" title="Character sheet for ${esc(S.me.char_name || '')}" src="${src}"></iframe>`;
+  bridgeSheet(m.querySelector('iframe'));
+}
+
+// The character builder runs inside the frame; its dice go through the campaign's server roller.
+let bridged = false;
+function bridgeSheet() {
+  if (bridged) return; bridged = true;
+  addEventListener('message', async e => {
+    if (e.origin !== location.origin || e.data?.type !== '7ds-roll' || !S.camp) return;
+    const d = e.data;
+    try {
+      const vis = localStorage.getItem('7ds-roll-vis-' + S.camp.id) || 'public';
+      const r = await q(sb.rpc('roll_dice', { p_campaign: S.camp.id, p_expression: d.expr, p_label: d.label || '', p_visibility: vis === 'whisper' ? 'gm' : vis,
+        p_whisper_to: [], p_as_name: S.me.char_name || '', p_mode: d.mode || 'normal' }));
+      e.source.postMessage({ type: '7ds-roll-result', id: d.id, roll: r, visibility: vis }, location.origin);
+    } catch (err) {
+      e.source.postMessage({ type: '7ds-roll-result', id: d.id, error: err.message }, location.origin);
+    }
+  });
+}
+
+async function choosePage(m) {
+  const mine = await q(sb.from('characters').select('id,name,data,updated_at').eq('owner', S.user.id).order('updated_at', { ascending: false }));
+  const elsewhere = new Set(S.camps.filter(c => c.id !== S.camp.id && c.character).map(c => c.character.id));
+  const st = S.camp.settings || {};
+  const ok = c => {
+    const d = c.data || {};
+    if (elsewhere.has(c.id)) return 'Already sails in another campaign';
+    if ((+d.level || 1) > (+st.max_level || 20)) return `This campaign allows up to level ${st.max_level}`;
+    if (st.allow_import === false && (+d.level || 1) !== (+st.starting_level || 3)) return `This campaign needs a new level ${st.starting_level} character`;
+    if (Array.isArray(st.allowed_peoples) && st.allowed_peoples.length && !st.allowed_peoples.includes(d.people)) return `${d.people} characters are not allowed here`;
+    if (st.godshards === false && d.godshard?.bound) return 'Godshards are not used in this campaign';
+    return '';
+  };
+  m.innerHTML = `<div class="pagehead"><div><h1>Choose your character</h1><p>Starting level ${esc(st.starting_level || 3)}${st.allow_import === false ? ', new characters only' : ''}${st.godshards === false ? ', no Godshards' : ''}${Array.isArray(st.allowed_peoples) && st.allowed_peoples.length ? ', peoples: ' + esc(st.allowed_peoples.join(', ')) : ''}.</p></div>
+   <a class="btn primary" href="../?new=1&campaign=${encodeURIComponent(S.camp.id)}" >➕ Build a new character</a></div>
+   ${st.house_rules ? `<div class="tip"><b>House rules:</b> <span class="prose">${esc(st.house_rules)}</span></div>` : ''}
+   ${mine.length ? `<div class="cards">${mine.map(c => { const why = ok(c); const d = c.data || {}; return `<div class="card"><div class="pc"><img src="${esc(/^data:image/.test(d.portrait || '') ? d.portrait : peopleArt(d.people))}" alt=""><div><h3 style="margin-top:0">${esc(d.name || c.name || 'Unnamed')}</h3><p class="note">${esc(d.people || '')} · level ${esc(d.level || 1)}${d.crewRole ? ' · ' + esc(d.crewRole) : ''}</p>
+     ${why ? `<p class="note err">${esc(why)}</p>` : `<button class="primary" data-pick="${esc(c.id)}">Sail with ${esc(d.name || 'this sailor')}</button>`}</div></div></div>`; }).join('')}</div>`
+     : `<div class="empty"><p>You have no characters saved to your account yet.</p><p>Build one in the character builder. It saves to your account automatically while you're signed in.</p></div>`}
+   <p class="note">Characters you built before signing in live only in that browser. Open the <a href="../">character builder</a> while signed in and it will offer to add them to your account.</p>`;
+  $$('[data-pick]', m).forEach(b => act(b, async () => {
+    await q(sb.rpc('select_character', { p_campaign: S.camp.id, p_char: b.dataset.pick }));
+    await loadParty(); S.camps = await q(sb.rpc('my_campaigns'));
+    toast('Welcome aboard!'); go(route('character'));
+  }));
+}
+
+// ---------------------------------------------------------------- crew and invitations
+async function crewPage(m) {
+  const cid = S.camp.id;
+  const invites = await q(sb.from('campaign_invites').select('*').eq('campaign_id', cid).order('created_at', { ascending: false }));
+  const link = code => location.origin + location.pathname + '#/join/' + code;
+  const live = i => !i.revoked_at && (!i.expires_at || new Date(i.expires_at) > new Date()) && (!i.max_uses || i.uses < i.max_uses);
+  const pending = S.party.filter(p => p.status === 'pending');
+  const active = S.party.filter(p => p.status === 'active');
+  m.innerHTML = `<div class="pagehead"><div><h1>Crew & invitations</h1><p>Invite players, approve them and manage who can see this campaign.</p></div><button class="primary" id="newinv">🗝 New invitation</button></div>
+  ${pending.length ? `<section class="card" style="border-color:var(--brass)"><h2>Waiting for approval</h2><ul class="list">${pending.map(p => `<li>${avatar(p)}<div class="main"><div class="t">${esc(p.display_name)}</div></div><button class="primary small" data-mm="approve" data-u="${p.user_id}">Let them in</button><button class="small danger" data-mm="reject" data-u="${p.user_id}">Decline</button></li>`).join('')}</ul></section>` : ''}
+  <section class="card"><h2>Invitations</h2>${invites.length ? `<ul class="list">${invites.map(i => `<li><div class="main"><div><span class="code">${esc(i.code)}</span> ${i.label ? `<b>${esc(i.label)}</b>` : ''} ${live(i) ? '<span class="tag ok">Active</span>' : '<span class="tag warn">' + (i.revoked_at ? 'Revoked' : 'Expired') + '</span>'}</div>
+     <div class="note">Used ${i.uses}${i.max_uses ? ' of ' + i.max_uses : ''} times${i.expires_at ? ' · expires ' + esc(when(i.expires_at)) : ''}${i.require_approval === true ? ' · needs approval' : i.require_approval === false ? ' · joins straight away' : ''}</div></div>
+     ${live(i) ? `<button class="small" data-copy="${esc(link(i.code))}">Copy link</button><button class="small danger" data-revoke="${i.id}">Revoke</button>` : ''}</li>`).join('')}</ul>` : '<p class="muted">No invitations yet. Make one and send the link to your players.</p>'}</section>
+  <section class="card"><h2>Members</h2><div class="scroll"><table class="t"><thead><tr><th>Member</th><th>Role</th><th>Character</th><th>Joined</th><th></th></tr></thead><tbody>
+   ${active.map(p => `<tr><td>${esc(p.display_name)}${p.user_id === S.user.id ? ' (you)' : ''}</td><td>${p.role === 'gm' ? '<span class="tag gm">Dungeon Master</span>' : 'Player'}</td><td>${esc(p.char_name || '—')}</td><td></td>
+    <td class="row">${p.user_id !== S.camp.owner && p.user_id !== S.user.id ? `${p.role === 'player' ? `<button class="small" data-mm="promote" data-u="${p.user_id}">Make co-DM</button>` : `<button class="small" data-mm="demote" data-u="${p.user_id}">Make player</button>`}<button class="small danger" data-mm="remove" data-u="${p.user_id}">Remove</button>` : ''}</td></tr>`).join('')}
+  </tbody></table></div><p class="note">Removing a player takes away their access to this campaign straight away. Their character stays in their account.</p></section>`;
+  act($('#newinv'), () => inviteDialog());
+  $$('[data-copy]', m).forEach(b => b.onclick = async () => { try { await navigator.clipboard.writeText(b.dataset.copy); toast('Link copied.'); } catch (e) { dialog(`<h2>Invitation link</h2><input value="${esc(b.dataset.copy)}" readonly onclick="this.select()"><div class="row end" style="margin-top:10px"><button onclick="this.closest('dialog').close()">Done</button></div>`); } });
+  $$('[data-revoke]', m).forEach(b => act(b, async () => { if (!await confirmBox('Nobody new will be able to join with this link.', 'Revoke', true)) return; await q(sb.from('campaign_invites').update({ revoked_at: new Date().toISOString() }).eq('id', b.dataset.revoke)); crewPage(m); }));
+  $$('[data-mm]', m).forEach(b => act(b, async () => {
+    const a = b.dataset.mm;
+    if ((a === 'remove' || a === 'reject') && !await confirmBox(a === 'remove' ? 'They will lose access to the campaign, its chat and handouts.' : 'Decline this request to join?', a === 'remove' ? 'Remove' : 'Decline', true)) return;
+    await q(sb.rpc('manage_member', { p_campaign: S.camp.id, p_user: b.dataset.u, p_action: a }));
+    await loadParty(); renderNav('crew'); crewPage(m);
+  }));
+}
+
+function inviteDialog() {
+  const d = dialog(`<form id="inf"><h2>New invitation</h2>
+   <label class="fld"><span>Label (only you see it)</span><input name="label" maxlength="80" placeholder="Discord group, Friday table…"></label>
+   <div class="grid2"><label class="fld"><span>Expires</span><select name="exp"><option value="">Never</option><option value="1">In 1 day</option><option value="7" selected>In 7 days</option><option value="30">In 30 days</option></select></label>
+   <label class="fld"><span>Number of uses</span><input name="max" type="number" min="1" placeholder="Unlimited"></label></div>
+   <label class="fld"><span>New players</span><select name="appr"><option value="">Follow the campaign setting (${S.camp.settings?.require_approval ? 'approve first' : 'join straight away'})</option><option value="1">Approve each player first</option><option value="0">Join straight away</option></select></label>
+   <div class="row end"><button type="button" onclick="this.closest('dialog').close()">Cancel</button><button class="primary">Create link</button></div></form>`);
+  $('#inf', d).onsubmit = async e => {
+    e.preventDefault(); const v = Object.fromEntries(new FormData(e.target));
+    try {
+      const row = { campaign_id: S.camp.id, label: v.label || '', expires_at: v.exp ? new Date(Date.now() + v.exp * 864e5).toISOString() : null, max_uses: v.max ? +v.max : null, require_approval: v.appr === '' ? null : v.appr === '1' };
+      const inv = await q(sb.from('campaign_invites').insert(row).select().single());
+      const url = location.origin + location.pathname + '#/join/' + inv.code;
+      dialog(`<h2>Invitation ready</h2><p>Send this link to your players. They'll be asked to sign in or create an account, then join.</p>
+        <label class="fld"><span>Link</span><input value="${esc(url)}" readonly id="invurl"></label><p>Or they can enter the code <span class="code">${esc(inv.code)}</span> on their dashboard.</p>
+        <div class="row end"><button id="cpy">Copy link</button><button class="primary" onclick="this.closest('dialog').close()">Done</button></div>`);
+      $('#cpy').onclick = async () => { try { await navigator.clipboard.writeText(url); toast('Link copied.'); } catch (x) { $('#invurl').select(); } };
+      $('#dlg').onclose = () => { if (location.hash.endsWith('/crew')) crewPage($('#main').firstElementChild); };
+    } catch (x) { fail(x); }
+  };
+}
+
+// ---------------------------------------------------------------- settings
+async function settingsPage(m) {
+  const c = S.camp, st = c.settings || {};
+  const owner = c.owner === S.user.id;
+  m.innerHTML = `<div class="pagehead"><div><h1>Campaign settings</h1></div></div>
+  <form id="sf" class="cols"><div>
+   <section class="card"><h2>The campaign</h2>
+    <label class="fld"><span>Name</span><input name="name" maxlength="120" value="${esc(c.name)}" required></label>
+    <label class="fld"><span>Description</span><textarea name="description" maxlength="4000" rows="5">${esc(c.description)}</textarea></label>
+    <div class="row"><div style="width:220px;height:110px;border-radius:10px;background:var(--sea2) center/cover;background-image:url(${esc(c.art_url ? artUrl(c.art_url) : ART('map'))})" id="artprev"></div>
+     <label class="btn">Upload artwork<input type="file" accept="image/*" id="artup" hidden></label>
+     <select id="artpick" style="width:auto"><option value="">…or pick from the book art</option>${['hero', 'harbor', 'map', 'port', 'storm', 'tavern', 'lighthouse', 'cliff', 'night', 'dusk', 'relics', 'crowd'].map(a => `<option value="${a}">${a}</option>`).join('')}</select></div>
+   </section>
+   <section class="card"><h2>House rules</h2><textarea name="house_rules" rows="6" maxlength="4000" placeholder="Optional rules your table uses. Players see this when they choose a character.">${esc(st.house_rules || '')}</textarea></section>
+  </div><div>
+   <section class="card"><h2>Characters</h2>
+    <div class="grid2"><label class="fld"><span>Starting level</span><input name="starting_level" type="number" min="1" max="20" value="${esc(st.starting_level ?? 3)}"></label>
+    <label class="fld"><span>Highest level</span><input name="max_level" type="number" min="1" max="20" value="${esc(st.max_level ?? 20)}"></label></div>
+    <label class="check"><input type="checkbox" name="allow_import" ${st.allow_import !== false ? 'checked' : ''}> Players may bring existing characters</label>
+    <label class="check"><input type="checkbox" name="godshards" ${st.godshards !== false ? 'checked' : ''}> Godshards are in play</label>
+    <fieldset style="border:1px solid var(--line);border-radius:8px;margin-top:10px"><legend>Allowed peoples (leave all unticked for any)</legend><div class="grid3">${PEOPLES.map(p => `<label class="check"><input type="checkbox" name="pp" value="${p}" ${(st.allowed_peoples || []).includes(p) ? 'checked' : ''}> ${p}</label>`).join('')}</div></fieldset>
+   </section>
+   <section class="card"><h2>Joining</h2><label class="check"><input type="checkbox" name="require_approval" ${st.require_approval ? 'checked' : ''}> Approve players before they join</label></section>
+   <div class="row"><button class="primary">Save settings</button></div>
+   <section class="card" style="margin-top:16px"><h2>Backups</h2><p>Download everything in this campaign, including GM-only material, as a file you can keep.</p><button type="button" id="exp">Download campaign backup</button></section>
+   ${owner ? `<section class="card"><h2>${c.status === 'archived' ? 'Archived' : 'Archive'}</h2><p>${c.status === 'archived' ? 'This campaign is archived. Invitations no longer work.' : 'Archiving keeps everything but stops new players joining.'}</p><button type="button" id="arch">${c.status === 'archived' ? 'Restore campaign' : 'Archive campaign'}</button>
+     <p style="margin-top:12px"><button type="button" class="danger" id="del">Delete campaign forever</button></p></section>` : ''}
+  </div></form>`;
+  let artUrlNew = null;
+  $('#artup').onchange = async e => { const f = e.target.files[0]; if (!f) return; try { artUrlNew = await uploadArt(f, 'campaign/' + c.id); $('#artprev').style.backgroundImage = `url(${artUrlNew})`; toast('Artwork uploaded. Save to keep it.'); } catch (x) { fail(x); } };
+  $('#artpick').onchange = e => { if (!e.target.value) return; artUrlNew = new URL(ART(e.target.value), location.href).href; $('#artprev').style.backgroundImage = `url(${artUrlNew})`; };
+  $('#sf').onsubmit = async e => {
+    e.preventDefault();
+    const f = e.target, v = Object.fromEntries(new FormData(f));
+    try {
+      const settings = { ...st, starting_level: Math.max(1, Math.min(20, +v.starting_level || 3)), max_level: Math.max(1, Math.min(20, +v.max_level || 20)), allow_import: !!v.allow_import, godshards: !!v.godshards,
+        require_approval: !!v.require_approval, house_rules: v.house_rules || '', allowed_peoples: $$('[name=pp]:checked', f).map(x => x.value) };
+      const patch = { name: v.name.trim(), description: v.description, settings };
+      if (artUrlNew) patch.art_url = artUrlNew;
+      S.camp = await q(sb.from('campaigns').update(patch).eq('id', c.id).select().single());
+      toast('Settings saved.'); renderNav('settings'); setChrome({ nav: true, campName: S.camp.name });
+    } catch (x) { fail(x); }
+  };
+  act($('#exp'), async () => {
+    const data = await q(sb.rpc('export_campaign', { p_campaign: c.id }));
+    const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify(data, null, 1)], { type: 'application/json' }));
+    a.download = c.name.replace(/[^\w]+/g, '-') + '-' + new Date().toISOString().slice(0, 10) + '.json'; a.click();
+  });
+  act($('#arch'), async () => { S.camp = await q(sb.from('campaigns').update({ status: c.status === 'archived' ? 'active' : 'archived' }).eq('id', c.id).select().single()); settingsPage(m); });
+  act($('#del'), async () => {
+    const d = dialog(`<form id="df"><h2>Delete ${esc(c.name)}?</h2><p>This removes the campaign, its chat, notes, encounters, journal and adventure progress for everyone. Characters stay in their owners' accounts. This can't be undone, so download a backup first.</p>
+     <label class="fld"><span>Type the campaign name to confirm</span><input name="n" autocomplete="off"></label><div class="row end"><button type="button" onclick="this.closest('dialog').close()">Cancel</button><button class="primary danger">Delete forever</button></div></form>`);
+    $('#df', d).onsubmit = async e => { e.preventDefault(); if (e.target.n.value.trim() !== c.name) { toast('The name does not match.', { err: true }); return; }
+      try { await q(sb.from('campaigns').delete().eq('id', c.id)); closeDialog(); loadedFor = null; S.camps = []; toast('Campaign deleted.'); location.hash = '#/'; } catch (x) { fail(x); } };
+  });
+}
