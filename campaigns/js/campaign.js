@@ -161,7 +161,7 @@ async function sheetPage(m, page) {
 
 // The character builder runs inside the frame; its dice go through the campaign's server roller.
 let bridged = false;
-function bridgeSheet() {
+export function bridgeSheet() {
   if (bridged) return; bridged = true;
   addEventListener('message', async e => {
     if (e.origin !== location.origin || e.data?.type !== '7ds-roll' || !S.camp) return;

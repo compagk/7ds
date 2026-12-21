@@ -23,11 +23,16 @@ export async function tablePage(m) {
    <section class="vtt-stage" aria-label="Map">
      <div class="vtt-bar"><b id="vtitle">The table</b><span id="vlive"></span><span class="spacer"></span>
        ${gm ? `<div class="seg" role="group" aria-label="Tool"><button data-tool="move" class="on" title="Move tokens">✋ Move</button><button data-tool="reveal" title="Drag to reveal part of the map">☀ Reveal</button><button data-tool="cover" title="Drag to hide part of the map again">☁ Hide</button><button data-tool="ping" title="Click to point something out">📍 Ping</button></div>`
-         : `<button class="small" data-tool="ping" title="Click the map to point something out">📍 Ping</button><button class="small" id="vhand">🖼 Handouts</button>${!gm ? `<a class="btn small" href="${route('home')}">‹ Leave</a>` : ''}`}
+         : `<button class="small" data-tool="ping" title="Click the map to point something out">📍 Ping</button>${!gm ? `<a class="btn small" href="${route('home')}">‹ Leave</a>` : ''}`}
        <button class="small" id="zout" aria-label="Zoom out">−</button><button class="small" id="zin" aria-label="Zoom in">+</button></div>
      <div class="vtt-scroll" id="vscroll"><div class="vtt-board" id="vboard"></div></div>
+     <div class="vtt-view" id="vview" hidden role="region" aria-label="Handout"></div>
    </section>
-   <section class="vtt-chat chatcol" aria-label="Chat and dice"><details class="x" style="margin:8px"><summary>🎲 Dice</summary><div>${rollerPanel({ compact: true })}<div id="lastroll"></div></div></details><div id="vchat" style="flex:1;min-height:0"></div></section>
+   <section class="vtt-chat chatcol" aria-label="Chat, dice${gm ? '' : ', sheet and handouts'}">
+     ${gm ? '' : `<nav class="tabs vtt-rtabs" role="tablist"><a href="#" data-rt="chat" class="on" role="tab">💬 Chat</a><a href="#" data-rt="sheet" role="tab">🧑 My sheet</a><a href="#" data-rt="hand" role="tab">🖼 Handouts</a></nav>`}
+     <div class="vtt-rpane" data-pane="chat"><details class="x" style="margin:8px"><summary>🎲 Dice</summary><div>${rollerPanel({ compact: true })}<div id="lastroll"></div></div></details><div id="vchat" style="flex:1;min-height:0"></div></div>
+     ${gm ? '' : '<div class="vtt-rpane" data-pane="sheet" hidden></div><div class="vtt-rpane vtt-hand" data-pane="hand" hidden></div>'}
+   </section>
   </div>`;
   await chatPage($('#vchat', m), S.channels.find(c => c.key === 'general')?.id, { compact: true });
   wireRoller($('.vtt-chat', m), { onRolled: r => { $('#lastroll', m).innerHTML = rollCard(r); } });
@@ -35,7 +40,13 @@ export async function tablePage(m) {
   act($('#zin', m), () => { st.zoom = Math.min(4, st.zoom * 1.25); layout(); });
   act($('#zout', m), () => { st.zoom = Math.max(0.4, st.zoom / 1.25); layout(); });
   if (gm) $$('[data-tab]', m).forEach(a => a.onclick = e => { e.preventDefault(); $$('[data-tab]', m).forEach(x => x.classList.toggle('on', x === a)); panel(a.dataset.tab); });
-  else act($('#vhand', m), handoutDrawer);
+  else $$('[data-rt]', m).forEach(a => a.onclick = e => { e.preventDefault(); rtab(a.dataset.rt); });
+  // Links inside the table (chat's "Open handout") open the handout here instead of another page.
+  m.addEventListener('click', e => {
+    const a = e.target.closest('a[href]'); if (!a) return;
+    const hit = a.getAttribute('href').match(/^#\/c\/[^/]+\/handouts\/([0-9a-f-]{36})$/);
+    if (hit) { e.preventDefault(); showHandout(hit[1]); }
+  });
   await reload();
   if (gm) panel('boards');
   connect();
@@ -65,7 +76,7 @@ function connect() {
   let t;
   const later = () => { clearTimeout(t); t = setTimeout(() => reload().then(() => st.gm && panel(current())).catch(fail), 150); };
   st.rt = sb.channel('vtt-' + cid, { config: { broadcast: { self: false } } })
-    .on('postgres_changes', { event: '*', schema: 'public', table: 'vtt_state', filter: `campaign_id=eq.${cid}` }, p => { const n = p.new || {}; if (!st.gm && n.spotlight && n.spotlight_at && n.spotlight_at !== st.lastSpot) { st.lastSpot = n.spotlight_at; spotlight(n.spotlight); } later(); })
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'vtt_state', filter: `campaign_id=eq.${cid}` }, p => { const n = p.new || {}; if (!st.gm && !n.spotlight && st.viewId && st.viewId === st.state.spotlight) closeView(); if (!st.gm && n.spotlight && n.spotlight_at && n.spotlight_at !== st.lastSpot) { st.lastSpot = n.spotlight_at; spotlight(n.spotlight); } later(); })
     .on('postgres_changes', { event: '*', schema: 'public', table: 'vtt_boards', filter: `campaign_id=eq.${cid}` }, later)
     .on('postgres_changes', { event: '*', schema: 'public', table: 'vtt_tokens', filter: `campaign_id=eq.${cid}` }, p => {
       const n = p.new; if (p.eventType === 'UPDATE' && n && st.board && n.board_id === st.board.id && !st.drag) { const i = st.tokens.findIndex(x => x.id === n.id); if (i >= 0 && !n.hidden === !st.tokens[i].hidden) { st.tokens[i] = n; drawTokens(); return; } } later(); })
@@ -210,23 +221,41 @@ function showPing({ x, y, name, color }) {
   board.append(el); setTimeout(() => el.remove(), 2600);
 }
 
-// ------------------------------------------------------------------ player: handouts and spotlight
-async function spotlight(id) {
-  const h = (await q(sb.from('handouts').select('*').eq('id', id).maybeSingle()).catch(() => null));
-  if (!h) return;
-  const d = dialog(`<h2>${esc(h.title)}</h2>${h.file_path ? `<img data-file="${esc(h.file_path)}" alt="${esc(h.title)}" style="width:100%;max-height:60vh;object-fit:contain;border-radius:8px;background:var(--paper2)">` : ''}${h.body ? `<div class="prose" style="margin-top:8px">${fmt(h.body)}</div>` : ''}
-    <div class="row end" style="margin-top:10px"><a class="btn" href="${route('handouts', h.id)}" target="_blank" rel="noopener">Open in handouts</a><button class="primary" id="spclose">Close</button></div>`, { wide: true });
-  act($('#spclose', d), () => closeDialog());
-  hydrateFiles(d);
+// ------------------------------------------------------------------ handouts and the sheet, inside the table
+const spotlight = id => showHandout(id);
+
+// Shows a handout over the map, inside the table.
+async function showHandout(id) {
+  const h = await q(sb.from('handouts').select('*').eq('id', id).maybeSingle()).catch(() => null);
+  const v = $('#vview', st.m); if (!h || !v) return;
+  v.innerHTML = `<div class="vtt-vhead"><b>${esc(h.title)}</b><span class="spacer"></span><button class="small" id="vvclose" aria-label="Close the handout">✕ Close</button></div>
+    <div class="vtt-vbody">${h.file_path ? (/\.pdf$/i.test(h.file_path) ? `<a class="btn" data-file="${esc(h.file_path)}" target="_blank" rel="noopener">Open the PDF</a>` : `<img data-file="${esc(h.file_path)}" alt="${esc(h.title)}">`) : ''}${h.body ? `<div class="prose">${fmt(h.body)}</div>` : ''}</div>`;
+  v.hidden = false; st.viewId = id;
+  $('#vvclose', v).onclick = closeView;
+  hydrateFiles(v);
 }
 
-async function handoutDrawer() {
-  const rows = await q(sb.from('handouts').select('*').eq('campaign_id', S.camp.id).order('revealed_at', { ascending: false }));
-  const d = dialog(`<h2>Shared handouts</h2>${rows.length ? `<div class="cards">${rows.map(h => `<article class="card"><h3 style="margin:0 0 6px">${esc(h.title)}</h3>${h.file_path ? `<img data-file="${esc(h.file_path)}" alt="" style="width:100%;max-height:220px;object-fit:contain;border-radius:8px;background:var(--paper2)">` : ''}${h.body ? `<div class="prose note">${fmt(h.body.slice(0, 300))}</div>` : ''}<button class="small" data-open="${h.id}">View</button></article>`).join('')}</div>` : '<p class="muted">Nothing has been shared yet.</p>'}
-    <div class="row end"><button id="hdclose">Close</button></div>`, { wide: true });
-  act($('#hdclose', d), () => closeDialog());
-  $$('[data-open]', d).forEach(b => act(b, () => spotlight(b.dataset.open)));
-  hydrateFiles(d);
+function closeView() { const v = $('#vview', st.m); if (v) { v.hidden = true; v.innerHTML = ''; } st.viewId = null; }
+
+function rtab(k) {
+  $$('[data-rt]', st.m).forEach(x => x.classList.toggle('on', x.dataset.rt === k));
+  $$('[data-pane]', st.m).forEach(p => p.hidden = p.dataset.pane !== k);
+  if (k === 'sheet') sheetPane();
+  if (k === 'hand') handList();
+}
+
+async function sheetPane() {
+  const el = $('[data-pane=sheet]', st.m); if (el.firstChild) return;
+  if (!S.me.char_id) { el.innerHTML = `<p class="muted" style="padding:12px">Choose your character first, on the <a href="${route('character')}">Character sheet</a> page.</p>`; return; }
+  el.innerHTML = `<iframe class="vtt-sheet" title="Character sheet for ${esc(S.me.char_name || '')}" src="../builder/?embed=1&campaign=${encodeURIComponent(S.camp.id)}&char=${encodeURIComponent(S.me.char_id)}#play"></iframe>`;
+  (await import('./campaign.js')).bridgeSheet?.();
+}
+
+async function handList() {
+  const el = $('[data-pane=hand]', st.m);
+  const rows = await q(sb.from('handouts').select('id,title').eq('campaign_id', S.camp.id).order('revealed_at', { ascending: false }));
+  el.innerHTML = rows.length ? `<ul class="list vtt-list">${rows.map(h => `<li><a href="#" class="main" data-open="${h.id}">${esc(h.title)}</a></li>`).join('')}</ul>` : '<p class="muted">Nothing has been shared yet.</p>';
+  $$('[data-open]', el).forEach(a => a.onclick = e => { e.preventDefault(); showHandout(a.dataset.open); });
 }
 
 // ------------------------------------------------------------------ DM panels
@@ -355,8 +384,8 @@ async function handoutsPanel(el) {
     <ul class="list vtt-list">${rows.map(h => `<li data-name="${esc(h.title.toLowerCase())}"><span class="main">${esc(h.title)} ${h.audience === 'gm' ? '<span class="tag gm">GM only</span>' : '<span class="tag ok">shared</span>'}</span><button class="small ${h.id === showing ? 'primary' : ''}" data-show="${h.id}">${h.id === showing ? 'Showing' : '🖥 Show'}</button></li>`).join('') || '<li class="muted">No handouts yet. Load them from the book on the Handouts page.</li>'}</ul>
     <p class="note">🖥 Show pops the handout up on every player's screen and shares it with the party.</p>`;
   $('#hfind', el).oninput = e => { const v = e.target.value.toLowerCase(); $$('[data-name]', el).forEach(li => li.hidden = !!v && !li.dataset.name.includes(v)); };
-  $$('[data-show]', el).forEach(b => act(b, async () => { await q(sb.rpc('vtt_spotlight', { p_campaign: S.camp.id, p_handout: b.dataset.show })); toast('Showing it to the table.'); await reload(); handoutsPanel(el); }));
-  act($('#hstop', el), async () => { await q(sb.rpc('vtt_spotlight', { p_campaign: S.camp.id, p_handout: null })); await reload(); handoutsPanel(el); });
+  $$('[data-show]', el).forEach(b => act(b, async () => { await q(sb.rpc('vtt_spotlight', { p_campaign: S.camp.id, p_handout: b.dataset.show })); toast('Showing it to the table.'); showHandout(b.dataset.show); await reload(); handoutsPanel(el); }));
+  act($('#hstop', el), async () => { await q(sb.rpc('vtt_spotlight', { p_campaign: S.camp.id, p_handout: null })); closeView(); await reload(); handoutsPanel(el); });
 }
 
 async function partyPanel(el) {
