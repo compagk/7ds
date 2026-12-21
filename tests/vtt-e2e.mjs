@@ -23,6 +23,31 @@ async function ctx(name) {
   return p;
 }
 const q1 = p => p.evaluate(() => document.querySelector('.dice3d-total b')?.textContent);
+// A small .glb (a coloured box, h tall) built in memory for the 3D tests.
+function glbBox(h = 2, rgba = [0.55, 0.35, 0.2, 1]) {
+  const F = [[[1, 0, 0], [[1, -1, -1], [1, 1, -1], [1, 1, 1], [1, -1, 1]]], [[-1, 0, 0], [[-1, -1, 1], [-1, 1, 1], [-1, 1, -1], [-1, -1, -1]]],
+    [[0, 1, 0], [[-1, 1, -1], [-1, 1, 1], [1, 1, 1], [1, 1, -1]]], [[0, -1, 0], [[-1, -1, 1], [-1, -1, -1], [1, -1, -1], [1, -1, 1]]],
+    [[0, 0, 1], [[-1, -1, 1], [1, -1, 1], [1, 1, 1], [-1, 1, 1]]], [[0, 0, -1], [[1, -1, -1], [-1, -1, -1], [-1, 1, -1], [1, 1, -1]]]];
+  const pos = [], nor = [], idx = [];
+  F.forEach(([n, q], f) => { q.forEach(v => { pos.push(v[0], (v[1] + 1) / 2 * h, v[2]); nor.push(...n); }); idx.push(f * 4, f * 4 + 1, f * 4 + 2, f * 4, f * 4 + 2, f * 4 + 3); });
+  const P = Buffer.from(new Float32Array(pos).buffer), N = Buffer.from(new Float32Array(nor).buffer), I = Buffer.from(new Uint16Array(idx).buffer);
+  const bin = Buffer.concat([P, N, I, Buffer.alloc((4 - (P.length + N.length + I.length) % 4) % 4)]);
+  const json = { asset: { version: '2.0' }, scene: 0, scenes: [{ nodes: [0] }], nodes: [{ mesh: 0 }],
+    meshes: [{ primitives: [{ attributes: { POSITION: 0, NORMAL: 1 }, indices: 2, material: 0 }] }], materials: [{ pbrMetallicRoughness: { baseColorFactor: rgba, metallicFactor: 0, roughnessFactor: 0.8 } }],
+    buffers: [{ byteLength: bin.length }], bufferViews: [{ buffer: 0, byteOffset: 0, byteLength: P.length }, { buffer: 0, byteOffset: P.length, byteLength: N.length }, { buffer: 0, byteOffset: P.length + N.length, byteLength: I.length }],
+    accessors: [{ bufferView: 0, componentType: 5126, count: 24, type: 'VEC3', min: [-1, 0, -1], max: [1, h, 1] }, { bufferView: 1, componentType: 5126, count: 24, type: 'VEC3' }, { bufferView: 2, componentType: 5123, count: 36, type: 'SCALAR' }] };
+  let J = Buffer.from(JSON.stringify(json)); J = Buffer.concat([J, Buffer.alloc((4 - J.length % 4) % 4, 0x20)]);
+  const head = Buffer.alloc(12); head.write('glTF', 0); head.writeUInt32LE(2, 4); head.writeUInt32LE(12 + 8 + J.length + 8 + bin.length, 8);
+  const ch = (b, t) => { const x = Buffer.alloc(8); x.writeUInt32LE(b.length, 0); x.writeUInt32LE(t, 4); return Buffer.concat([x, b]); };
+  return Buffer.concat([head, ch(J, 0x4E4F534A), ch(bin, 0x004E4942)]);
+}
+const psql = sql => execFileSync('psql', [DB, '-Atc', sql]).toString().trim();
+async function asPlayer(p) {
+  const token = await p.evaluate(() => JSON.parse(localStorage.getItem('sb-127-auth-token')));
+  const { createClient } = await import('@supabase/supabase-js');
+  const sb = createClient(CFG.url, CFG.key, { auth: { persistSession: false } }); await sb.auth.setSession({ access_token: token.access_token, refresh_token: token.refresh_token });
+  return sb;
+}
 const shot = (p, n) => p.screenshot({ path: `${SHOTS}/${n}.png` });
 const step = async (label, fn) => { process.stdout.write(label + ' … '); try { await fn(); console.log('ok'); } catch (e) { console.log('FAILED'); console.log(errors.join('\n')); for (const [i, p] of pages.entries()) await p.screenshot({ path: `${SHOTS}/vttfail-${i}.png` }).catch(() => {}); throw e; } };
 async function signUp(p, name, url = BASE + '/campaigns/') {
@@ -265,6 +290,68 @@ await step('the DM rotates the board and fog, tokens and players turn with it', 
   await mara.waitForTimeout(500);
   const t2 = await tokPos(mara, 'Mara');
   if (Math.abs(t2.x - t0.x) > 0.04 || Math.abs(t2.y - t0.y) > 0.04) throw new Error('four turns did not bring the token back');
+});
+await step('the DM uploads a 3D model; players can only load it once it is in play', async () => {
+  await gm.click('[data-tab=models]');
+  await gm.setInputFiles('#mup input[type=file]', { name: 'tower.glb', mimeType: 'model/gltf-binary', buffer: glbBox(3) });
+  await gm.fill('#mup input[name=name]', 'Tower'); await gm.click('#mup button');
+  await gm.waitForSelector('[data-place]');
+  const path = psql(`select path from vtt_models where campaign_id = '${cid}'`);
+  const sb = await asPlayer(mara);
+  const check = async () => ({ rows: (await sb.from('vtt_models').select('id').eq('campaign_id', cid)).data.length, file: !(await sb.storage.from('files').createSignedUrl(path, 60)).error });
+  let c = await check(); if (c.rows || c.file) throw new Error('player could read a model not in play: ' + JSON.stringify(c));
+  await gm.click('[data-place]'); await gm.waitForSelector('#psize');
+  c = await check(); if (c.rows !== 1 || !c.file) throw new Error('player could not read a model in play: ' + JSON.stringify(c));
+  await gm.check('#phid'); await gm.waitForSelector('[data-psel] + .tag');
+  c = await check(); if (c.rows || c.file) throw new Error('player could read a hidden model: ' + JSON.stringify(c));
+  const hid = await sb.from('vtt_props').select('id').eq('campaign_id', cid); if (hid.data.length) throw new Error('player saw hidden scenery');
+  await gm.uncheck('#phid'); await gm.waitForFunction(() => !document.querySelector('[data-psel] + .tag'));
+  await gm.fill('#psize', '3'); await gm.press('#psize', 'Tab');
+  // a player can't add or move scenery
+  const ins = await sb.from('vtt_props').insert({ board_id: psql(`select board_id from vtt_state where campaign_id = '${cid}'`), campaign_id: cid, model_id: psql(`select id from vtt_models where campaign_id = '${cid}'`) });
+  if (!ins.error) throw new Error('player could place scenery');
+  // give Mara's token the model too
+  await gm.click('[data-tab=tokens]'); await gm.click('[data-t]:text("Mara")');
+  await gm.selectOption('#tf select[name=model]', { label: 'Tower' }); await gm.click('#tf button.primary');
+  await gm.waitForFunction(() => !document.querySelector('#dlg[open]'));
+});
+await step('the 3D view shows the board, fog, tokens and scenery for the DM and players', async () => {
+  for (const p of [gm, mara]) {
+    await p.click('#v3d'); await p.waitForSelector('canvas.v3d-canvas');
+    await p.waitForFunction(() => document.querySelector('#v3dwrap').__t3?.screenOf('token', [...document.querySelectorAll('.vtok')].find(b => b.getAttribute('aria-label') === 'Mara')?.dataset.tok), null, { timeout: 15000 });
+  }
+  await gm.waitForTimeout(1500); await shot(gm, 'vtt-19-gm-3d'); await shot(mara, 'vtt-20-player-3d');
+  // Fog covers the same parts of the map in 3D as in 2D.
+  await mara.click('[data-v3=top]'); await mara.waitForTimeout(400);
+  const fogCheck = await mara.evaluate(() => {
+    const c = document.querySelector('#vfog'), g = c.getContext('2d'), t3 = document.querySelector('#v3dwrap').__t3, out = { dark: null, open: null };
+    for (let i = 1; i < 20 && !(out.dark && out.open); i++) for (let j = 1; j < 20; j++) {
+      const x = i / 20, y = j / 20, a = g.getImageData(Math.floor(x * c.width), Math.floor(y * c.height), 1, 1).data[3];
+      if (a === 255 && !out.dark) out.dark = t3.sample(x, y); if (a === 0 && !out.open) out.open = t3.sample(x, y);
+    }
+    return out;
+  });
+  if (!fogCheck.dark || fogCheck.dark[0] + fogCheck.dark[1] + fogCheck.dark[2] > 90) throw new Error('fog missing in 3D: ' + JSON.stringify(fogCheck));
+  if (!fogCheck.open || fogCheck.open[0] + fogCheck.open[1] + fogCheck.open[2] < 200) throw new Error('revealed map not drawn in 3D: ' + JSON.stringify(fogCheck));
+  await mara.click('[data-v3=reset]'); await mara.waitForTimeout(300); await shot(mara, 'vtt-20-player-3d');
+  if (await mara.locator('[data-tool=ping]').isEnabled()) throw new Error('ping should be off in 3D');
+  const rows = psql(`select id from vtt_props where campaign_id = '${cid}'`);
+  if (!(await mara.evaluate(id => !!document.querySelector('#v3dwrap').__t3.screenOf('prop', id), rows))) throw new Error('player does not see the scenery');
+});
+await step('a player drags their token in 3D and it moves for everyone', async () => {
+  const id = psql(`select id from vtt_tokens where campaign_id = '${cid}' and label = 'Mara'`);
+  const before = psql(`select x || ',' || y from vtt_tokens where id = '${id}'`);
+  await mara.click('[data-v3=top]'); await mara.waitForTimeout(400);
+  const a = await mara.evaluate(id => document.querySelector('#v3dwrap').__t3.screenOf('token', id), id);
+  const box = await mara.locator('canvas.v3d-canvas').boundingBox();
+  const to = { x: Math.max(box.x + 20, Math.min(box.x + box.width - 20, a.x + 90)), y: Math.max(box.y + 20, Math.min(box.y + box.height - 20, a.y + 40)) };
+  await mara.mouse.move(a.x, a.y); await mara.mouse.down(); await mara.mouse.move(to.x, to.y, { steps: 10 }); await mara.mouse.up();
+  await gm.waitForFunction(id => true, id);
+  for (let i = 0; i < 40 && psql(`select x || ',' || y from vtt_tokens where id = '${id}'`) === before; i++) await mara.waitForTimeout(200);
+  const after = psql(`select x || ',' || y from vtt_tokens where id = '${id}'`);
+  if (after === before) throw new Error('token did not move');
+  await gm.waitForTimeout(800); await shot(mara, 'vtt-21-player-3d-moved'); await shot(gm, 'vtt-22-gm-3d-moved');
+  for (const p of [gm, mara]) { await p.click('#v3d'); await p.waitForSelector('#v3dwrap', { state: 'hidden' }); }
 });
 await step('taking the board off the table clears it for players', async () => {
   await gm.click('[data-tab=boards]'); await gm.click('#offt');

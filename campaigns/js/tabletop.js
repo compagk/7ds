@@ -15,19 +15,21 @@ export async function tablePage(m) {
   const gm = isGM();
   setChrome({ nav: false, campName: S.camp.name + ' · table', full: true });
   m.classList.add('full');
-  st = { m, gm, boards: [], board: null, tokens: [], state: null, editId: null, tool: 'move', rt: null, mapUrl: '', lastSpot: null, zoom: 1 };
+  st = { m, gm, boards: [], board: null, tokens: [], state: null, editId: null, tool: 'move', rt: null, mapUrl: '', lastSpot: null, zoom: 1, props: [], models: [], selProp: null, view3d: false, t3: null };
   m.innerHTML = `<div class="vtt ${gm ? 'gm' : 'player'}">
    ${gm ? `<aside class="vtt-side" aria-label="Table controls">
      <div class="row" style="margin-bottom:6px"><a class="btn small" href="${route('home')}">‹ Leave table</a><span class="spacer"></span><a class="btn small" href="${route('live')}">⚓ Session</a></div>
-     <nav class="tabs vtt-tabs" role="tablist">${[['boards', '🗺 Boards'], ['tokens', '♟ Tokens'], ['handouts', '🖼 Handouts'], ['party', '👥 Party'], ['enc', '⚔️ Fight']].map(([k, l], i) => `<a href="#" data-tab="${k}" class="${i ? '' : 'on'}" role="tab">${l}</a>`).join('')}</nav>
+     <nav class="tabs vtt-tabs" role="tablist">${[['boards', '🗺 Boards'], ['tokens', '♟ Tokens'], ['handouts', '🖼 Handouts'], ['models', '🧊 3D'], ['party', '👥 Party'], ['enc', '⚔️ Fight']].map(([k, l], i) => `<a href="#" data-tab="${k}" class="${i ? '' : 'on'}" role="tab">${l}</a>`).join('')}</nav>
      <div id="vpanel"></div></aside>` : ''}
    <section class="vtt-stage" aria-label="Map">
      <div class="vtt-bar"><b id="vtitle">The table</b><span id="vlive"></span><span class="spacer"></span>
        ${gm ? `<div class="seg" role="group" aria-label="Tool"><button data-tool="move" class="on" title="Move tokens">✋ Move</button><button data-tool="reveal" title="Drag to reveal part of the map">☀ Reveal</button><button data-tool="cover" title="Drag to hide part of the map again">☁ Hide</button><button data-tool="ping" title="Click to point something out">📍 Ping</button><button data-tool="crop" title="Drag a box: players see only that part of the map">✂️ Crop view</button></div><span class="seg" id="vfogshape" hidden role="group" aria-label="Fog shape"><button data-shape="box" class="on" title="Drag a box">▭ Box</button><button data-shape="brush" title="Paint freely, like an eraser (Reveal) or a brush (Hide)">🖌 Brush</button><label class="vbsize" title="Brush size"><span class="sr">Brush size</span><input type="range" id="vbsize" min="1" max="20" value="4" aria-label="Brush size"></label></span>`
          : `<button class="small" data-tool="ping" title="Click the map to point something out">📍 Ping</button>${!gm ? `<a class="btn small" href="${route('home')}">‹ Leave</a>` : ''}`}
        ${gm ? '<button class="small" id="vrot" hidden title="Turn the map a quarter turn clockwise for everyone (fog, crop and tokens turn with it)">↻ Rotate</button><button class="small" id="vwhole" hidden title="Switch between the cropped part and the whole map">🗺 Whole map</button><button class="small" id="vprev" aria-pressed="false" title="See the map the way players see it">👁 Preview as players</button>' : ''}
+       <button class="small" id="v3d" aria-pressed="false" title="Show the table in 3D">🧊 3D</button>
        <button class="small" id="zout" aria-label="Zoom out">−</button><button class="small" id="zin" aria-label="Zoom in">+</button></div>
      <div class="vtt-scroll" id="vscroll"><div class="vtt-board" id="vboard"></div></div>
+     <div class="vtt-3d" id="v3dwrap" hidden></div>
      <div class="vtt-view" id="vview" hidden role="region" aria-label="Handout"></div>
    </section>
    <section class="vtt-chat chatcol" aria-label="Chat, dice${gm ? '' : ', sheet and handouts'}">
@@ -48,6 +50,7 @@ export async function tablePage(m) {
     $('#vbsize', m).oninput = e => localStorage.setItem('7ds-vtt-brush', e.target.value);
   }
   if (gm) $('#vprev', m).onclick = () => { st.preview = !st.preview; const b = $('#vprev', m); b.setAttribute('aria-pressed', st.preview); b.classList.toggle('primary', st.preview); m.querySelector('.vtt').classList.toggle('previewing', st.preview); draw(); };
+  act($('#v3d', m), () => toggle3d(!st.view3d));
   act($('#zin', m), () => { st.zoom = Math.min(4, st.zoom * 1.25); layout(); });
   act($('#zout', m), () => { st.zoom = Math.max(0.4, st.zoom / 1.25); layout(); });
   if (gm) $$('[data-tab]', m).forEach(a => a.onclick = e => { e.preventDefault(); $$('[data-tab]', m).forEach(x => x.classList.toggle('on', x === a)); panel(a.dataset.tab); });
@@ -61,6 +64,7 @@ export async function tablePage(m) {
   await reload();
   if (gm) panel('boards');
   connect();
+  if (localStorage.getItem('7ds-vtt-3d') === '1') toggle3d(true);
   addEventListener('resize', layout);
   addEventListener('resize', () => st?.fitView?.());
 }
@@ -78,6 +82,11 @@ async function reload() {
   }
   st.board = st.boards.find(b => b.id === st.editId) || null;
   st.tokens = st.board ? await q(sb.from('vtt_tokens').select('*').eq('board_id', st.board.id).order('created_at')) : [];
+  // 3D: scenery on this board and the models in use (players get only what is in play).
+  [st.props, st.models] = await Promise.all([
+    st.board ? q(sb.from('vtt_props').select('*').eq('board_id', st.board.id).order('created_at')).catch(() => []) : [],
+    q(sb.from('vtt_models').select('*').eq('campaign_id', cid).order('name')).catch(() => [])]);
+  if (st.selProp && !st.props.some(p => p.id === st.selProp)) st.selProp = null;
   st.mapUrl = st.board?.map_path ? await fileUrl(st.board.map_path) : '';
   draw();
   if (st.lastSpot === null) st.lastSpot = (st.state.spotlight_at || '') + JSON.stringify(st.state.spotlight_crop || null);
@@ -90,6 +99,7 @@ function connect() {
   st.rt = sb.channel('vtt-' + cid, { config: { broadcast: { self: false } } })
     .on('postgres_changes', { event: '*', schema: 'public', table: 'vtt_state', filter: `campaign_id=eq.${cid}` }, p => { const n = p.new || {}; if (!st.gm && !n.spotlight && st.viewId && st.viewId === st.state.spotlight) closeView(); const key = n.spotlight_at + JSON.stringify(n.spotlight_crop || null); if (!st.gm && n.spotlight && n.spotlight_at && key !== st.lastSpot) { st.lastSpot = key; showHandout(n.spotlight, n.spotlight_crop); } later(); })
     .on('postgres_changes', { event: '*', schema: 'public', table: 'vtt_boards', filter: `campaign_id=eq.${cid}` }, later)
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'vtt_props', filter: `campaign_id=eq.${cid}` }, later)
     .on('postgres_changes', { event: '*', schema: 'public', table: 'vtt_tokens', filter: `campaign_id=eq.${cid}` }, p => {
       const n = p.new; if (p.eventType === 'UPDATE' && n && st.board && n.board_id === st.board.id && !st.drag) { const i = st.tokens.findIndex(x => x.id === n.id); if (i >= 0 && !n.hidden === !st.tokens[i].hidden) { st.tokens[i] = n; drawTokens(); return; } } later(); })
     .on('broadcast', { event: 'sync' }, () => { if (!st.gm) later(); })
@@ -105,7 +115,7 @@ function connect() {
   on('combatants', () => { if (st.gm && current() === 'enc') panel('enc'); });
   on('encounters', () => { if (st.gm && current() === 'enc') panel('enc'); });
   // leaving the page closes the channel
-  const stop = () => { if (st?.rt) { sb.removeChannel(st.rt); st.rt = null; } removeEventListener('hashchange', stop); removeEventListener('resize', layout); };
+  const stop = () => { st?.t3?.close(); if (st) st.t3 = null; if (st?.rt) { sb.removeChannel(st.rt); st.rt = null; } removeEventListener('hashchange', stop); removeEventListener('resize', layout); };
   addEventListener('hashchange', stop);
 }
 // Rows a player can no longer see send them no change event, so the DM nudges players to reload.
@@ -120,7 +130,7 @@ function draw() {
   $('#vtitle', st.m).textContent = b ? b.name : 'The table';
   if (st.preview) $('#vlive', st.m).innerHTML = b && onTable ? '<span class="tag ok">👁 Preview: exactly what players see</span>' : '<span class="tag gm">👁 Preview: players see this only once you put it on the table</span>';
   else $('#vlive', st.m).innerHTML = st.gm ? (b ? (onTable ? '<span class="tag ok">On the table: players see this</span>' : '<span class="tag gm">Only you can see this board</span>') : '') : (b ? '<span class="tag ok">Live</span>' : '');
-  if (!b) { board.innerHTML = `<div class="empty" style="margin:40px">${st.gm ? 'Create a board from the Boards tab: pick one of the book\'s player maps, a handout or your own picture.' : 'Waiting for the Dungeon Master to put a map on the table.'}</div>`; board.style.width = ''; board.style.height = ''; return; }
+  if (!b) { st.t3?.update(); board.innerHTML = `<div class="empty" style="margin:40px">${st.gm ? 'Create a board from the Boards tab: pick one of the book\'s player maps, a handout or your own picture.' : 'Waiting for the Dungeon Master to put a map on the table.'}</div>`; board.style.width = ''; board.style.height = ''; return; }
   board.innerHTML = `<div id="vin">${st.mapUrl ? `<img id="vmap" src="${esc(st.mapUrl)}" alt="${esc(b.name)}" draggable="false">` : '<div id="vmap" class="vtt-blank"></div>'}
     <canvas id="vgrid" aria-hidden="true"></canvas><canvas id="vfog" aria-hidden="true"></canvas><div id="vtokens"></div><div id="vcropline" hidden><span>Players' view</span></div><div id="vsel" hidden></div><div id="vbcur" hidden></div></div>`;
   const img = $('#vmap', board);
@@ -187,6 +197,7 @@ function layout() {
   const rb = $('#vrot', st.m); if (rb) rb.hidden = st.preview || !st.mapUrl;
   for (const c of [$('#vgrid', board), $('#vfog', board)]) { c.width = Math.round(w); c.height = Math.round(h); c.style.width = w + 'px'; c.style.height = h + 'px'; }
   drawGrid(); drawFog(); drawTokens();
+  if (st.view3d) { $('#v3dwrap', st.m).style.top = $('#vscroll', st.m).offsetTop + 'px'; st.t3?.update(); }
 }
 
 function cell() { const { w } = mapSize(); return st.board.grid ? w / st.board.grid : w / 25; }
@@ -223,7 +234,7 @@ function fogShape(g, r, W, H) {
 
 function drawFog() {
   const c = $('#vfog', st.m); if (!c) return; const g = c.getContext('2d'); g.clearRect(0, 0, c.width, c.height);
-  if (!st.board.fog) return;
+  if (!st.board.fog) { st.t3?.update('fog'); return; }
   g.globalCompositeOperation = 'source-over'; g.fillStyle = dmView() ? 'rgba(10,20,30,.55)' : '#0b1620'; g.fillRect(0, 0, c.width, c.height);
   const fog = dmView() ? 'rgba(10,20,30,.55)' : '#0b1620';
   for (const r of [...(st.board.reveals || []), ...(st.stroke ? [st.stroke] : [])]) {
@@ -232,6 +243,7 @@ function drawFog() {
     if (r.c) { g.globalCompositeOperation = 'source-over'; g.fillStyle = g.strokeStyle = fog; fogShape(g, r, c.width, c.height); }
   }
   g.globalCompositeOperation = 'source-over';
+  st.t3?.update('fog');
 }
 
 function drawTokens() {
@@ -239,7 +251,9 @@ function drawTokens() {
   const { w, h } = mapSize(), s = cell();
   el.innerHTML = st.tokens.filter(t => dmView() || !t.hidden).map(t => { const d = Math.max(18, t.size * s); const mine = t.member_user === S.user.id;
     return `<button class="vtok ${t.hidden ? 'hid' : ''} ${mine ? 'mine' : ''}" data-tok="${t.id}" style="left:${t.x * w - d / 2}px;top:${t.y * h - d / 2}px;width:${d}px;height:${d}px;background:${esc(t.color)};font-size:${Math.max(9, Math.min(16, d / 3))}px" title="${esc(t.label)}${t.hidden ? ' (hidden from players)' : ''}" aria-label="${esc(t.label)}">${esc(initials(t.label))}<span>${esc(t.label)}</span></button>`; }).join('');
+  st.t3?.update('pieces');
 }
+// (drawTokens ends by refreshing the 3D pieces too)
 const initials = n => String(n).split(/\s+/).map(x => x[0]).join('').slice(0, 3).toUpperCase();
 
 // ------------------------------------------------------------------ interaction
@@ -262,8 +276,7 @@ function wireBoard() {
         if (Date.now() - st.drag.sent > 120) { st.drag.sent = Date.now(); st.rt?.send({ type: 'broadcast', event: 'drag', payload: { id: t.id, x: t.x, y: t.y } }); } };
       board.onpointerup = async () => { board.onpointermove = st.gm ? brushCursor : null; board.onpointerup = null; const moved = st.drag.moved; st.drag = null;
         if (!moved) { if (st.gm) tokenDialog(t); return; }
-        const sn = snap(t); t.x = sn.x; t.y = sn.y; drawTokens();
-        try { if (st.gm) await q(sb.from('vtt_tokens').update({ x: t.x, y: t.y }).eq('id', t.id)); else await q(sb.rpc('vtt_move', { p_token: t.id, p_x: t.x, p_y: t.y })); } catch (x) { fail(x); reload(); } };
+        await saveMove(t); };
       return;
     }
     if (st.gm && (st.tool === 'reveal' || st.tool === 'cover') && st.fogShape === 'brush') {
@@ -317,6 +330,61 @@ async function saveFog(shape) {
   reveals = reveals.slice(-600);
   st.board.reveals = reveals; drawFog();
   try { await q(sb.from('vtt_boards').update({ reveals, fog: true }).eq('id', st.board.id)); st.board.fog = true; } catch (x) { fail(x); }
+}
+
+// Saves a token's new spot (snapped to the grid). Players move only their own token, through the server.
+async function saveMove(t) {
+  const sn = snap(t); t.x = sn.x; t.y = sn.y; drawTokens();
+  try { if (st.gm) await q(sb.from('vtt_tokens').update({ x: t.x, y: t.y }).eq('id', t.id)); else await q(sb.rpc('vtt_move', { p_token: t.id, p_x: t.x, p_y: t.y })); } catch (x) { fail(x); reload(); }
+}
+
+// ------------------------------------------------------------------ 3D view
+// The 3D view draws what the 2D view has (same board, crop, fog and who-sees-what) and sends moves
+// back here, so both views save the same way.
+function ctx3d() {
+  return {
+    board: () => st.board,
+    mapUrl: () => st.mapUrl,
+    crop: () => viewCrop(),
+    fogCanvas: () => st.board?.fog ? $('#vfog', st.m) : null,
+    dmView,
+    tokens: () => st.board ? st.tokens.filter(t => dmView() || !t.hidden) : [],
+    props: () => st.board ? st.props.filter(p => dmView() || !p.hidden) : [],
+    models: () => st.models,
+    modelUrl: path => fileUrl(path),
+    initials,
+    selectedProp: () => st.selProp,
+    canMoveToken: t => !st.preview && (st.gm || t.member_user === S.user.id),
+    canEditProps: () => st.gm && !st.preview,
+    dragToken(t, x, y) {
+      st.drag = st.drag || { id: t.id, sent: 0, moved: true };
+      t.x = x; t.y = y; drawTokens();
+      if (Date.now() - st.drag.sent > 120) { st.drag.sent = Date.now(); st.rt?.send({ type: 'broadcast', event: 'drag', payload: { id: t.id, x, y } }); }
+    },
+    dropToken(t) { st.drag = null; saveMove(t); },
+    clickToken(t) { st.drag = null; if (st.gm && !st.preview) tokenDialog(t); },
+    selectProp(id) {
+      st.selProp = id; st.t3?.update('pieces');
+      if (!st.gm) return;
+      if (id && current() !== 'models') $('.vtt-tabs [data-tab=models]', st.m)?.click(); else if (current() === 'models') panel('models');
+    },
+    async dropProp(p) { try { await q(sb.from('vtt_props').update({ x: p.x, y: p.y }).eq('id', p.id)); } catch (x) { fail(x); reload(); } },
+  };
+}
+
+async function toggle3d(on) {
+  st.view3d = on; localStorage.setItem('7ds-vtt-3d', on ? '1' : '0');
+  const m = st.m, btn = $('#v3d', m), wrap = $('#v3dwrap', m), sc = $('#vscroll', m);
+  btn.setAttribute('aria-pressed', on); btn.classList.toggle('primary', on); btn.textContent = on ? '🗺 2D' : '🧊 3D';
+  btn.title = on ? 'Back to the flat map' : 'Show the table in 3D';
+  // Fog drawing, cropping and pings work on the flat map.
+  $$('[data-tool]', m).forEach(b => { if (b.dataset.tool !== 'move') b.disabled = on; });
+  if (on && st.tool !== 'move') { st.tool = 'move'; $$('[data-tool]', m).forEach(x => x.classList.toggle('on', x.dataset.tool === 'move')); fogBar(); }
+  if (on) {
+    wrap.style.top = sc.offsetTop + 'px'; wrap.hidden = false; sc.style.visibility = 'hidden';
+    try { const { open3d } = await import('./table3d.js'); if (!st.view3d) return; st.t3?.close(); st.t3 = await open3d(wrap, ctx3d()); wrap.__t3 = st.t3; await st.t3.update(); }
+    catch (x) { fail(new Error('The 3D view could not start on this device: ' + x.message)); toggle3d(false); }
+  } else { st.t3?.close(); st.t3 = null; wrap.hidden = true; sc.style.visibility = ''; }
 }
 
 function snap(t) {
@@ -445,6 +513,7 @@ async function panel(tab) {
     if (tab === 'boards') return boardsPanel(el);
     if (tab === 'tokens') return tokensPanel(el);
     if (tab === 'handouts') return handoutsPanel(el);
+    if (tab === 'models') return modelsPanel(el);
     if (tab === 'party') return partyPanel(el);
     if (tab === 'enc') return encPanel(el);
   } catch (x) { fail(x); }
@@ -544,6 +613,7 @@ function tokenDialog(t, preset = {}) {
     <label class="fld"><span>Colour</span><input type="color" name="color" value="${esc(v.color)}"></label>
     <label class="fld"><span>Size in squares</span><input type="number" name="size" min="0.25" max="10" step="0.25" value="${v.size}"></label></div>
     <label class="fld"><span>Belongs to (can move it)</span><select name="member"><option value="">Only the DM</option>${S.party.filter(p => p.role === 'player' && p.status === 'active').map(p => `<option value="${p.user_id}" ${v.member_user === p.user_id ? 'selected' : ''}>${esc(p.char_name || p.display_name)}</option>`).join('')}</select></label>
+    ${st.models.length ? `<label class="fld"><span>3D model (shown in the 🧊 3D view)</span><select name="model"><option value="">None: a standing token</option>${st.models.map(x => `<option value="${x.id}" ${v.model_id === x.id ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select></label>` : ''}
     <label class="check"><input type="checkbox" name="hidden" ${v.hidden ? 'checked' : ''}> Hidden from players</label>
     <div class="row end">${t ? '<button type="button" class="danger" id="tdel">Remove</button><span class="spacer"></span>' : ''}<button type="button" id="tcancel">Cancel</button><button class="primary">Save</button></div></form>`);
   act($('#tcancel', d), () => closeDialog());
@@ -551,6 +621,7 @@ function tokenDialog(t, preset = {}) {
   $('#tf', d).onsubmit = async e => {
     e.preventDefault(); const f = e.target;
     const row = { label: f.label.value.trim(), kind: f.kind.value, color: f.color.value, size: Math.max(0.25, Math.min(10, +f.size.value || 1)), member_user: f.member.value || null, hidden: f.hidden.checked };
+    if (f.model) row.model_id = f.model.value || null;
     try {
       if (t) { await q(sb.from('vtt_tokens').update(row).eq('id', t.id)); sync(); }
       else await q(sb.from('vtt_tokens').insert({ ...row, board_id: st.board.id, campaign_id: S.camp.id, x: preset.x ?? 0.5, y: preset.y ?? 0.5 }));
@@ -558,6 +629,63 @@ function tokenDialog(t, preset = {}) {
     } catch (x) { fail(x); }
   };
   act($('#tdel', d), async () => { await q(sb.from('vtt_tokens').delete().eq('id', t.id)); sync(); closeDialog(); await reload(); panel(current()); });
+}
+
+// ------------------------------------------------------------------ 3D models and scenery (DM)
+const MAX_MODEL = 20 * 1024 * 1024;
+function modelsPanel(el) {
+  const name = id => st.models.find(x => x.id === id)?.name || 'Model';
+  const sel = st.props.find(p => p.id === st.selProp);
+  el.innerHTML = `<form id="mup" class="card" style="padding:10px"><b>Add a 3D model</b>
+      <label class="fld"><span>File (.glb, up to 20 MB)</span><input type="file" name="file" accept=".glb,model/gltf-binary" required></label>
+      <label class="fld"><span>Name</span><input name="name" maxlength="120" placeholder="Watchtower"></label>
+      <button class="primary small" style="width:100%">⬆ Upload</button>
+      <p class="note" style="margin:6px 0 0">Make or download models in tools like Blender and export them as .glb. Players can load a model only while it is on the table and not hidden.</p></form>
+    <h4 style="margin:10px 0 4px">Your models</h4>
+    <ul class="list vtt-list">${st.models.map(x => `<li><span class="main">${esc(x.name)} <span class="note">${(x.bytes / 1048576).toFixed(1)} MB</span></span>${st.board ? `<button class="small" data-place="${x.id}" title="Put it on this board as scenery">➕ Place</button>` : ''}<button class="small danger" data-mdel="${x.id}" aria-label="Delete ${esc(x.name)}">🗑</button></li>`).join('') || '<li class="muted">No models yet.</li>'}</ul>
+    ${st.board ? `<h4 style="margin:10px 0 4px">Scenery on this board</h4>
+    <ul class="list vtt-list">${st.props.map(p => `<li class="${p.id === st.selProp ? 'sel' : ''}"><a href="#" class="main" data-psel="${p.id}">${esc(name(p.model_id))}</a>${p.hidden ? '<span class="tag gm">hidden</span>' : ''}</li>`).join('') || '<li class="muted">Nothing placed yet.</li>'}</ul>
+    ${sel ? `<div class="card" style="padding:10px"><b>${esc(name(sel.model_id))}</b>
+      <label class="fld"><span>Size (squares across)</span><input type="number" id="psize" min="0.1" max="200" step="0.5" value="${sel.size}"></label>
+      <label class="fld"><span>Turn: <b id="pturnv">${Math.round(sel.turn)}°</b></span><input type="range" id="pturn" min="0" max="345" step="15" value="${Math.round(sel.turn / 15) * 15 % 360}"></label>
+      <label class="fld"><span>Height above the ground (squares)</span><input type="number" id="plift" min="-50" max="200" step="0.5" value="${sel.lift}"></label>
+      <label class="check"><input type="checkbox" id="phid" ${sel.hidden ? 'checked' : ''}> Hidden from players</label>
+      <button class="small danger" id="pdel" style="width:100%">Remove from the board</button></div>` : ''}
+    <p class="note">${st.view3d ? 'Drag scenery in the 3D view to move it. Click it to pick it.' : 'Turn on 🧊 3D (above the map) to see and drag scenery and models.'}</p>` : '<p class="muted">Pick a board to place scenery.</p>'}`;
+  $('#mup', el).onsubmit = async e => {
+    e.preventDefault(); const f = e.target, file = f.file.files[0];
+    try {
+      if (!file) throw new Error('Choose a .glb file.');
+      if (!/\.glb$/i.test(file.name)) throw new Error('Only .glb models can be uploaded (export from Blender as glTF Binary).');
+      if (file.size > MAX_MODEL) throw new Error('Models can be up to 20 MB.');
+      const magic = new TextDecoder().decode(await file.slice(0, 4).arrayBuffer());
+      if (magic !== 'glTF') throw new Error('That file is not a .glb model.');
+      const btn = $('button', f); btn.disabled = true; btn.textContent = 'Uploading…';
+      const path = `${S.camp.id}/gm/models-${Date.now().toString(36)}-${crypto.randomUUID().slice(0, 8)}.glb`;
+      await q(sb.storage.from('files').upload(path, file, { contentType: 'model/gltf-binary', upsert: false }));
+      await q(sb.from('vtt_models').insert({ campaign_id: S.camp.id, name: (f.name.value.trim() || file.name.replace(/\.glb$/i, '')).slice(0, 120), path, bytes: file.size }));
+      toast('Model added.'); await reload(); modelsPanel(el);
+    } catch (x) { fail(x); const btn = $('button', f); btn.disabled = false; btn.textContent = '⬆ Upload'; }
+  };
+  $$('[data-place]', el).forEach(b => act(b, async () => {
+    const p = await q(sb.from('vtt_props').insert({ board_id: st.board.id, campaign_id: S.camp.id, model_id: b.dataset.place, x: 0.5, y: 0.5, size: 4 }).select().single());
+    st.selProp = p.id; await reload(); modelsPanel(el);
+    if (!st.view3d) toast('Placed. Turn on 🧊 3D to see it.');
+  }));
+  $$('[data-mdel]', el).forEach(b => act(b, async () => {
+    const x = st.models.find(y => y.id === b.dataset.mdel);
+    if (!await confirmBox(`Delete the model "${esc(x.name)}"? Scenery using it is removed and tokens go back to standing tokens.`, 'Delete', true)) return;
+    await q(sb.from('vtt_models').delete().eq('id', x.id)); await sb.storage.from('files').remove([x.path]); sync(); await reload(); modelsPanel(el);
+  }));
+  $$('[data-psel]', el).forEach(a => a.onclick = e => { e.preventDefault(); st.selProp = a.dataset.psel; st.t3?.update('pieces'); modelsPanel(el); });
+  if (!sel) return;
+  const save = async (row, redo) => { Object.assign(sel, row); st.t3?.update('pieces'); try { await q(sb.from('vtt_props').update(row).eq('id', sel.id)); if ('hidden' in row) sync(); } catch (x) { fail(x); reload(); } if (redo) modelsPanel(el); };
+  $('#psize', el).onchange = e => save({ size: Math.max(0.1, Math.min(200, +e.target.value || 4)) });
+  $('#pturn', el).oninput = e => { $('#pturnv', el).textContent = e.target.value + '°'; sel.turn = +e.target.value; st.t3?.update('pieces'); };
+  $('#pturn', el).onchange = e => save({ turn: +e.target.value % 360 });
+  $('#plift', el).onchange = e => save({ lift: Math.max(-50, Math.min(200, +e.target.value || 0)) });
+  $('#phid', el).onchange = e => save({ hidden: e.target.checked }, true);
+  act($('#pdel', el), async () => { await q(sb.from('vtt_props').delete().eq('id', sel.id)); sync(); st.selProp = null; await reload(); modelsPanel(el); });
 }
 
 async function handoutsPanel(el) {

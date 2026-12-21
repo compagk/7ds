@@ -1,0 +1,262 @@
+// 3D view of the tabletop. It draws the same board the 2D view shows: the map (turned and cropped
+// the same way) is the ground, fog lies over it, tokens stand on it (as a 3D model when the DM gave
+// them one) and the DM's scenery models sit where they were placed. It reads everything from the
+// tabletop (ctx) and changes nothing itself: moves go back through ctx, which saves them the same
+// way the 2D view does, so the server's rules still decide who may move what.
+let T = null;
+
+const W = 100; // world width of the visible part of the map
+
+export async function open3d(wrap, ctx) {
+  T = T || await import('../../vendor/three-3d.js');
+  const renderer = new T.WebGLRenderer({ antialias: true });
+  renderer.setPixelRatio(Math.min(2, devicePixelRatio || 1));
+  renderer.shadowMap.enabled = true;
+  renderer.domElement.className = 'v3d-canvas';
+  wrap.append(renderer.domElement);
+  const ui = document.createElement('div'); ui.className = 'v3d-ui';
+  ui.innerHTML = '<button class="small" data-v3="reset" title="Back to the starting view">⟲ View</button><button class="small" data-v3="top" title="Look straight down">⬇ Top</button><span class="v3d-hint">Drag to turn · right-drag or two fingers to pan · scroll to zoom</span>';
+  wrap.append(ui);
+
+  const scene = new T.Scene(); scene.background = new T.Color('#0b1620');
+  const camera = new T.PerspectiveCamera(42, 1, 0.5, 6000);
+  scene.add(new T.HemisphereLight(0xfff3dc, 0x1c2b38, 1.6));
+  const sun = new T.DirectionalLight(0xffffff, 2.2); sun.position.set(-60, 140, 80); sun.castShadow = true;
+  sun.shadow.mapSize.set(2048, 2048); Object.assign(sun.shadow.camera, { left: -90, right: 90, top: 90, bottom: -90, far: 400 }); scene.add(sun, sun.target);
+  const controls = new T.OrbitControls(camera, renderer.domElement);
+  controls.maxPolarAngle = Math.PI / 2 - 0.04; controls.minDistance = 5; controls.maxDistance = 600; controls.screenSpacePanning = false;
+
+  const ground = new T.Mesh(new T.PlaneGeometry(1, 1), new T.MeshStandardMaterial({ color: 0xffffff, roughness: 0.95 }));
+  ground.rotation.x = -Math.PI / 2; ground.receiveShadow = true; scene.add(ground);
+  let fogCv = document.createElement('canvas'), fogTex = null;
+  const fog = new T.Mesh(new T.PlaneGeometry(1, 1), new T.MeshBasicMaterial({ transparent: true, depthWrite: false }));
+  fog.rotation.x = -Math.PI / 2; fog.position.y = 0.05; fog.renderOrder = 2; scene.add(fog);
+  const tokensG = new T.Group(), propsG = new T.Group(); scene.add(tokensG, propsG);
+  let mapKey = '', D = 60, crop = { x: 0, y: 0, w: 1, h: 1 }, cellW = 4, dirty = true, dead = false;
+  const tokObjs = new Map(), propObjs = new Map(), models = new Map();
+
+  // map fraction (0..1 of the whole map) <-> world
+  const toWorld = (x, y) => [((x - crop.x) / crop.w - 0.5) * W, ((y - crop.y) / crop.h - 0.5) * D];
+  const toMap = (wx, wz) => [Math.max(0, Math.min(1, crop.x + (wx / W + 0.5) * crop.w)), Math.max(0, Math.min(1, crop.y + (wz / D + 0.5) * crop.h))];
+  const redraw = () => { dirty = true; };
+
+  function resize() { const r = wrap.getBoundingClientRect(); if (!r.width) return; renderer.setSize(r.width, r.height); camera.aspect = r.width / r.height; camera.updateProjectionMatrix(); redraw(); }
+  const ro = new ResizeObserver(resize); ro.observe(wrap);
+  function home(top = false) {
+    const s = Math.max(W, D);
+    camera.position.set(0, top ? s * 1.15 : s * 0.75, top ? 0.01 : s * 0.8); controls.target.set(0, 0, 0); controls.update(); redraw();
+  }
+  ui.querySelector('[data-v3=reset]').onclick = () => home();
+  ui.querySelector('[data-v3=top]').onclick = () => home(true);
+  controls.addEventListener('change', redraw);
+
+  // ---------------------------------------------------------------- ground and fog
+  async function buildGround() {
+    const b = ctx.board(); if (!b) return;
+    crop = ctx.crop();
+    const key = [ctx.mapUrl(), b.rotation, JSON.stringify(crop), b.grid].join('|');
+    if (key === mapKey) return;
+    const first = !mapKey; mapKey = key;
+    const img = ctx.mapUrl() ? await loadImage(ctx.mapUrl()).catch(() => null) : null;
+    if (dead || key !== mapKey) return;
+    const rot = b.rotation || 0, [dw, dh] = img ? (rot % 180 ? [img.naturalHeight, img.naturalWidth] : [img.naturalWidth, img.naturalHeight]) : [1600, 1000];
+    D = W * (dh * crop.h) / (dw * crop.w);
+    ground.scale.set(W, D, 1); fog.scale.set(W, D, 1);
+    cellW = W / crop.w / (b.grid || 25);
+    if (img) {
+      const k = Math.min(1, 4096 / Math.max(dw * crop.w, dh * crop.h));
+      const cv = Object.assign(document.createElement('canvas'), { width: Math.max(1, Math.round(dw * crop.w * k)), height: Math.max(1, Math.round(dh * crop.h * k)) });
+      const g = cv.getContext('2d');
+      g.scale(k, k); g.translate(-crop.x * dw, -crop.y * dh);
+      if (rot === 90) { g.translate(dw, 0); g.rotate(Math.PI / 2); } else if (rot === 180) { g.translate(dw, dh); g.rotate(Math.PI); } else if (rot === 270) { g.translate(0, dh); g.rotate(-Math.PI / 2); }
+      g.drawImage(img, 0, 0);
+      // The grid is drawn into the map picture, so fog covers it like the rest of the map.
+      if (b.grid) {
+        g.setTransform(1, 0, 0, 1, 0, 0); g.strokeStyle = 'rgba(0,0,0,.28)'; g.lineWidth = Math.max(1, cv.width / 900);
+        const step = dw / b.grid * k, ox = ((-crop.x * dw * k) % step + step) % step, oy = ((-crop.y * dh * k) % step + step) % step;
+        g.beginPath();
+        for (let x = ox; x <= cv.width; x += step) { g.moveTo(x, 0); g.lineTo(x, cv.height); }
+        for (let y = oy; y <= cv.height; y += step) { g.moveTo(0, y); g.lineTo(cv.width, y); }
+        g.stroke();
+      }
+      const tex = new T.CanvasTexture(cv); tex.colorSpace = T.SRGBColorSpace; tex.anisotropy = renderer.capabilities.getMaxAnisotropy();
+      ground.material.map?.dispose(); ground.material.map = tex; ground.material.color.set(0xffffff);
+    } else { ground.material.map = null; ground.material.color.set('#c8b88f'); }
+    ground.material.needsUpdate = true;
+    sun.shadow.camera.left = -W * 0.7; sun.shadow.camera.right = W * 0.7; sun.shadow.camera.top = D * 0.7; sun.shadow.camera.bottom = -D * 0.7; sun.shadow.camera.updateProjectionMatrix();
+    if (first) home();
+    drawFog(); syncPieces(); redraw();
+  }
+
+  function drawFog() {
+    const src = ctx.fogCanvas(); if (!src || !src.width) { fog.visible = false; redraw(); return; }
+    fog.visible = true;
+    const w = Math.max(1, Math.round(src.width * crop.w)), h = Math.max(1, Math.round(src.height * crop.h));
+    // A texture can't change size once uploaded, so a new size gets a new texture.
+    if (!fogTex || fogCv.width !== w || fogCv.height !== h) {
+      fogTex?.dispose(); fogCv = Object.assign(document.createElement('canvas'), { width: w, height: h });
+      fogTex = new T.CanvasTexture(fogCv); fogTex.colorSpace = T.SRGBColorSpace; fog.material.map = fogTex; fog.material.needsUpdate = true;
+    }
+    const g = fogCv.getContext('2d'); g.clearRect(0, 0, w, h);
+    g.drawImage(src, crop.x * src.width, crop.y * src.height, crop.w * src.width, crop.h * src.height, 0, 0, w, h);
+    fogTex.needsUpdate = true; redraw();
+  }
+  // Is this spot covered by solid fog for a player?
+  function fogged(x, y) {
+    if (ctx.dmView()) return false;
+    const src = ctx.fogCanvas(); if (!src?.width) return false;
+    try { return src.getContext('2d').getImageData(Math.floor(x * (src.width - 1)), Math.floor(y * (src.height - 1)), 1, 1).data[3] > 200; } catch { return false; }
+  }
+
+  // ---------------------------------------------------------------- models
+  function loadModel(id) {
+    const m = ctx.models().find(x => x.id === id); if (!m) return null;
+    if (!models.has(m.path)) models.set(m.path, (async () => {
+      const url = await ctx.modelUrl(m.path); if (!url) throw new Error('No access to the model');
+      const gltf = await new T.GLTFLoader().loadAsync(url);
+      gltf.scene.traverse(o => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
+      return gltf.scene;
+    })());
+    return models.get(m.path);
+  }
+  // A copy of a model, scaled so its footprint is `across` world units wide, standing on y = 0.
+  async function placeModel(id, across, see) {
+    const p = loadModel(id); if (!p) return null;
+    const src = await p.catch(e => { console.warn('3D model failed to load:', e.message); return null; }); if (!src || dead) return null;
+    const obj = src.clone(true);
+    const box = new T.Box3().setFromObject(obj), size = box.getSize(new T.Vector3()), mid = box.getCenter(new T.Vector3());
+    const k = across / Math.max(size.x, size.z, 1e-6);
+    const holder = new T.Group(); obj.position.set(-mid.x, -box.min.y, -mid.z); holder.add(obj); holder.scale.setScalar(k);
+    if (see < 1) holder.traverse(o => { if (o.isMesh) { o.material = (Array.isArray(o.material) ? o.material : [o.material]).map(mt => { const c = mt.clone(); c.transparent = true; c.opacity = see; return c; }); if (o.material.length === 1) o.material = o.material[0]; } });
+    return holder;
+  }
+  function label(text, color = '#f6ecd3') {
+    const cv = Object.assign(document.createElement('canvas'), { width: 256, height: 64 }), g = cv.getContext('2d');
+    g.font = '700 30px "Alegreya Sans", sans-serif'; const w = Math.min(248, g.measureText(text).width + 24);
+    g.fillStyle = 'rgba(11,22,32,.8)'; g.beginPath(); g.roundRect((256 - w) / 2, 10, w, 44, 12); g.fill();
+    g.fillStyle = color; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(text, 128, 33, 236);
+    const tex = new T.CanvasTexture(cv); tex.colorSpace = T.SRGBColorSpace;
+    const s = new T.Sprite(new T.SpriteMaterial({ map: tex, depthTest: false, transparent: true })); s.renderOrder = 5; return s;
+  }
+  function standee(t, across, see) {
+    const cv = Object.assign(document.createElement('canvas'), { width: 128, height: 128 }), g = cv.getContext('2d');
+    g.fillStyle = t.color; g.beginPath(); g.arc(64, 64, 60, 0, Math.PI * 2); g.fill();
+    g.lineWidth = 6; g.strokeStyle = '#f6ecd3'; g.stroke();
+    g.fillStyle = '#fff'; g.font = '700 44px Cinzel, Georgia, serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(ctx.initials(t.label), 64, 68);
+    const tex = new T.CanvasTexture(cv); tex.colorSpace = T.SRGBColorSpace;
+    const s = new T.Sprite(new T.SpriteMaterial({ map: tex, transparent: true, opacity: see })); s.scale.setScalar(across); s.position.y = across * 0.62; return s;
+  }
+
+  // ---------------------------------------------------------------- tokens and scenery
+  async function syncPieces() {
+    const sel = ctx.selectedProp();
+    // tokens
+    const toks = ctx.tokens(), seen = new Set();
+    for (const t of toks) {
+      seen.add(t.id);
+      const sig = [t.model_id, t.size, t.color, t.label, t.hidden, cellW].join('|');
+      let o = tokObjs.get(t.id);
+      if (!o || o.userData.sig !== sig) {
+        if (o) tokensG.remove(o);
+        o = new T.Group(); o.userData = { kind: 'token', id: t.id, sig }; tokObjs.set(t.id, o); tokensG.add(o);
+        const across = Math.max(0.6, t.size * cellW), see = t.hidden ? 0.45 : 1;
+        const base = new T.Mesh(new T.CylinderGeometry(across * 0.46, across * 0.5, Math.max(0.15, across * 0.06), 32), new T.MeshStandardMaterial({ color: t.color, transparent: see < 1, opacity: see }));
+        base.position.y = Math.max(0.15, across * 0.06) / 2; base.castShadow = true; o.add(base);
+        const tag = label(t.label + (t.hidden ? ' (hidden)' : '')); tag.scale.set(across * 2.2, across * 0.55, 1); o.add(tag);
+        if (t.model_id) placeModel(t.model_id, across * 0.9, see).then(m => { if (m && tokObjs.get(t.id) === o) { o.add(m); const h = new T.Box3().setFromObject(m).getSize(new T.Vector3()).y; tag.position.y = h + across * 0.4; redraw(); } else if (!m && tokObjs.get(t.id) === o) { o.add(standee(t, across, see)); tag.position.y = across * 1.45; redraw(); } });
+        else { o.add(standee(t, across, see)); tag.position.y = across * 1.45; }
+      }
+      const [x, z] = toWorld(t.x, t.y); o.position.set(x, 0, z);
+      o.visible = t.x >= crop.x - 1e-6 && t.x <= crop.x + crop.w + 1e-6 && t.y >= crop.y - 1e-6 && t.y <= crop.y + crop.h + 1e-6;
+    }
+    for (const [id, o] of tokObjs) if (!seen.has(id)) { tokensG.remove(o); tokObjs.delete(id); }
+    // scenery
+    const props = ctx.props(), seenP = new Set();
+    for (const p of props) {
+      seenP.add(p.id);
+      const sig = [p.model_id, p.size, p.hidden, cellW].join('|');
+      let o = propObjs.get(p.id);
+      if (!o || o.userData.sig !== sig) {
+        if (o) propsG.remove(o);
+        o = new T.Group(); o.userData = { kind: 'prop', id: p.id, sig }; propObjs.set(p.id, o); propsG.add(o);
+        const across = Math.max(0.2, p.size * cellW);
+        // A clickable footprint so the DM can grab it before (or without) the model.
+        const pad = new T.Mesh(new T.CylinderGeometry(across / 2, across / 2, 0.08, 40), new T.MeshBasicMaterial({ color: 0xe0b24f, transparent: true, opacity: 0, depthWrite: false }));
+        pad.position.y = 0.06; pad.userData.pad = true; o.add(pad);
+        placeModel(p.model_id, across, p.hidden ? 0.45 : 1).then(m => { if (m && propObjs.get(p.id) === o) { o.add(m); redraw(); } });
+      }
+      const [x, z] = toWorld(p.x, p.y);
+      o.position.set(x, p.lift * cellW, z); o.rotation.y = -p.turn * Math.PI / 180;
+      const pad = o.children.find(c => c.userData.pad); if (pad) pad.material.opacity = sel === p.id ? 0.45 : 0;
+      o.visible = !fogged(p.x, p.y);
+    }
+    for (const [id, o] of propObjs) if (!seenP.has(id)) { propsG.remove(o); propObjs.delete(id); }
+    redraw();
+  }
+
+  // ---------------------------------------------------------------- dragging pieces
+  const ray = new T.Raycaster(), plane = new T.Plane(new T.Vector3(0, 1, 0), 0), v2 = new T.Vector2(), hit = new T.Vector3();
+  const pointer = e => { const r = renderer.domElement.getBoundingClientRect(); v2.set((e.clientX - r.left) / r.width * 2 - 1, -(e.clientY - r.top) / r.height * 2 + 1); ray.setFromCamera(v2, camera); };
+  const owner = o => { while (o && !o.userData?.kind) o = o.parent; return o; };
+  let drag = null;
+  renderer.domElement.addEventListener('pointerdown', e => {
+    if (e.button !== 0) return;
+    pointer(e);
+    const hits = ray.intersectObjects([tokensG, propsG], true).filter(h => owner(h.object)?.visible);
+    const o = hits.length && owner(hits[0].object); if (!o) { if (ctx.canEditProps()) ctx.selectProp(null); return; }
+    const k = o.userData.kind, item = k === 'token' ? ctx.tokens().find(t => t.id === o.userData.id) : ctx.props().find(p => p.id === o.userData.id);
+    if (!item) return;
+    if (k === 'token' && !ctx.canMoveToken(item)) return;
+    if (k === 'prop' && !ctx.canEditProps()) return;
+    if (k === 'prop') ctx.selectProp(item.id);
+    controls.enabled = false; renderer.domElement.setPointerCapture(e.pointerId);
+    drag = { k, item, moved: false, x0: e.clientX, y0: e.clientY };
+    e.stopPropagation();
+  }, { capture: true });
+  renderer.domElement.addEventListener('pointermove', e => {
+    if (!drag) return;
+    if (!drag.moved && Math.hypot(e.clientX - drag.x0, e.clientY - drag.y0) < 4) return;
+    drag.moved = true; pointer(e);
+    if (!ray.ray.intersectPlane(plane, hit)) return;
+    const [x, y] = toMap(hit.x, hit.z);
+    if (drag.k === 'token') ctx.dragToken(drag.item, x, y); else { drag.item.x = x; drag.item.y = y; syncPieces(); }
+  });
+  const up = () => {
+    if (!drag) return; const d = drag; drag = null; controls.enabled = true;
+    if (d.k === 'token') { if (d.moved) ctx.dropToken(d.item); else ctx.clickToken(d.item); }
+    else if (d.moved) ctx.dropProp(d.item);
+  };
+  renderer.domElement.addEventListener('pointerup', up);
+  renderer.domElement.addEventListener('pointercancel', up);
+
+  // ---------------------------------------------------------------- loop
+  let raf = 0;
+  const loop = () => { raf = requestAnimationFrame(loop); if (!dirty) return; dirty = false; renderer.render(scene, camera); };
+  resize(); loop();
+
+  return {
+    async update(what = 'all') { if (dead) return; if (what === 'fog') { drawFog(); syncPieces(); return; } if (what === 'pieces') { syncPieces(); return; } if (!ctx.board()) { ground.visible = fog.visible = false; mapKey = ''; syncPieces(); return; } ground.visible = true; await buildGround(); drawFog(); syncPieces(); },
+    // Where a piece is on screen (used by the browser tests).
+    screenOf(kind, id) {
+      const o = (kind === 'token' ? tokObjs : propObjs).get(id); if (!o) return null;
+      const v = o.position.clone(); v.y += 0.1; v.project(camera); const r = renderer.domElement.getBoundingClientRect();
+      return { x: r.left + (v.x + 1) / 2 * r.width, y: r.top + (1 - v.y) / 2 * r.height };
+    },
+    // The colour drawn at a spot of the map (x, y = 0..1), for the browser tests.
+    sample(x, y) {
+      const [wx, wz] = toWorld(x, y), v = new T.Vector3(wx, 0.06, wz).project(camera), c = renderer.domElement, gl = renderer.getContext();
+      renderer.render(scene, camera);
+      const px = new Uint8Array(4); gl.readPixels(Math.round((v.x + 1) / 2 * gl.drawingBufferWidth), Math.round((v.y + 1) / 2 * gl.drawingBufferHeight), 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
+      return [...px];
+    },
+    close() {
+      dead = true; cancelAnimationFrame(raf); ro.disconnect(); controls.dispose();
+      scene.traverse(o => { o.geometry?.dispose?.(); (Array.isArray(o.material) ? o.material : [o.material]).forEach(mt => { mt?.map?.dispose?.(); mt?.dispose?.(); }); });
+      renderer.dispose(); renderer.forceContextLoss?.(); wrap.innerHTML = '';
+    },
+  };
+}
+
+function loadImage(url) {
+  return new Promise((ok, no) => { const i = new Image(); i.crossOrigin = 'anonymous'; i.onload = () => ok(i); i.onerror = () => no(new Error('Map image failed to load')); i.src = url; });
+}

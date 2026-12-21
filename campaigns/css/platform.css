@@ -352,3 +352,10 @@ details.x>div{padding:0 12px 12px}
 .dice3d-total{position:fixed;left:50%;transform:translate(-50%,8px);z-index:9001;pointer-events:none;display:flex;align-items:baseline;gap:10px;background:rgba(15,51,71,.92);color:#f6ecd3;padding:6px 16px;border-radius:999px;box-shadow:0 6px 24px rgba(0,0,0,.35);opacity:0;transition:opacity .25s,transform .25s;max-width:90vw;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .dice3d-total.show{opacity:1;transform:translate(-50%,0)}
 .dice3d-total b{font:700 28px Cinzel,Georgia,serif;color:#e0b24f}
+
+/* 3D tabletop */
+.vtt-3d{position:absolute;left:0;right:0;bottom:0;z-index:2;background:#0b1620;overflow:hidden}
+.vtt-3d[hidden]{display:none}
+.v3d-canvas{display:block;touch-action:none}
+.v3d-ui{position:absolute;left:8px;top:8px;display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.v3d-hint{color:#e2e8f0;font-size:12px;background:rgba(0,0,0,.45);padding:3px 8px;border-radius:6px}
