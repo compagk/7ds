@@ -328,6 +328,10 @@ details.x>div{padding:0 12px 12px}
 .vtok.mine{outline:3px solid var(--gold);outline-offset:1px}
 .vtt.player .vtok:not(.mine){cursor:default}
 #vsel{position:absolute;border:2px dashed #fff;pointer-events:none}
+#vbcur{position:absolute;border:2px solid #fff;border-radius:50%;pointer-events:none;box-shadow:0 0 0 1px rgba(0,0,0,.5)}
+#vbcur.cover{border-style:dashed}
+.vtt-board.brushing{cursor:none}
+.vbsize{display:inline-flex;align-items:center;padding:0 6px}.vbsize input{width:90px}
 #vsel.reveal{background:rgba(255,236,170,.25)}#vsel.cover{background:rgba(10,20,30,.45)}
 .vping{position:absolute;width:0;height:0;pointer-events:none}
 .vping i{position:absolute;left:-22px;top:-22px;width:44px;height:44px;border-radius:50%;border:4px solid var(--c);animation:vping 1.2s ease-out 2}
@@ -340,3 +344,4 @@ details.x>div{padding:0 12px 12px}
 .vtt.previewing .vtt-stage{outline:3px solid var(--gold);outline-offset:-3px}
 .vtt.previewing .vtok{cursor:default}
 @media(max-width:1200px){.vtt,.vtt.player{grid-template-columns:1fr;height:auto}.vtt-stage{height:75vh}.vtt-chat{height:60vh}.vtt-side{max-height:none}}
+#vfogshape[hidden],.vbsize[hidden]{display:none}

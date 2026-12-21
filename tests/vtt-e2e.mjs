@@ -186,6 +186,25 @@ await step('players stay on the table: chat links, handouts and sheet open insid
   await mara.click('[data-rt=chat]');
   await gm.waitForTimeout(500); await shot(gm, 'vtt-05-gm-table');
 });
+await step('the DM paints fog away with the brush, then paints it back on', async () => {
+  if (await gm.locator('#vview:not([hidden])').count()) await gm.click('#vview #vvclose');
+  const alpha = (p, x, y) => p.evaluate(([x, y]) => { const c = document.querySelector('#vfog'); return c.getContext('2d').getImageData(Math.floor(c.width * x), Math.floor(c.height * y), 1, 1).data[3]; }, [x, y]);
+  if ((await alpha(mara, .8, .8)) < 200) throw new Error('spot not fogged to start with');
+  await gm.click('[data-tool=reveal]'); await gm.click('[data-shape=brush]');
+  if (!(await gm.locator('#vbsize').isVisible())) throw new Error('no brush size');
+  const b = await gm.locator('#vin').boundingBox();
+  await gm.mouse.move(b.x + b.width * .7, b.y + b.height * .8); await gm.mouse.down(); await gm.mouse.move(b.x + b.width * .9, b.y + b.height * .8, { steps: 12 }); await gm.mouse.up();
+  await mara.waitForFunction(() => { const c = document.querySelector('#vfog'); return c.getContext('2d').getImageData(Math.floor(c.width * .8), Math.floor(c.height * .8), 1, 1).data[3] === 0; }, null, { timeout: 8000 });
+  if ((await alpha(mara, .8, .95)) < 200) throw new Error('brush revealed too much');
+  await mara.waitForTimeout(300); await shot(mara, 'vtt-14-brush-reveal');
+  await gm.click('[data-tool=cover]'); const b2 = await gm.locator('#vin').boundingBox(); Object.assign(b, b2);
+  await gm.mouse.move(b.x + b.width * .75, b.y + b.height * .8); await gm.mouse.down(); await gm.mouse.move(b.x + b.width * .85, b.y + b.height * .8, { steps: 8 }); await gm.mouse.up();
+  await mara.waitForFunction(() => { const c = document.querySelector('#vfog'); return c.getContext('2d').getImageData(Math.floor(c.width * .8), Math.floor(c.height * .8), 1, 1).data[3] > 200; }, null, { timeout: 8000 });
+  if ((await alpha(mara, .71, .8)) !== 0) throw new Error('painting fog back covered too much');
+  await mara.waitForTimeout(300); await shot(mara, 'vtt-15-brush-cover'); await shot(gm, 'vtt-16-gm-brush');
+  await gm.click('[data-shape=box]'); await gm.click('[data-tool=move]');
+  if (await gm.locator('#vfogshape').isVisible()) throw new Error('fog shape bar still showing');
+});
 await step('the DM crops the board and players see only that part of the map', async () => {
   const before = await mara.evaluate(() => { const r = document.querySelector('#vboard').getBoundingClientRect(); return r.width / r.height; });
   if (await gm.locator('#vview:not([hidden])').count()) await gm.click('#vview #vvclose');
@@ -214,7 +233,10 @@ await step('the DM rotates the board and fog, tokens and players turn with it', 
   if (Math.abs(after * before - 1) > 0.15) throw new Error(`board did not turn: ${before} -> ${after}`);
   if (Math.abs(t1.x - (1 - t0.y)) > 0.04 || Math.abs(t1.y - t0.x) > 0.04) throw new Error(`token did not turn with the map: ${JSON.stringify([t0, t1])}`);
   const fog1 = JSON.parse(execFileSync('psql', [DB, '-Atc', `select reveals from vtt_boards b join vtt_state s on s.board_id = b.id where s.campaign_id = '${cid}'`]).toString());
-  if (fog0.length !== fog1.length || fog0.some((r, i) => Math.abs(fog1[i].x - (1 - r.y - r.h)) > 1e-4 || Math.abs(fog1[i].y - r.x) > 1e-4 || !!r.c !== !!fog1[i].c)) throw new Error('fog did not turn');
+  const turnOk = (r, t) => !!r.c === !!t.c && (r.p ? t.r === r.r && t.p.length === r.p.length && r.p.every((v, j) => Math.abs(t.p[j % 2 ? j : j] - (j % 2 ? r.p[j - 1] : 1 - r.p[j + 1])) < 2e-4)
+    : Math.abs(t.x - (1 - r.y - r.h)) < 1e-4 && Math.abs(t.y - r.x) < 1e-4);
+  if (!fog0.some(r => r.p)) throw new Error('no brush strokes to turn');
+  if (fog0.length !== fog1.length || fog0.some((r, i) => !turnOk(r, fog1[i]))) throw new Error('fog did not turn: ' + JSON.stringify([fog0, fog1]).slice(0, 400));
   await shot(mara, 'vtt-12-board-rotated'); await shot(gm, 'vtt-13-gm-board-rotated');
   // a player can't rotate
   const token = await mara.evaluate(() => JSON.parse(localStorage.getItem('sb-127-auth-token')));
