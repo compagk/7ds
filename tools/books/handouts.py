@@ -47,6 +47,19 @@ def render(page, path, zoom=1.6):
         page.get_pixmap(matrix=pymupdf.Matrix(zoom, zoom), alpha=False).save(path, jpg_quality=72)
 
 
+def render_upright(page, path, long_side=1800):
+    # Landscape maps are stored turned a quarter (/Rotate 90) so they print on portrait paper.
+    # Render them without that turn, so they lie the right way up on the virtual tabletop.
+    # Always re-rendered, so running this again never turns a picture twice.
+    turn = page.rotation
+    page.set_rotation(0)
+    try:
+        zoom = long_side / max(page.rect.width, page.rect.height)
+        page.get_pixmap(matrix=pymupdf.Matrix(zoom, zoom), alpha=False).save(path, jpg_quality=75)
+    finally:
+        page.set_rotation(turn)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--book', required=True)
@@ -56,6 +69,7 @@ def main():
     img_dir = os.path.join(a.out, 'images', 'adventure-book', 'img')
     os.makedirs(img_dir, exist_ok=True)
     have = set(os.listdir(img_dir))
+    turned = []
 
     def entry(pno, kind, group):
         page = pdf[pno - 1]
@@ -63,6 +77,7 @@ def main():
         if is_gm_only(L): return None
         name = f'h{pno:04d}.jpg'
         if kind == 'map' and f'p{pno:04d}.jpg' in have: name = f'p{pno:04d}.jpg'
+        if kind == 'map' and page.rotation: render_upright(page, os.path.join(img_dir, name)); turned.append(name)
         else: render(page, os.path.join(img_dir, name))
         title = re.sub(r'\s*·\s*Player handout.*$', '', re.sub(r'\s+', ' ', title_of(L))).strip()[:150]
         return dict(title=title, kind=kind, group=group, library_path=f'adventure-book/img/{name}', page=pno + 1)
@@ -92,6 +107,7 @@ def main():
         root['content']['handouts'] = items
         json.dump(b, open(path, 'w'), ensure_ascii=False)
         print(doc, len(items), 'handouts')
+    print(len(set(turned)), 'maps turned the right way up')
 
 
 if __name__ == '__main__':
