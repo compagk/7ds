@@ -84,4 +84,4 @@ let liveCh=null;function cloudLive(){if(!cloud.sb||!cloud.user)return;if(liveCh)
  liveCh=cloud.sb.channel('own-chars').on('postgres_changes',{event:'UPDATE',schema:'public',table:'characters',filter:'owner=eq.'+cloud.user.id},p=>{const id=p.new?.id;if(!id||!p.new.data)return;if(hsh(cjson(p.new.data))===cloud.synced[id])return;clearTimeout(cloudLive.t);cloudLive.t=setTimeout(()=>{if(!cloud.busy)cpull(false);},300);}).subscribe();}
 document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&cloud.user&&!cloud.busy&&cloud.state!=='saving')cpull(false);});
 addEventListener('online',()=>{if(cloud.user)cpush();});
-document.addEventListener('click',e=>{if(e.target.closest('#bbook'))window.open('handbook.pdf','_blank','noopener');});
+document.addEventListener('click',e=>{if(e.target.closest('#bbook'))window.open('../handbook.pdf','_blank','noopener');});

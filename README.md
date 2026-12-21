@@ -1,7 +1,11 @@
-# 7 Deadly Seas character sheets
+# 7 Deadly Seas
 
-A character builder and sheet manager for The 7 Deadly Seas, played at https://compagk.github.io/7ds/.
+The site for The 7 Deadly Seas at https://compagk.github.io/7ds/:
 
-The whole site is the single file `index.html`. Weapons and gear come from the D&D System Reference Document 5.1 (CC-BY-4.0); the attribution is shown in the app.
+- `index.html`: the main page, linking to everything below. Old links with a query or hash are sent on to the builder.
+- `builder/index.html`: the character builder and sheet manager, built from `src/sheet/` by `src/sheet/build.sh`.
+- `campaigns/`: the campaign platform.
+
+The builder is a single file. Weapons and gear come from the D&D System Reference Document 5.1 (CC-BY-4.0); the attribution is shown in the app.
 
 `handbook.pdf` is the Player Handbook, compressed for the web. Player accounts and cloud saves use Supabase (setup SQL is kept in the project files). The page bundles @supabase/supabase-js (MIT License).
