@@ -1,0 +1,6 @@
+src/sheet/index.html
+src/sheet/hosted.html
+tests/node_modules/
+library-out/
+__pycache__/
+*.pyc
