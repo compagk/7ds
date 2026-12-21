@@ -154,7 +154,7 @@ async function sheetPage(m, page) {
   if (isGM()) { m.innerHTML = `<div class="empty"><p>Dungeon Masters see every sailor in the <a href="${route('party')}">Party overview</a>.</p></div>`; m.classList.remove('full'); return; }
   if (!S.me.char_id) { m.classList.remove('full'); return choosePage(m); }
   const tab = SHEET_TABS[page];
-  const src = `../?embed=1&campaign=${encodeURIComponent(S.camp.id)}&char=${encodeURIComponent(S.me.char_id)}#${tab}`;
+  const src = `../builder/?embed=1&campaign=${encodeURIComponent(S.camp.id)}&char=${encodeURIComponent(S.me.char_id)}#${tab}`;
   m.innerHTML = `<iframe class="sheetframe" title="Character sheet for ${esc(S.me.char_name || '')}" src="${src}"></iframe>`;
   bridgeSheet(m.querySelector('iframe'));
 }
@@ -191,12 +191,12 @@ async function choosePage(m) {
     return '';
   };
   m.innerHTML = `<div class="pagehead"><div><h1>Choose your character</h1><p>Starting level ${esc(st.starting_level || 3)}${st.allow_import === false ? ', new characters only' : ''}${st.godshards === false ? ', no Godshards' : ''}${Array.isArray(st.allowed_peoples) && st.allowed_peoples.length ? ', peoples: ' + esc(st.allowed_peoples.join(', ')) : ''}.</p></div>
-   <a class="btn primary" href="../?new=1&campaign=${encodeURIComponent(S.camp.id)}" >➕ Build a new character</a></div>
+   <a class="btn primary" href="../builder/?new=1&campaign=${encodeURIComponent(S.camp.id)}" >➕ Build a new character</a></div>
    ${st.house_rules ? `<div class="tip"><b>House rules:</b> <span class="prose">${esc(st.house_rules)}</span></div>` : ''}
    ${mine.length ? `<div class="cards">${mine.map(c => { const why = ok(c); const d = c.data || {}; return `<div class="card"><div class="pc"><img src="${esc(/^data:image/.test(d.portrait || '') ? d.portrait : peopleArt(d.people))}" alt=""><div><h3 style="margin-top:0">${esc(d.name || c.name || 'Unnamed')}</h3><p class="note">${esc(d.people || '')} · level ${esc(d.level || 1)}${d.crewRole ? ' · ' + esc(d.crewRole) : ''}</p>
      ${why ? `<p class="note err">${esc(why)}</p>` : `<button class="primary" data-pick="${esc(c.id)}">Sail with ${esc(d.name || 'this sailor')}</button>`}</div></div></div>`; }).join('')}</div>`
      : `<div class="empty"><p>You have no characters saved to your account yet.</p><p>Build one in the character builder. It saves to your account automatically while you're signed in.</p></div>`}
-   <p class="note">Characters you built before signing in live only in that browser. Open the <a href="../">character builder</a> while signed in and it will offer to add them to your account.</p>`;
+   <p class="note">Characters you built before signing in live only in that browser. Open the <a href="../builder/">character builder</a> while signed in and it will offer to add them to your account.</p>`;
   $$('[data-pick]', m).forEach(b => act(b, async () => {
     await q(sb.rpc('select_character', { p_campaign: S.camp.id, p_char: b.dataset.pick }));
     await loadParty(); S.camps = await q(sb.rpc('my_campaigns'));
