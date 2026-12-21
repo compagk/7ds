@@ -180,12 +180,15 @@ await step('the DM crops the board and players see only that part of the map', a
   await gm.click('[data-tool=crop]');
   const b = await gm.locator('#vin').boundingBox();
   await gm.mouse.move(b.x + b.width * .2, b.y + b.height * .2); await gm.mouse.down(); await gm.mouse.move(b.x + b.width * .8, b.y + b.height * .45, { steps: 5 }); await gm.mouse.up();
-  await gm.waitForSelector('#vcropline:not([hidden])');
+  await gm.waitForFunction(() => parseFloat(document.querySelector('#vin').style.left) < -10, null, { timeout: 8000 });
   await mara.waitForFunction(() => parseFloat(document.querySelector('#vin').style.left) < -10, null, { timeout: 8000 });
   const after = await mara.evaluate(() => { const r = document.querySelector('#vboard').getBoundingClientRect(); return r.width / r.height; });
   if (!(after > before * 1.5)) throw new Error(`crop not applied: ${before} -> ${after}`);
   await mara.waitForTimeout(300); await shot(mara, 'vtt-09-board-crop'); await shot(gm, 'vtt-10-gm-board-crop');
-  await gm.click('[data-tool=move]'); await gm.click('[data-tab=boards]'); await gm.click('#cropclear');
+  await gm.click('#vwhole'); await gm.waitForSelector('#vcropline:not([hidden])');
+  if (parseFloat(await mara.evaluate(() => document.querySelector('#vin').style.left)) > -10) throw new Error("DM's whole-map switch changed the players' view");
+  await gm.click('#vwhole'); await gm.waitForSelector('#vcropline', { state: 'hidden' });
+  await gm.click('[data-tab=boards]'); await gm.click('#cropclear');
   await mara.waitForFunction(() => Math.abs(parseFloat(document.querySelector('#vin').style.left)) < 1, null, { timeout: 8000 });
 });
 await step('taking the board off the table clears it for players', async () => {

@@ -25,7 +25,7 @@ export async function tablePage(m) {
      <div class="vtt-bar"><b id="vtitle">The table</b><span id="vlive"></span><span class="spacer"></span>
        ${gm ? `<div class="seg" role="group" aria-label="Tool"><button data-tool="move" class="on" title="Move tokens">✋ Move</button><button data-tool="reveal" title="Drag to reveal part of the map">☀ Reveal</button><button data-tool="cover" title="Drag to hide part of the map again">☁ Hide</button><button data-tool="ping" title="Click to point something out">📍 Ping</button><button data-tool="crop" title="Drag a box: players see only that part of the map">✂️ Crop view</button></div>`
          : `<button class="small" data-tool="ping" title="Click the map to point something out">📍 Ping</button>${!gm ? `<a class="btn small" href="${route('home')}">‹ Leave</a>` : ''}`}
-       ${gm ? '<button class="small" id="vprev" aria-pressed="false" title="See the map the way players see it">👁 Preview as players</button>' : ''}
+       ${gm ? '<button class="small" id="vwhole" hidden title="Switch between the cropped part and the whole map">🗺 Whole map</button><button class="small" id="vprev" aria-pressed="false" title="See the map the way players see it">👁 Preview as players</button>' : ''}
        <button class="small" id="zout" aria-label="Zoom out">−</button><button class="small" id="zin" aria-label="Zoom in">+</button></div>
      <div class="vtt-scroll" id="vscroll"><div class="vtt-board" id="vboard"></div></div>
      <div class="vtt-view" id="vview" hidden role="region" aria-label="Handout"></div>
@@ -38,7 +38,8 @@ export async function tablePage(m) {
   </div>`;
   await chatPage($('#vchat', m), S.channels.find(c => c.key === 'general')?.id, { compact: true });
   wireRoller($('.vtt-chat', m), { onRolled: r => { $('#lastroll', m).innerHTML = rollCard(r); } });
-  $$('[data-tool]', m).forEach(b => b.onclick = () => { st.tool = st.tool === b.dataset.tool && !gm ? 'move' : b.dataset.tool; $$('[data-tool]', m).forEach(x => x.classList.toggle('on', x.dataset.tool === st.tool)); });
+  if (gm) $('#vwhole', m).onclick = () => { st.gmWhole = !st.gmWhole; layout(); };
+  $$('[data-tool]', m).forEach(b => b.onclick = () => { st.tool = st.tool === b.dataset.tool && !gm ? 'move' : b.dataset.tool; if (b.dataset.tool === 'crop' && !st.gmWhole) { st.gmWhole = true; layout(); } $$('[data-tool]', m).forEach(x => x.classList.toggle('on', x.dataset.tool === st.tool)); });
   if (gm) $('#vprev', m).onclick = () => { st.preview = !st.preview; const b = $('#vprev', m); b.setAttribute('aria-pressed', st.preview); b.classList.toggle('primary', st.preview); m.querySelector('.vtt').classList.toggle('previewing', st.preview); draw(); };
   act($('#zin', m), () => { st.zoom = Math.min(4, st.zoom * 1.25); layout(); });
   act($('#zout', m), () => { st.zoom = Math.max(0.4, st.zoom / 1.25); layout(); });
@@ -118,7 +119,9 @@ function draw() {
 }
 
 // The part of the map players see: the board's crop, or all of it. The DM sees all of it unless previewing.
-const viewCrop = () => (!dmView() && st.board?.crop) || { x: 0, y: 0, w: 1, h: 1 };
+// With a crop, everyone (the DM too) sees just that part, blown up to fill the screen. The DM can
+// switch to the whole map (🗺 Whole map) to move things outside it or draw a new box.
+const viewCrop = () => (st.board?.crop && !(dmView() && st.gmWhole) && st.board.crop) || { x: 0, y: 0, w: 1, h: 1 };
 
 function mapSize() {
   const img = $('#vmap', st.m);
@@ -135,7 +138,9 @@ function layout() {
   board.style.width = w * c.w + 'px'; board.style.height = h * c.h + 'px';
   Object.assign(inner.style, { width: w + 'px', height: h + 'px', left: -c.x * w + 'px', top: -c.y * h + 'px' });
   const line = $('#vcropline', board), bc = st.board.crop;
-  line.hidden = !(dmView() && bc);
+  line.hidden = !(dmView() && bc && st.gmWhole);
+  const wb = $('#vwhole', st.m);
+  if (wb) { wb.hidden = !bc || st.preview; wb.textContent = st.gmWhole ? '🔍 Cropped view' : '🗺 Whole map'; wb.classList.toggle('primary', !!st.gmWhole); }
   if (bc) Object.assign(line.style, { left: bc.x * w + 'px', top: bc.y * h + 'px', width: bc.w * w + 'px', height: bc.h * h + 'px' });
   const img = $('#vmap', board); img.style.width = w + 'px'; img.style.height = h + 'px';
   for (const c of [$('#vgrid', board), $('#vfog', board)]) { c.width = Math.round(w); c.height = Math.round(h); c.style.width = w + 'px'; c.style.height = h + 'px'; }
@@ -209,8 +214,8 @@ function wireBoard() {
         if (r.w < 0.005 || r.h < 0.005) return;
         if (st.tool === 'crop') {
           if (r.w < 0.03 || r.h < 0.03) return;
-          st.board.crop = r; layout();
-          try { await q(sb.from('vtt_boards').update({ crop: r }).eq('id', st.board.id)); toast('Players now see only that part of the map.'); if (current() === 'boards') panel('boards'); } catch (x) { fail(x); }
+          st.board.crop = r; st.gmWhole = false; st.tool = 'move'; $$('[data-tool]', st.m).forEach(x => x.classList.toggle('on', x.dataset.tool === 'move')); layout();
+          try { await q(sb.from('vtt_boards').update({ crop: r }).eq('id', st.board.id)); toast('Zoomed in to that part for everyone.'); if (current() === 'boards') panel('boards'); } catch (x) { fail(x); }
           return;
         }
         if (st.tool === 'cover') r.c = true;
@@ -345,12 +350,12 @@ function boardsPanel(el) {
       <label class="fld"><span>Grid squares across (0 = no grid)</span><input type="number" id="bgrid" min="0" max="200" value="${st.board.grid}"></label>
       <label class="check"><input type="checkbox" id="bfog" ${st.board.fog ? 'checked' : ''}> Fog of war (players see only revealed areas)</label>
       <div class="row"><button class="small" id="fogall">Reveal all</button><button class="small" id="fognone">Hide all</button></div>
-      <p class="note" style="margin:6px 0 0">${st.board.crop ? 'Players see only the part inside the gold box.' : 'Players see the whole map. Use ✂️ Crop view to show them just part of it.'}</p>
-      ${st.board.crop ? '<button class="small" id="cropclear" style="width:100%">Show players the whole map</button>' : ''}
+      <p class="note" style="margin:6px 0 0">${st.board.crop ? 'The map is cropped: everyone sees just that part, blown up. 🗺 Whole map (above the map) shows you all of it.' : 'Players see the whole map. Use ✂️ Crop view to show them just part of it.'}</p>
+      ${st.board.crop ? '<button class="small" id="cropclear" style="width:100%">Remove the crop (everyone sees the whole map)</button>' : ''}
       <div class="row" style="margin-top:6px"><button class="small" id="bedit">Rename or change map</button><button class="small danger" id="bdel">Delete</button></div>
       <p class="note">Use ☀ Reveal and ☁ Hide above the map to drag areas open or closed. Alt-click (or 📍) pings a spot for everyone.</p></div>` : ''}`;
   act($('#nb', el), () => boardDialog());
-  $$('[data-b]', el).forEach(a => a.onclick = async e => { e.preventDefault(); st.editId = a.dataset.b; await reload(); boardsPanel(el); });
+  $$('[data-b]', el).forEach(a => a.onclick = async e => { e.preventDefault(); st.editId = a.dataset.b; st.gmWhole = false; await reload(); boardsPanel(el); });
   if (!st.board) return;
   const b = st.board;
   act($('#ont', el), async () => { await q(sb.from('vtt_state').upsert({ campaign_id: S.camp.id, board_id: b.id, updated_at: new Date().toISOString() })); toast('Players now see this board.'); await reload(); boardsPanel(el); });
