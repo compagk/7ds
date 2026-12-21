@@ -54,6 +54,7 @@ export async function tablePage(m) {
   if (gm) panel('boards');
   connect();
   addEventListener('resize', layout);
+  addEventListener('resize', () => st?.fitView?.());
 }
 
 // ------------------------------------------------------------------ data
@@ -71,7 +72,7 @@ async function reload() {
   st.tokens = st.board ? await q(sb.from('vtt_tokens').select('*').eq('board_id', st.board.id).order('created_at')) : [];
   st.mapUrl = st.board?.map_path ? await fileUrl(st.board.map_path) : '';
   draw();
-  if (st.lastSpot === null) st.lastSpot = st.state.spotlight_at || '';
+  if (st.lastSpot === null) st.lastSpot = (st.state.spotlight_at || '') + JSON.stringify(st.state.spotlight_crop || null);
 }
 
 function connect() {
@@ -79,7 +80,7 @@ function connect() {
   let t;
   const later = () => { clearTimeout(t); t = setTimeout(() => reload().then(() => st.gm && panel(current())).catch(fail), 150); };
   st.rt = sb.channel('vtt-' + cid, { config: { broadcast: { self: false } } })
-    .on('postgres_changes', { event: '*', schema: 'public', table: 'vtt_state', filter: `campaign_id=eq.${cid}` }, p => { const n = p.new || {}; if (!st.gm && !n.spotlight && st.viewId && st.viewId === st.state.spotlight) closeView(); if (!st.gm && n.spotlight && n.spotlight_at && n.spotlight_at !== st.lastSpot) { st.lastSpot = n.spotlight_at; spotlight(n.spotlight); } later(); })
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'vtt_state', filter: `campaign_id=eq.${cid}` }, p => { const n = p.new || {}; if (!st.gm && !n.spotlight && st.viewId && st.viewId === st.state.spotlight) closeView(); const key = n.spotlight_at + JSON.stringify(n.spotlight_crop || null); if (!st.gm && n.spotlight && n.spotlight_at && key !== st.lastSpot) { st.lastSpot = key; showHandout(n.spotlight, n.spotlight_crop); } later(); })
     .on('postgres_changes', { event: '*', schema: 'public', table: 'vtt_boards', filter: `campaign_id=eq.${cid}` }, later)
     .on('postgres_changes', { event: '*', schema: 'public', table: 'vtt_tokens', filter: `campaign_id=eq.${cid}` }, p => {
       const n = p.new; if (p.eventType === 'UPDATE' && n && st.board && n.board_id === st.board.id && !st.drag) { const i = st.tokens.findIndex(x => x.id === n.id); if (i >= 0 && !n.hidden === !st.tokens[i].hidden) { st.tokens[i] = n; drawTokens(); return; } } later(); })
@@ -228,20 +229,66 @@ function showPing({ x, y, name, color }) {
 }
 
 // ------------------------------------------------------------------ handouts and the sheet, inside the table
-const spotlight = id => showHandout(id);
-
-// Shows a handout over the map, inside the table.
-async function showHandout(id) {
+// Shows a handout over the map, inside the table. With a crop ({x,y,w,h}, fractions of the
+// picture) only that part is shown, zoomed to fit. The DM can drag a box to show players a part.
+async function showHandout(id, crop = null) {
   const h = await q(sb.from('handouts').select('*').eq('id', id).maybeSingle()).catch(() => null);
   const v = $('#vview', st.m); if (!h || !v) return;
-  v.innerHTML = `<div class="vtt-vhead"><b>${esc(h.title)}</b><span class="spacer"></span><button class="small" id="vvclose" aria-label="Close the handout">✕ Close</button></div>
-    <div class="vtt-vbody">${h.file_path ? (/\.pdf$/i.test(h.file_path) ? `<a class="btn" data-file="${esc(h.file_path)}" target="_blank" rel="noopener">Open the PDF</a>` : `<img data-file="${esc(h.file_path)}" alt="${esc(h.title)}">`) : ''}${h.body ? `<div class="prose">${fmt(h.body)}</div>` : ''}</div>`;
+  const img = h.file_path && !/\.pdf$/i.test(h.file_path);
+  v.innerHTML = `<div class="vtt-vhead"><b>${esc(h.title)}</b>${crop ? ' <span class="tag">part</span>' : ''}<span class="spacer"></span>
+      ${st.gm && img ? `<button class="small" id="vvcrop" title="Drag a box to show players just that part">✂️ Crop</button>${crop ? '<button class="small" id="vvwhole">Show the whole page</button>' : ''}` : ''}
+      <button class="small" id="vvclose" aria-label="Close the handout">✕ Close</button></div>
+    <div class="vtt-vbody">${h.file_path ? (img ? `<div class="vcrop"><img data-file="${esc(h.file_path)}" alt="${esc(h.title)}" draggable="false"><div id="vcbox" hidden></div></div>` : `<a class="btn" data-file="${esc(h.file_path)}" target="_blank" rel="noopener">Open the PDF</a>`) : ''}${h.body && !crop ? `<div class="prose">${fmt(h.body)}</div>` : ''}</div>`;
   v.hidden = false; st.viewId = id;
   $('#vvclose', v).onclick = closeView;
   hydrateFiles(v);
+  const pic = $('.vcrop img', v);
+  if (pic) {
+    const fit = () => fitCrop(v, crop);
+    if (pic.complete && pic.naturalWidth) fit(); else pic.addEventListener('load', fit, { once: true });
+    st.fitView = fit;
+  }
+  if ($('#vvcrop', v)) $('#vvcrop', v).onclick = () => cropMode(v, h, crop);
+  if ($('#vvwhole', v)) act($('#vvwhole', v), async () => { await q(sb.rpc('vtt_spotlight', { p_campaign: S.camp.id, p_handout: h.id })); toast('Showing the whole page.'); showHandout(h.id); });
 }
 
-function closeView() { const v = $('#vview', st.m); if (v) { v.hidden = true; v.innerHTML = ''; } st.viewId = null; }
+// Sizes the picture so the crop box (or the whole picture) fills the viewer.
+function fitCrop(v, crop) {
+  const box = $('.vcrop', v), pic = $('img', box), body = $('.vtt-vbody', v);
+  if (!pic?.naturalWidth) return;
+  const c = crop || { x: 0, y: 0, w: 1, h: 1 }, nw = pic.naturalWidth, nh = pic.naturalHeight;
+  const W = body.clientWidth - 20, H = body.clientHeight - 20 - ($('.prose', body)?.offsetHeight || 0);
+  const k = Math.max(0.05, Math.min(W / (c.w * nw), Math.max(160, H) / (c.h * nh)));
+  Object.assign(box.style, { width: c.w * nw * k + 'px', height: c.h * nh * k + 'px' });
+  Object.assign(pic.style, { width: nw * k + 'px', height: nh * k + 'px', left: -c.x * nw * k + 'px', top: -c.y * nh * k + 'px' });
+}
+
+// DM: drag a box on the whole picture, then show that part to the table.
+function cropMode(v, h, crop) {
+  if (crop) { fitCrop(v, null); }
+  const box = $('.vcrop', v), sel = $('#vcbox', box);
+  $('#vvcrop', v).outerHTML = '<span class="note" id="vvhint">Drag a box over the part to show</span>';
+  box.classList.add('cropping');
+  const pos = e => { const r = box.getBoundingClientRect(); return { x: Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)), y: Math.max(0, Math.min(1, (e.clientY - r.top) / r.height)) }; };
+  box.onpointerdown = e => {
+    if (e.button !== 0) return; e.preventDefault(); box.setPointerCapture(e.pointerId);
+    const a = pos(e); let b = a; sel.hidden = false;
+    const show = () => Object.assign(sel.style, { left: Math.min(a.x, b.x) * 100 + '%', top: Math.min(a.y, b.y) * 100 + '%', width: Math.abs(a.x - b.x) * 100 + '%', height: Math.abs(a.y - b.y) * 100 + '%' });
+    show();
+    box.onpointermove = ev => { b = pos(ev); show(); };
+    box.onpointerup = () => {
+      box.onpointermove = box.onpointerup = null;
+      const c = { x: Math.min(a.x, b.x), y: Math.min(a.y, b.y), w: Math.abs(a.x - b.x), h: Math.abs(a.y - b.y) };
+      if (c.w < 0.02 || c.h < 0.02) { sel.hidden = true; return; }
+      const hint = $('#vvhint', v);
+      hint.outerHTML = '<button class="small primary" id="vvshow">🖥 Show this part</button><button class="small" id="vvredo">Cancel</button>';
+      act($('#vvshow', v), async () => { await q(sb.rpc('vtt_spotlight_crop', { p_campaign: S.camp.id, p_handout: h.id, p_crop: c })); toast('Showing that part to the table.'); box.onpointerdown = null; showHandout(h.id, c); });
+      $('#vvredo', v).onclick = () => showHandout(h.id, crop);
+    };
+  };
+}
+
+function closeView() { const v = $('#vview', st.m); if (v) { v.hidden = true; v.innerHTML = ''; } st.viewId = null; st.fitView = null; }
 
 function rtab(k) {
   $$('[data-rt]', st.m).forEach(x => x.classList.toggle('on', x.dataset.rt === k));
