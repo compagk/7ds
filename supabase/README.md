@@ -17,6 +17,7 @@ and storage policies for files.
    - `migrations/20261221040000_tabletop_crop.sql` (showing part of a handout; again after re-running tabletop.sql)
    - `migrations/20261221050000_board_crop.sql` (showing players part of a board's map)
    - `migrations/20261221060000_rotation.sql` (turning board maps and handout pictures)
+   - `migrations/20261221080000_vtt3d.sql` (3D tabletop: model library, scenery, models on tokens)
 2. **Authentication → URL configuration**: Site URL `https://compagk.github.io/7ds/`, and add
    `https://compagk.github.io/7ds/**` to the redirect URLs (sign-up confirmation and password reset).
 3. **Make yourself the platform administrator** (SQL Editor, with your own sign-in email):
