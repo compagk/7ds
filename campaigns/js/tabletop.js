@@ -97,6 +97,10 @@ function connect() {
     .on('broadcast', { event: 'drag' }, ({ payload }) => { const tk = st.tokens.find(x => x.id === payload.id); if (tk && st.drag?.id !== tk.id) { tk.x = payload.x; tk.y = payload.y; drawTokens(); } })
     .subscribe();
   on('handouts', () => { if (st.gm && current() === 'handouts') panel('handouts'); });
+  // Everyone at the table sees other people's rolls tumble too (only rolls they are allowed to see arrive).
+  on('dice_rolls', p => { const r = p.new; if (p.eventType !== 'INSERT' || !r || r.roller === S.user.id) return;
+    const who = r.as_name || S.party.find(x => x.user_id === r.roller)?.char_name || S.party.find(x => x.user_id === r.roller)?.display_name || '';
+    import('./dice3d.js').then(d => d.showDice(r, { name: who, mine: false })).catch(() => {}); });
   on('characters', () => { if (st.gm && current() === 'party') panel('party'); });
   on('combatants', () => { if (st.gm && current() === 'enc') panel('enc'); });
   on('encounters', () => { if (st.gm && current() === 'enc') panel('enc'); });

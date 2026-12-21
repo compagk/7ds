@@ -11,7 +11,7 @@ const DB = process.env.SB_DB || 'postgresql://postgres:postgres@127.0.0.1:54322/
 const SHOTS = process.env.SHOTS || '/tmp/shots';
 const run = Date.now().toString(36);
 const errors = [];
-const browser = await chromium.launch();
+const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] }); // WebGL for the 3D dice
 const pages = [];
 async function ctx(name) {
   const c = await browser.newContext({ viewport: { width: 1360, height: 860 } });
@@ -22,6 +22,7 @@ async function ctx(name) {
   p.on('dialog', d => { errors.push(`[${name}] native dialog: ${d.message()}`); d.dismiss(); });
   return p;
 }
+const q1 = p => p.evaluate(() => document.querySelector('.dice3d-total b')?.textContent);
 const shot = (p, n) => p.screenshot({ path: `${SHOTS}/${n}.png` });
 const step = async (label, fn) => { process.stdout.write(label + ' … '); try { await fn(); console.log('ok'); } catch (e) { console.log('FAILED'); console.log(errors.join('\n')); for (const [i, p] of pages.entries()) await p.screenshot({ path: `${SHOTS}/vttfail-${i}.png` }).catch(() => {}); throw e; } };
 async function signUp(p, name, url = BASE + '/campaigns/') {
@@ -135,6 +136,21 @@ await step('the DM previews the map as players see it', async () => {
 await step('a ping shows on everyone\'s map', async () => {
   await nico.click('[data-tool=ping]'); const b = await nico.locator('#vboard').boundingBox(); await nico.mouse.click(b.x + b.width * .5, b.y + b.height * .5);
   await gm.waitForSelector('.vping', { state: 'attached', timeout: 5000 });
+});
+await step('a roll shows 3D dice for the roller and the rest of the table', async () => {
+  await mara.click('.vtt-chat details.x summary');
+  await mara.fill('#dexpr', '2d6+1d20'); await mara.click('#droll');
+  await mara.waitForSelector('canvas.dice3d.show', { timeout: 10000 });
+  await mara.waitForSelector('.dice3d-total.show', { timeout: 8000 });
+  const total = await q1(mara);
+  await gm.waitForSelector('.dice3d-total.show', { timeout: 10000 });
+  if (await q1(gm) !== total) throw new Error('DM saw a different total');
+  await shot(mara, 'vtt-17-dice3d'); await shot(gm, 'vtt-18-gm-dice3d');
+  await mara.waitForSelector('canvas.dice3d', { state: 'hidden', timeout: 8000 });
+  // turned off, no dice
+  await mara.uncheck('#d3d'); await mara.fill('#dexpr', '1d4'); await mara.click('#droll'); await mara.waitForTimeout(1200);
+  if (await mara.locator('canvas.dice3d.show').count()) throw new Error('3D dice showed while turned off');
+  await mara.check('#d3d'); await mara.click('.vtt-chat details.x summary');
 });
 await step('the DM shows a handout and it pops up for players', async () => {
   await gm.click('[data-tab=handouts]'); await gm.fill('#hfind', ''); 
