@@ -144,6 +144,8 @@ function rotImg(img, w, h, rot) {
 }
 // A box {x,y,w,h} (fractions) after the picture turns a quarter turn clockwise.
 const turnBox = c => c && { x: Math.max(0, Math.min(1, 1 - c.y - c.h)), y: c.x, w: c.h, h: c.w };
+// A fog shape (box or brush stroke) after a quarter turn clockwise: (x, y) -> (1 - y, x).
+const turnShape = r => ({ ...(r.p ? { p: r.p.map((v, j) => j % 2 ? r.p[j - 1] : Math.round((1 - r.p[j + 1]) * 1e4) / 1e4), r: r.r } : { x: 1 - r.y - r.h, y: r.x, w: r.h, h: r.w }), ...(r.c ? { c: true } : {}) });
 
 // DM: turn the board a quarter turn clockwise. The server moves fog, crop and tokens with it.
 async function rotateBoard() {
@@ -151,7 +153,10 @@ async function rotateBoard() {
   const img = $('#vmap', st.m);
   const [nw, nh] = turned(img?.naturalWidth || 1600, img?.naturalHeight || 1000, b.rotation);
   const grid = b.grid ? Math.max(1, Math.min(200, Math.round(b.grid * nh / nw))) : 0;
+  // The server turns boxes; brush strokes are turned here and saved right after.
+  const strokes = (b.reveals || []).some(r => r.p) && (b.reveals || []).map(turnShape);
   await q(sb.rpc('vtt_rotate_board', { p_board: b.id, p_grid: grid }));
+  if (strokes) await q(sb.from('vtt_boards').update({ reveals: strokes }).eq('id', b.id));
   sync(); await reload(); if (current() === 'boards') panel('boards');
 }
 
