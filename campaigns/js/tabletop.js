@@ -194,7 +194,7 @@ function layout() {
   if (wb) { wb.hidden = !bc || st.preview; wb.textContent = st.gmWhole ? '🔍 Cropped view' : '🗺 Whole map'; wb.classList.toggle('primary', !!st.gmWhole); }
   if (bc) Object.assign(line.style, { left: bc.x * w + 'px', top: bc.y * h + 'px', width: bc.w * w + 'px', height: bc.h * h + 'px' });
   rotImg($('#vmap', board), w, h, st.board.rotation);
-  const rb = $('#vrot', st.m); if (rb) rb.hidden = st.preview || !st.mapUrl;
+  const rb = $('#vrot', st.m); if (rb) { rb.hidden = st.preview || !st.mapUrl; rb.textContent = st.view3d ? '↻ Rotate map (everyone)' : '↻ Rotate'; }
   for (const c of [$('#vgrid', board), $('#vfog', board)]) { c.width = Math.round(w); c.height = Math.round(h); c.style.width = w + 'px'; c.style.height = h + 'px'; }
   drawGrid(); drawFog(); drawTokens();
   if (st.view3d) { $('#v3dwrap', st.m).style.top = $('#vscroll', st.m).offsetTop + 'px'; st.t3?.update(); }

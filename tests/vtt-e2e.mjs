@@ -360,6 +360,21 @@ await step('the 3D view shows the board, fog, tokens and scenery for the DM and 
   const rows = psql(`select id from vtt_props where campaign_id = '${cid}'`);
   if (!(await mara.evaluate(id => !!document.querySelector('#v3dwrap').__t3.screenOf('prop', id), rows))) throw new Error('player does not see the scenery');
 });
+await step('each person turns their own 3D view without moving anyone else\'s', async () => {
+  const cam = p => p.evaluate(() => document.querySelector('#v3dwrap').__t3.camPos().join(','));
+  const g0 = await cam(gm), m0 = await cam(mara);
+  // the DM orbits by dragging an empty corner, then turns with ↷
+  const b = await gm.locator('canvas.v3d-canvas').boundingBox();
+  await gm.mouse.move(b.x + b.width - 30, b.y + b.height - 30); await gm.mouse.down(); await gm.mouse.move(b.x + b.width - 230, b.y + b.height - 60, { steps: 8 }); await gm.mouse.up();
+  await gm.click('[data-v3=right]');
+  const g1 = await cam(gm); await mara.waitForTimeout(800);
+  if (g1 === g0) throw new Error("the DM's view did not turn");
+  if (await cam(mara) !== m0) throw new Error("the DM's turn moved the player's view");
+  await mara.click('[data-v3=left]'); await gm.waitForTimeout(800);
+  if (await cam(mara) === m0) throw new Error("the player's view did not turn");
+  if (await cam(gm) !== g1) throw new Error("the player's turn moved the DM's view");
+  await mara.click('[data-v3=reset]'); await gm.click('[data-v3=reset]');
+});
 await step('a player drags their token in 3D and it moves for everyone', async () => {
   const id = psql(`select id from vtt_tokens where campaign_id = '${cid}' and label = 'Mara'`);
   const before = psql(`select x || ',' || y from vtt_tokens where id = '${id}'`);
