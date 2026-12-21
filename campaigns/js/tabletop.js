@@ -25,7 +25,7 @@ export async function tablePage(m) {
      <div class="vtt-bar"><b id="vtitle">The table</b><span id="vlive"></span><span class="spacer"></span>
        ${gm ? `<div class="seg" role="group" aria-label="Tool"><button data-tool="move" class="on" title="Move tokens">✋ Move</button><button data-tool="reveal" title="Drag to reveal part of the map">☀ Reveal</button><button data-tool="cover" title="Drag to hide part of the map again">☁ Hide</button><button data-tool="ping" title="Click to point something out">📍 Ping</button><button data-tool="crop" title="Drag a box: players see only that part of the map">✂️ Crop view</button></div>`
          : `<button class="small" data-tool="ping" title="Click the map to point something out">📍 Ping</button>${!gm ? `<a class="btn small" href="${route('home')}">‹ Leave</a>` : ''}`}
-       ${gm ? '<button class="small" id="vwhole" hidden title="Switch between the cropped part and the whole map">🗺 Whole map</button><button class="small" id="vprev" aria-pressed="false" title="See the map the way players see it">👁 Preview as players</button>' : ''}
+       ${gm ? '<button class="small" id="vrot" hidden title="Turn the map a quarter turn clockwise for everyone (fog, crop and tokens turn with it)">↻ Rotate</button><button class="small" id="vwhole" hidden title="Switch between the cropped part and the whole map">🗺 Whole map</button><button class="small" id="vprev" aria-pressed="false" title="See the map the way players see it">👁 Preview as players</button>' : ''}
        <button class="small" id="zout" aria-label="Zoom out">−</button><button class="small" id="zin" aria-label="Zoom in">+</button></div>
      <div class="vtt-scroll" id="vscroll"><div class="vtt-board" id="vboard"></div></div>
      <div class="vtt-view" id="vview" hidden role="region" aria-label="Handout"></div>
@@ -39,6 +39,7 @@ export async function tablePage(m) {
   await chatPage($('#vchat', m), S.channels.find(c => c.key === 'general')?.id, { compact: true });
   wireRoller($('.vtt-chat', m), { onRolled: r => { $('#lastroll', m).innerHTML = rollCard(r); } });
   if (gm) $('#vwhole', m).onclick = () => { st.gmWhole = !st.gmWhole; layout(); };
+  if (gm) act($('#vrot', m), rotateBoard);
   $$('[data-tool]', m).forEach(b => b.onclick = () => { st.tool = st.tool === b.dataset.tool && !gm ? 'move' : b.dataset.tool; if (b.dataset.tool === 'crop' && !st.gmWhole) { st.gmWhole = true; layout(); } $$('[data-tool]', m).forEach(x => x.classList.toggle('on', x.dataset.tool === st.tool)); });
   if (gm) $('#vprev', m).onclick = () => { st.preview = !st.preview; const b = $('#vprev', m); b.setAttribute('aria-pressed', st.preview); b.classList.toggle('primary', st.preview); m.querySelector('.vtt').classList.toggle('previewing', st.preview); draw(); };
   act($('#zin', m), () => { st.zoom = Math.min(4, st.zoom * 1.25); layout(); });
@@ -123,9 +124,33 @@ function draw() {
 // switch to the whole map (🗺 Whole map) to move things outside it or draw a new box.
 const viewCrop = () => (st.board?.crop && !(dmView() && st.gmWhole) && st.board.crop) || { x: 0, y: 0, w: 1, h: 1 };
 
+// Rotation (0, 90, 180, 270 degrees clockwise) is a view setting: the picture is turned on screen
+// and everything else (fog, crop, tokens, handout crops) is measured on the turned picture.
+const turned = (w, h, rot) => (rot || 0) % 180 ? [h, w] : [w, h];
+// Draws an <img> turned by rot so it exactly fills a w x h box (top-left at 0,0).
+function rotImg(img, w, h, rot) {
+  if (!img) return;
+  rot = rot || 0;
+  const [iw, ih] = rot % 180 ? [h, w] : [w, h];
+  const move = { 0: '', 90: `translate(${w}px,0) `, 180: `translate(${w}px,${h}px) `, 270: `translate(0,${h}px) ` }[rot] ?? '';
+  Object.assign(img.style, { position: 'absolute', left: '0', top: '0', width: iw + 'px', height: ih + 'px', transformOrigin: '0 0', transform: rot ? move + `rotate(${rot}deg)` : '' });
+}
+// A box {x,y,w,h} (fractions) after the picture turns a quarter turn clockwise.
+const turnBox = c => c && { x: Math.max(0, Math.min(1, 1 - c.y - c.h)), y: c.x, w: c.h, h: c.w };
+
+// DM: turn the board a quarter turn clockwise. The server moves fog, crop and tokens with it.
+async function rotateBoard() {
+  const b = st.board; if (!b) return;
+  const img = $('#vmap', st.m);
+  const [nw, nh] = turned(img?.naturalWidth || 1600, img?.naturalHeight || 1000, b.rotation);
+  const grid = b.grid ? Math.max(1, Math.min(200, Math.round(b.grid * nh / nw))) : 0;
+  await q(sb.rpc('vtt_rotate_board', { p_board: b.id, p_grid: grid }));
+  sync(); await reload(); if (current() === 'boards') panel('boards');
+}
+
 function mapSize() {
   const img = $('#vmap', st.m);
-  const nw = img?.naturalWidth || 1600, nh = img?.naturalHeight || 1000, c = viewCrop();
+  const [nw, nh] = turned(img?.naturalWidth || 1600, img?.naturalHeight || 1000, st.board?.rotation), c = viewCrop();
   const box = $('#vscroll', st.m).getBoundingClientRect();
   const fit = Math.min((box.width - 16) / (nw * c.w), (box.height - 16) / (nh * c.h)) || 1;
   return { w: Math.max(200, nw * fit * st.zoom), h: Math.max(120, nh * fit * st.zoom) };
@@ -142,7 +167,8 @@ function layout() {
   const wb = $('#vwhole', st.m);
   if (wb) { wb.hidden = !bc || st.preview; wb.textContent = st.gmWhole ? '🔍 Cropped view' : '🗺 Whole map'; wb.classList.toggle('primary', !!st.gmWhole); }
   if (bc) Object.assign(line.style, { left: bc.x * w + 'px', top: bc.y * h + 'px', width: bc.w * w + 'px', height: bc.h * h + 'px' });
-  const img = $('#vmap', board); img.style.width = w + 'px'; img.style.height = h + 'px';
+  rotImg($('#vmap', board), w, h, st.board.rotation);
+  const rb = $('#vrot', st.m); if (rb) rb.hidden = st.preview || !st.mapUrl;
   for (const c of [$('#vgrid', board), $('#vfog', board)]) { c.width = Math.round(w); c.height = Math.round(h); c.style.width = w + 'px'; c.style.height = h + 'px'; }
   drawGrid(); drawFog(); drawTokens();
 }
@@ -254,19 +280,21 @@ async function showHandout(id, crop = null) {
   const v = $('#vview', st.m); if (!h || !v) return;
   const img = h.file_path && !/\.pdf$/i.test(h.file_path);
   v.innerHTML = `<div class="vtt-vhead"><b>${esc(h.title)}</b>${crop ? ' <span class="tag">part</span>' : ''}<span class="spacer"></span>
-      ${st.gm && img ? `<button class="small" id="vvcrop" title="Drag a box to show players just that part">✂️ Crop</button>${crop ? '<button class="small" id="vvwhole">Show the whole page</button>' : ''}` : ''}
+      ${st.gm && img ? `<button class="small" id="vvrot" title="Turn the picture a quarter turn clockwise (for everyone)">↻ Rotate</button><button class="small" id="vvcrop" title="Drag a box to show players just that part">✂️ Crop</button>${crop ? '<button class="small" id="vvwhole">Show the whole page</button>' : ''}` : ''}
       <button class="small" id="vvclose" aria-label="Close the handout">✕ Close</button></div>
-    <div class="vtt-vbody">${h.file_path ? (img ? `<div class="vcrop"><img data-file="${esc(h.file_path)}" alt="${esc(h.title)}" draggable="false"><div id="vcbox" hidden></div></div>` : `<a class="btn" data-file="${esc(h.file_path)}" target="_blank" rel="noopener">Open the PDF</a>`) : ''}${h.body && !crop ? `<div class="prose">${fmt(h.body)}</div>` : ''}</div>`;
+    <div class="vtt-vbody">${h.file_path ? (img ? `<div class="vcrop"><div class="vrot"><img data-file="${esc(h.file_path)}" alt="${esc(h.title)}" draggable="false"></div><div id="vcbox" hidden></div></div>` : `<a class="btn" data-file="${esc(h.file_path)}" target="_blank" rel="noopener">Open the PDF</a>`) : ''}${h.body && !crop ? `<div class="prose">${fmt(h.body)}</div>` : ''}</div>`;
   v.hidden = false; st.viewId = id;
   $('#vvclose', v).onclick = closeView;
   hydrateFiles(v);
   const pic = $('.vcrop img', v);
   if (pic) {
+    pic.dataset.rot = h.rotation || 0;
     const fit = () => fitCrop(v, crop);
     if (pic.complete && pic.naturalWidth) fit(); else pic.addEventListener('load', fit, { once: true });
     st.fitView = fit;
   }
   if ($('#vvcrop', v)) $('#vvcrop', v).onclick = () => cropMode(v, h, crop);
+  if ($('#vvrot', v)) act($('#vvrot', v), () => rotateHandout(h, crop));
   if ($('#vvwhole', v)) act($('#vvwhole', v), async () => { await q(sb.rpc('vtt_spotlight', { p_campaign: S.camp.id, p_handout: h.id })); toast('Showing the whole page.'); showHandout(h.id); });
 }
 
@@ -274,11 +302,25 @@ async function showHandout(id, crop = null) {
 function fitCrop(v, crop) {
   const box = $('.vcrop', v), pic = $('img', box), body = $('.vtt-vbody', v);
   if (!pic?.naturalWidth) return;
-  const c = crop || { x: 0, y: 0, w: 1, h: 1 }, nw = pic.naturalWidth, nh = pic.naturalHeight;
+  const rot = +pic.dataset.rot || 0, c = crop || { x: 0, y: 0, w: 1, h: 1 }, [nw, nh] = turned(pic.naturalWidth, pic.naturalHeight, rot);
   const W = body.clientWidth - 20, H = body.clientHeight - 20 - ($('.prose', body)?.offsetHeight || 0);
   const k = Math.max(0.05, Math.min(W / (c.w * nw), Math.max(160, H) / (c.h * nh)));
   Object.assign(box.style, { width: c.w * nw * k + 'px', height: c.h * nh * k + 'px' });
-  Object.assign(pic.style, { width: nw * k + 'px', height: nh * k + 'px', left: -c.x * nw * k + 'px', top: -c.y * nh * k + 'px' });
+  Object.assign($('.vrot', box).style, { width: nw * k + 'px', height: nh * k + 'px', left: -c.x * nw * k + 'px', top: -c.y * nh * k + 'px' });
+  rotImg(pic, nw * k, nh * k, rot);
+}
+
+// DM: turn a handout's picture a quarter turn clockwise. If it is being shown to the table, show it
+// again so players see it turned (a shown part turns with the picture).
+async function rotateHandout(h, crop) {
+  const rotation = ((h.rotation || 0) + 90) % 360;
+  await q(sb.from('handouts').update({ rotation }).eq('id', h.id));
+  const c = turnBox(crop);
+  if (st.state.spotlight === h.id) {
+    if (c) await q(sb.rpc('vtt_spotlight_crop', { p_campaign: S.camp.id, p_handout: h.id, p_crop: c }));
+    else await q(sb.rpc('vtt_spotlight', { p_campaign: S.camp.id, p_handout: h.id }));
+  }
+  showHandout(h.id, c);
 }
 
 // DM: drag a box on the whole picture, then show that part to the table.
@@ -402,7 +444,7 @@ async function boardDialog(b) {
       else if (src === 'handout') path = f.handout.value;
       else if (src === 'upload') { const file = f.file.files[0]; if (!file) throw new Error('Choose a picture to upload.'); path = await uploadFile(file, 'gm'); }
       const row = { name: f.name.value.trim(), map_path: path };
-      if (b && path !== b.map_path) row.crop = null;
+      if (b && path !== b.map_path) { row.crop = null; row.rotation = 0; }
       if (b) await q(sb.from('vtt_boards').update(row).eq('id', b.id));
       else { const nb = await q(sb.from('vtt_boards').insert({ ...row, campaign_id: S.camp.id, grid: Math.max(0, Math.min(200, +f.grid.value || 0)), fog: f.fog.checked, reveals: [] }).select().single()); st.editId = nb.id; }
       closeDialog(); await reload(); panel('boards');
