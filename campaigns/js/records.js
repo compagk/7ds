@@ -21,6 +21,30 @@ async function saveGmNote(type, id, body, title = '') {
   else if (body.trim()) await q(sb.from('gm_notes').insert({ campaign_id: S.camp.id, subject_type: type, subject_id: id, body, title }));
 }
 
+// Published adventures can carry a ready-made codex. Loading adds every entry the campaign doesn't
+// have yet (matched by kind and name), all GM-only, so it is safe to run again.
+export async function loadBookCodex(doc) {
+  const root = (await q(sb.from('library_adventure').select('content').eq('doc', doc).is('parent', null).limit(1)))[0];
+  const list = root?.content?.codex || [];
+  if (!list.length) return 0;
+  const have = new Set((await q(sb.from('codex').select('kind,name').eq('campaign_id', S.camp.id))).map(r => r.kind + '|' + r.name.toLowerCase()));
+  const rows = list.filter(c => KINDS[c.kind] && !have.has(c.kind + '|' + c.name.toLowerCase()))
+    .map(c => ({ campaign_id: S.camp.id, kind: c.kind, name: c.name, summary: c.summary || '', status: c.status || '', sort: c.sort || 0, data: c.data || {}, audience: 'gm', audience_users: [] }));
+  for (let i = 0; i < rows.length; i += 50) await q(sb.from('codex').insert(rows.slice(i, i + 50), { defaultToNull: false }));
+  return rows.length;
+}
+
+async function bookCodexDialog(done) {
+  const list = await q(sb.rpc('library_adventures')).catch(() => []);
+  const withCodex = [];
+  for (const a of list) { const r = (await q(sb.from('library_adventure').select('content').eq('doc', a.doc).is('parent', null).limit(1)))[0]; if (r?.content?.codex?.length) withCodex.push({ ...a, n: r.content.codex.length }); }
+  const d = dialog(`<h2>Load from a published adventure</h2>${withCodex.length ? `<p>Adds the adventure's quests, NPCs, factions, places, world events and important items to this campaign. Everything starts as <b>GM only</b>; share each entry when the players learn about it. Entries you already have are skipped.</p>
+    <ul class="list">${withCodex.map(a => `<li><div class="main"><div class="t">${esc(a.title)}</div><div class="note">${a.n} entries</div></div><button class="primary small" data-cx="${esc(a.doc)}">Load</button></li>`).join('')}</ul>`
+    : '<p>No installed adventure includes ready-made quests and characters yet. An administrator installs them from the Administration page.</p>'}<div class="row end"><button id="cxclose">Close</button></div>`, { wide: true });
+  act($('#cxclose', d), () => closeDialog());
+  $$('[data-cx]', d).forEach(b => act(b, async () => { const n = await loadBookCodex(b.dataset.cx); closeDialog(); toast(n ? `Added ${n} entries. They are GM only until you share them.` : 'Everything from that adventure is already here.'); done?.(); }));
+}
+
 // ---------------------------------------------------------------- codex (quests, NPCs, factions, places, events, items, lore)
 export async function codexPage(m, kind = 'quest', focus) {
   if (!KINDS[kind]) kind = 'npc';
@@ -34,11 +58,12 @@ export async function codexPage(m, kind = 'quest', focus) {
      ${r.summary ? `<div class="prose">${fmt(r.summary)}</div>` : ''}${gm && noteOf(r.id) ? `<div class="secret prose">${fmt(noteOf(r.id))}</div>` : ''}${r.data?.updates?.length ? `<ul class="act">${r.data.updates.map(u => `<li>${esc(u.text)}<time>${esc(ago(u.at))}</time></li>`).join('')}</ul>` : ''}</div>
      ${gm ? `<div class="row"><button class="small" data-edit="${r.id}">Edit</button>${r.audience === 'gm' ? `<button class="small primary" data-share="${r.id}">Share with party</button>` : ''}</div>` : ''}</li>`;
   const label = gm ? KINDS[kind][0] : kind === 'quest' ? 'Quest log' : KINDS[kind][0];
-  m.innerHTML = `<div class="pagehead"><div><h1>${gm && kind !== 'quest' ? 'NPCs, factions & places' : label}</h1><p>${gm ? 'Everything starts hidden. Share an entry with the whole party or with chosen players when they learn of it.' : 'What your crew knows so far.'}</p></div>${gm ? `<button class="primary" id="add">➕ New ${KINDS[kind][1].toLowerCase()}</button>` : ''}</div>
+  m.innerHTML = `<div class="pagehead"><div><h1>${gm && kind !== 'quest' ? 'NPCs, factions & places' : label}</h1><p>${gm ? 'Everything starts hidden. Share an entry with the whole party or with chosen players when they learn of it.' : 'What your crew knows so far.'}</p></div>${gm ? `<div class="row"><button id="frombook">📚 Load from the book</button><button class="primary" id="add">➕ New ${KINDS[kind][1].toLowerCase()}</button></div>` : ''}</div>
    ${!gm ? `<nav class="tabs">${Object.entries(KINDS).map(([k, [l, , ic]]) => `<a href="${route('quests', k)}" class="${k === kind ? 'on' : ''}">${ic} ${l}</a>`).join('')}</nav>` : tabs}
    ${rows.length ? groups.map(([g, f]) => { const list = rows.filter(f); return list.length ? `<section class="card">${g ? `<h2>${g}</h2>` : ''}<ul class="list">${list.map(item).join('')}</ul></section>` : ''; }).join('') : `<div class="empty">${gm ? 'Nothing here yet.' : 'Nothing has been shared with you yet.'}</div>`}`;
   if (gm) {
     act($('#add', m), () => codexDialog(kind, null, () => codexPage(m, kind)));
+    act($('#frombook', m), () => bookCodexDialog(() => codexPage(m, kind)));
     $$('[data-edit]', m).forEach(b => act(b, () => codexDialog(kind, rows.find(r => r.id === b.dataset.edit), () => codexPage(m, kind))));
     $$('[data-share]', m).forEach(b => act(b, async () => { const r = rows.find(x => x.id === b.dataset.share); await q(sb.from('codex').update({ audience: 'party' }).eq('id', r.id)); toast(`${esc(r.name)} is now visible to the party.`); codexPage(m, kind); }));
   }

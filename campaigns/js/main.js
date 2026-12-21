@@ -10,6 +10,7 @@ sb.auth.onAuthStateChange((ev, ses) => {
   setTimeout(async () => {
     const u = ses?.user || null;
     const changed = (u?.id || null) !== (S.user?.id || null);
+    if (changed) import('./library.js').then(m => m.resetLibraryCache());
     S.user = u;
     if (ev === 'PASSWORD_RECOVERY') { newPasswordDialog(); }
     if (changed || !booted) {
