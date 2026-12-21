@@ -312,7 +312,11 @@ details.x>div{padding:0 12px 12px}
 .vtt-bar{display:flex;gap:6px;align-items:center;flex-wrap:wrap;padding:6px 8px;border-bottom:1px solid var(--line)}
 .vtt-bar button{min-height:36px;padding:4px 10px}
 .vtt-scroll{flex:1;overflow:auto;background:var(--sea3);padding:8px;min-height:0}
-.vtt-board{position:relative;margin:auto;user-select:none;touch-action:none;box-shadow:0 2px 14px rgba(0,0,0,.45)}
+.vtt-board{position:relative;overflow:hidden;margin:auto;user-select:none;touch-action:none;box-shadow:0 2px 14px rgba(0,0,0,.45)}
+#vin{position:absolute;left:0;top:0}
+#vcropline{position:absolute;border:3px dashed var(--gold);pointer-events:none;box-shadow:0 0 0 9999px rgba(10,20,30,.25)}
+#vcropline span{position:absolute;left:0;top:-24px;background:var(--gold);color:#1b1206;font-size:12px;font-weight:700;padding:1px 6px;border-radius:5px}
+#vsel.crop{border-color:var(--gold);background:rgba(224,178,79,.15)}
 #vmap{display:block;max-width:none;pointer-events:none}
 .vtt-blank{width:100%;height:100%;background:repeating-linear-gradient(45deg,#d9c9a3 0 20px,#d2c098 20px 40px)}
 .vtt-board canvas{position:absolute;left:0;top:0;pointer-events:none}
