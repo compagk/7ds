@@ -149,7 +149,7 @@ await step('the DM crops a handout and players see only that part', async () => 
   const b = await gm.locator('#vview .vcrop').boundingBox();
   await gm.mouse.move(b.x + b.width * .25, b.y + b.height * .3); await gm.mouse.down(); await gm.mouse.move(b.x + b.width * .75, b.y + b.height * .6, { steps: 5 }); await gm.mouse.up();
   await gm.click('#vvshow'); await gm.waitForSelector('#vvwhole');
-  await mara.waitForFunction(() => { const i = document.querySelector('#vview .vcrop img'); return i && parseFloat(i.style.left) < -10 && parseFloat(i.style.top) < -10; }, null, { timeout: 8000 });
+  await mara.waitForFunction(() => { const i = document.querySelector('#vview .vcrop .vrot'); return i && parseFloat(i.style.left) < -10 && parseFloat(i.style.top) < -10; }, null, { timeout: 8000 });
   const r = await mara.evaluate(() => { const c = document.querySelector('#vview .vcrop').getBoundingClientRect(); return c.width / c.height; });
   if (Math.abs(r - (0.5 * 980) / (0.3 * 1268)) > 0.25 && Math.abs(r - (0.5 * 1163) / (0.3 * 1505)) > 0.25 && Math.abs(r - (0.5 * 1800) / (0.3 * 1391)) > 0.25) throw new Error('crop shape off: ' + r);
   await shot(mara, 'vtt-07-crop'); await shot(gm, 'vtt-08-gm-crop');
@@ -160,7 +160,19 @@ await step('the DM crops a handout and players see only that part', async () => 
   const st = await sb.from('vtt_state').select('spotlight,spotlight_crop').single(); if (st.error) throw st.error;
   const r2 = await sb.rpc('vtt_spotlight_crop', { p_campaign: cid, p_handout: st.data.spotlight, p_crop: { x: 0, y: 0, w: 1, h: 1 } });
   if (!r2.error) throw new Error('player could crop');
-  await gm.click('#vvwhole'); await mara.waitForFunction(() => { const i = document.querySelector('#vview .vcrop img'); return i && Math.abs(parseFloat(i.style.left)) < 1; }, null, { timeout: 8000 });
+  await gm.click('#vvwhole'); await mara.waitForFunction(() => { const i = document.querySelector('#vview .vcrop .vrot'); return i && Math.abs(parseFloat(i.style.left)) < 1; }, null, { timeout: 8000 });
+});
+await step('the DM rotates the handout and players see it turned', async () => {
+  const shape = p => p.evaluate(() => { const r = document.querySelector('#vview .vcrop').getBoundingClientRect(); return r.width / r.height; });
+  const before = await shape(mara);
+  await gm.click('#vvrot');
+  await mara.waitForFunction(() => /rotate\(90deg\)/.test(document.querySelector('#vview .vcrop img')?.style.transform || ''), null, { timeout: 8000 });
+  await mara.waitForTimeout(300);
+  const after = await shape(mara);
+  if (Math.abs(after * before - 1) > 0.2) throw new Error(`handout did not turn: ${before} -> ${after}`);
+  await shot(mara, 'vtt-11-handout-rotated');
+  for (let i = 0; i < 3; i++) { await gm.click('#vvrot'); await gm.waitForTimeout(400); }
+  await mara.waitForFunction(() => !document.querySelector('#vview .vcrop img')?.style.transform, null, { timeout: 8000 });
   await mara.click('#vvclose');
 });
 await step('players stay on the table: chat links, handouts and sheet open inside it', async () => {
@@ -190,6 +202,31 @@ await step('the DM crops the board and players see only that part of the map', a
   await gm.click('#vwhole'); await gm.waitForSelector('#vcropline', { state: 'hidden' });
   await gm.click('[data-tab=boards]'); await gm.click('#cropclear');
   await mara.waitForFunction(() => Math.abs(parseFloat(document.querySelector('#vin').style.left)) < 1, null, { timeout: 8000 });
+});
+await step('the DM rotates the board and fog, tokens and players turn with it', async () => {
+  const shape = () => mara.evaluate(() => { const r = document.querySelector('#vboard').getBoundingClientRect(); return r.width / r.height; });
+  const before = await shape(), t0 = await tokPos(mara, 'Mara');
+  const fog0 = JSON.parse(execFileSync('psql', [DB, '-Atc', `select reveals from vtt_boards b join vtt_state s on s.board_id = b.id where s.campaign_id = '${cid}'`]).toString());
+  await gm.click('#vrot');
+  await mara.waitForFunction(() => /rotate\(90deg\)/.test(document.querySelector('#vmap')?.style.transform || ''), null, { timeout: 8000 });
+  await mara.waitForTimeout(500);
+  const after = await shape(), t1 = await tokPos(mara, 'Mara');
+  if (Math.abs(after * before - 1) > 0.15) throw new Error(`board did not turn: ${before} -> ${after}`);
+  if (Math.abs(t1.x - (1 - t0.y)) > 0.04 || Math.abs(t1.y - t0.x) > 0.04) throw new Error(`token did not turn with the map: ${JSON.stringify([t0, t1])}`);
+  const fog1 = JSON.parse(execFileSync('psql', [DB, '-Atc', `select reveals from vtt_boards b join vtt_state s on s.board_id = b.id where s.campaign_id = '${cid}'`]).toString());
+  if (fog0.length !== fog1.length || fog0.some((r, i) => Math.abs(fog1[i].x - (1 - r.y - r.h)) > 1e-4 || Math.abs(fog1[i].y - r.x) > 1e-4 || !!r.c !== !!fog1[i].c)) throw new Error('fog did not turn');
+  await shot(mara, 'vtt-12-board-rotated'); await shot(gm, 'vtt-13-gm-board-rotated');
+  // a player can't rotate
+  const token = await mara.evaluate(() => JSON.parse(localStorage.getItem('sb-127-auth-token')));
+  const { createClient } = await import('@supabase/supabase-js');
+  const sb = createClient(CFG.url, CFG.key, { auth: { persistSession: false } }); await sb.auth.setSession({ access_token: token.access_token, refresh_token: token.refresh_token });
+  const r = await sb.rpc('vtt_rotate_board', { p_board: (await sb.from('vtt_state').select('board_id').single()).data.board_id, p_grid: 0 });
+  if (!r.error) throw new Error('player could rotate the board');
+  for (let i = 0; i < 3; i++) { await gm.click('#vrot'); await gm.waitForTimeout(600); }
+  await mara.waitForFunction(() => !document.querySelector('#vmap')?.style.transform, null, { timeout: 8000 });
+  await mara.waitForTimeout(500);
+  const t2 = await tokPos(mara, 'Mara');
+  if (Math.abs(t2.x - t0.x) > 0.04 || Math.abs(t2.y - t0.y) > 0.04) throw new Error('four turns did not bring the token back');
 });
 await step('taking the board off the table clears it for players', async () => {
   await gm.click('[data-tab=boards]'); await gm.click('#offt');

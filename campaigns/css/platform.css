@@ -300,6 +300,7 @@ details.x>div{padding:0 12px 12px}
 .vtt-vhead{display:flex;align-items:center;gap:8px;padding:8px 12px;border-bottom:1px solid var(--line);font-family:Cinzel,Georgia,serif}
 .vtt-vbody{flex:1;overflow:auto;padding:10px;display:flex;flex-direction:column;align-items:center;gap:10px}
 .vcrop{position:relative;overflow:hidden;border-radius:8px;flex:none;touch-action:none}
+.vcrop .vrot{position:absolute;left:0;top:0}
 .vcrop img{position:absolute;left:0;top:0;max-width:none;user-select:none}
 .vcrop.cropping{cursor:crosshair}
 #vcbox{position:absolute;border:2px dashed #fff;box-shadow:0 0 0 9999px rgba(10,20,30,.55);pointer-events:none}
