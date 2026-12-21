@@ -44,7 +44,7 @@ export async function livePage(m, sessionId) {
   act($('#endsess', m), () => endSession(s));
 }
 
-async function drawEnc(el) {
+export async function drawEnc(el) {
   const encs = await q(sb.from('encounters').select('*').eq('campaign_id', S.camp.id).in('status', ['active', 'prepared']).order('created_at', { ascending: false }));
   const active = encs.find(e => e.status === 'active');
   if (!active) { el.innerHTML = `<h2>Encounters</h2>${encs.length ? `<ul class="list">${encs.slice(0, 5).map(e => `<li><span class="main">${esc(e.name)}</span><a class="btn small" href="${route('encounters', e.id)}" target="_blank" rel="noopener">Open</a></li>`).join('')}</ul>` : '<p class="muted">No encounter running. Launch one from a scene.</p>'}`; return; }
@@ -55,7 +55,7 @@ async function drawEnc(el) {
   act($('#lnext', el), async () => { let t = active.turn + 1, r = active.round; if (t >= cs.length) { t = 0; r++; } await q(sb.from('encounters').update({ turn: t, round: r }).eq('id', active.id)); drawEnc(el); });
 }
 
-async function drawMini(el) {
+export async function drawMini(el) {
   const players = S.party.filter(p => p.role === 'player' && p.status === 'active');
   const sheets = await loadSheets(players);
   el.innerHTML = players.map(p => { const d = sheets.get(p.user_id); if (!d) return `<div class="note">${esc(p.display_name)}: no character</div>`; const max = hpMax(d), cur = hp(d);

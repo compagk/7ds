@@ -1,0 +1,139 @@
+// Browser check of book handouts and the virtual tabletop with a DM and two players.
+//   SB_KEY=<local key> LIB=/path/with/adventure-bundles IMGS=/path/to/images-folder NODE_PATH=$(npm root -g) node vtt-e2e.mjs
+// LIB holds the adventure bundles to install (with their handouts); IMGS is an images folder (images/<doc>/img/...).
+import { createRequire } from 'node:module';
+import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+const { chromium } = createRequire(import.meta.url)('playwright');
+const BASE = process.env.BASE || 'http://127.0.0.1:8080';
+const CFG = { url: process.env.SB_URL || 'http://127.0.0.1:54321', key: process.env.SB_KEY };
+const DB = process.env.SB_DB || 'postgresql://postgres:postgres@127.0.0.1:54322/postgres';
+const SHOTS = process.env.SHOTS || '/tmp/shots';
+const run = Date.now().toString(36);
+const errors = [];
+const browser = await chromium.launch();
+const pages = [];
+async function ctx(name) {
+  const c = await browser.newContext({ viewport: { width: 1360, height: 860 } });
+  await c.addInitScript(cfg => { window.SEVENDS_CONFIG = cfg; }, CFG);
+  const p = await c.newPage(); pages.push(p);
+  p.on('console', m => { if (m.type() === 'error' && !/favicon|fonts\.g/.test(m.text())) errors.push(`[${name}] ${m.text()}`); });
+  p.on('pageerror', e => errors.push(`[${name}] ${e.message}`));
+  p.on('dialog', d => { errors.push(`[${name}] native dialog: ${d.message()}`); d.dismiss(); });
+  return p;
+}
+const shot = (p, n) => p.screenshot({ path: `${SHOTS}/${n}.png` });
+const step = async (label, fn) => { process.stdout.write(label + ' … '); try { await fn(); console.log('ok'); } catch (e) { console.log('FAILED'); console.log(errors.join('\n')); for (const [i, p] of pages.entries()) await p.screenshot({ path: `${SHOTS}/vttfail-${i}.png` }).catch(() => {}); throw e; } };
+async function signUp(p, name, url = BASE + '/campaigns/') {
+  await p.goto(url);
+  if (!(await p.locator('#authform input[name=name]').count())) await p.click('[data-mode=up]');
+  await p.fill('#authform input[name=name]', name);
+  await p.fill('#authform input[name=email]', `${name.toLowerCase()}-${run}@example.com`);
+  await p.fill('#authform input[name=password]', 'correct-horse-9');
+  await p.click('#authform button[type=submit]');
+}
+const tokPos = (p, label) => p.evaluate(l => { const b = document.querySelector(`.vtok[aria-label="${l}"]`); if (!b) return null; const r = b.getBoundingClientRect(), v = document.querySelector('#vboard').getBoundingClientRect(); return { x: (r.left + r.width / 2 - v.left) / v.width, y: (r.top + r.height / 2 - v.top) / v.height }; }, label);
+
+const gm = await ctx('gm');
+let cid;
+await step('the DM (an administrator) installs the adventures and the handout images', async () => {
+  await signUp(gm, 'Keeper'); await gm.waitForSelector('text=Create a campaign');
+  execFileSync('psql', [DB, '-qc', `insert into public.platform_admins (user_id) select id from auth.users where email = 'keeper-${run}@example.com' on conflict do nothing`]);
+  await gm.goto(BASE + '/campaigns/#/admin'); await gm.waitForSelector('#bundles');
+  const files = fs.readdirSync(process.env.LIB).filter(f => f.endsWith('.json')).map(f => `${process.env.LIB}/${f}`);
+  await gm.setInputFiles('#bundles', files); await gm.click('#install');
+  await gm.waitForFunction(n => (document.querySelector('#log')?.textContent.match(/: done/g) || []).length >= n, files.length, { timeout: 180000 });
+  if (process.env.IMGS) {
+    await gm.setInputFiles('#imgs', process.env.IMGS); await gm.click('#upimgs');
+    await gm.waitForFunction(() => /Uploaded (\d+) of \1(?!\d)/.test(document.querySelector('#imglog')?.textContent || ''), null, { timeout: 600000 });
+  }
+});
+await step('the DM creates a campaign and two players join', async () => {
+  await gm.goto(BASE + '/campaigns/#/'); await gm.click('#newc'); await gm.fill('#cf input[name=name]', 'Table voyage'); await gm.click('#cf button.primary');
+  await gm.waitForURL(/#\/c\/[^/]+\/home/); cid = gm.url().split('/c/')[1].split('/')[0];
+});
+const players = [];
+for (const name of ['Mara', 'Nico']) {
+  await step(`${name} joins`, async () => {
+    await gm.goto(`${BASE}/campaigns/#/c/${cid}/crew`); await gm.click('#newinv'); await gm.click('#inf button.primary');
+    await gm.waitForSelector('#invurl'); const link = await gm.inputValue('#invurl'); await gm.click('#dlg button.primary');
+    const p = await ctx(name); players.push(p);
+    await signUp(p, name, link); await p.waitForSelector('#dojoin'); await p.click('#dojoin'); await p.waitForURL(/\/character$/);
+  });
+}
+const [mara, nico] = players;
+await step('the DM loads the book handouts, GM only', async () => {
+  await gm.goto(`${BASE}/campaigns/#/c/${cid}/handouts`); await gm.click('#hbook'); await gm.click('[data-hx=dawning-sea]');
+  await gm.waitForSelector('text=They are GM only'); await gm.waitForSelector('[data-hs]');
+  const n = await gm.locator('[data-hs]').count(); if (n < 100) throw new Error('only ' + n + ' handouts');
+  await gm.waitForTimeout(2500); await shot(gm, 'vtt-01-handouts');
+  await gm.click('#hbook'); await gm.click('[data-hx=dawning-sea]'); await gm.waitForSelector('text=already here');
+  await mara.goto(`${BASE}/campaigns/#/c/${cid}/handouts`); await mara.waitForTimeout(1500);
+  if (await mara.locator('[data-file]').count()) throw new Error('player sees GM-only handouts');
+});
+await step('the DM makes a board from a book player map and puts it on the table', async () => {
+  await gm.goto(`${BASE}/campaigns/#/c/${cid}/table`); await gm.waitForSelector('#nb');
+  await gm.click('#nb'); await gm.fill('#bf input[name=name]', 'Harbor'); await gm.fill('#bf input[name=grid]', '20'); await gm.click('#bf button.primary');
+  await gm.waitForSelector('#vmap'); await gm.waitForFunction(() => document.querySelector('#vmap').naturalWidth > 0, null, { timeout: 15000 });
+  await gm.click('#ont'); await gm.waitForSelector('text=On the table: players see this');
+  await gm.click('[data-tab=tokens]'); await gm.click('#tparty'); await gm.waitForSelector('.vtok[aria-label="Mara"]');
+  await gm.click('#tnew'); await gm.fill('#tf input[name=label]', 'Sea wolf'); await gm.click('#tf button.primary'); await gm.waitForSelector('.vtok.hid[aria-label="Sea wolf"]');
+});
+await step('players see the board under fog, their tokens, and not the hidden one', async () => {
+  for (const p of players) {
+    await p.goto(`${BASE}/campaigns/#/c/${cid}/table`); await p.waitForSelector('#vmap');
+    await p.waitForFunction(() => document.querySelector('#vmap').naturalWidth > 0, null, { timeout: 15000 });
+    if (await p.locator('.vtok[aria-label="Sea wolf"]').count()) throw new Error('hidden token visible to a player');
+  }
+  if (!(await mara.locator('.vtok.mine[aria-label="Mara"]').count())) throw new Error('Mara does not own her token');
+  await shot(mara, 'vtt-02-player-fog');
+});
+await step('the DM reveals part of the map and players see it live', async () => {
+  const fogDark = p => p.evaluate(() => { const c = document.querySelector('#vfog'); const g = c.getContext('2d'); return g.getImageData(Math.floor(c.width * .3), Math.floor(c.height * .3), 1, 1).data[3]; });
+  if ((await fogDark(mara)) < 200) throw new Error('fog not drawn for player');
+  await gm.click('[data-tool=reveal]');
+  const b = await gm.locator('#vboard').boundingBox();
+  await gm.mouse.move(b.x + b.width * .1, b.y + b.height * .1); await gm.mouse.down(); await gm.mouse.move(b.x + b.width * .6, b.y + b.height * .6, { steps: 5 }); await gm.mouse.up();
+  await mara.waitForFunction(() => { const c = document.querySelector('#vfog'); return c.getContext('2d').getImageData(Math.floor(c.width * .3), Math.floor(c.height * .3), 1, 1).data[3] === 0; }, null, { timeout: 8000 });
+  await gm.click('[data-tool=move]'); await mara.waitForTimeout(300); await shot(mara, 'vtt-03-player-revealed');
+});
+await step('a player moves their own token and the others see it move', async () => {
+  const before = await tokPos(nico, 'Mara');
+  const t = await mara.locator('.vtok[aria-label="Mara"]').boundingBox(); const b = await mara.locator('#vboard').boundingBox();
+  await mara.mouse.move(t.x + t.width / 2, t.y + t.height / 2); await mara.mouse.down();
+  await mara.mouse.move(b.x + b.width * .4, b.y + b.height * .4, { steps: 8 }); await mara.mouse.up();
+  await nico.waitForFunction(([x0]) => { const e = document.querySelector('.vtok[aria-label="Mara"]'); const v = document.querySelector('#vboard').getBoundingClientRect(); const r = e.getBoundingClientRect(); return Math.abs((r.left + r.width / 2 - v.left) / v.width - x0) > 0.1; }, [before.x], { timeout: 8000 });
+  await gm.waitForTimeout(800); const g = await tokPos(gm, 'Mara'); if (Math.abs(g.x - 0.4) > 0.05) throw new Error('DM did not see the move: ' + JSON.stringify(g));
+});
+await step("a player can't move someone else's token", async () => {
+  const before = await tokPos(gm, 'Nico');
+  const t = await mara.locator('.vtok[aria-label="Nico"]').boundingBox(); const b = await mara.locator('#vboard').boundingBox();
+  await mara.mouse.move(t.x + t.width / 2, t.y + t.height / 2); await mara.mouse.down(); await mara.mouse.move(b.x + b.width * .3, b.y + b.height * .2, { steps: 5 }); await mara.mouse.up();
+  await gm.waitForTimeout(1200); const after = await tokPos(gm, 'Nico');
+  if (Math.abs(after.x - before.x) > 0.01 || Math.abs(after.y - before.y) > 0.01) throw new Error('token moved');
+});
+await step('the DM shows the hidden token, then hides it again', async () => {
+  await gm.click('[data-tab=tokens]'); await gm.locator('[data-vis]').last().click();
+  await mara.waitForSelector('.vtok[aria-label="Sea wolf"]', { timeout: 8000 });
+  await gm.locator('[data-vis]').last().click();
+  await mara.waitForSelector('.vtok[aria-label="Sea wolf"]', { state: 'detached', timeout: 8000 });
+});
+await step('a ping shows on everyone\'s map', async () => {
+  await nico.click('[data-tool=ping]'); const b = await nico.locator('#vboard').boundingBox(); await nico.mouse.click(b.x + b.width * .5, b.y + b.height * .5);
+  await gm.waitForSelector('.vping', { state: 'attached', timeout: 5000 });
+});
+await step('the DM shows a handout and it pops up for players', async () => {
+  await gm.click('[data-tab=handouts]'); await gm.fill('#hfind', ''); 
+  const btn = gm.locator('li:not([hidden]) [data-show]').first(); await btn.click(); await gm.waitForSelector('text=Showing');
+  for (const p of players) { await p.waitForSelector('#dlg img[data-file], dialog img', { timeout: 8000 }); await p.waitForFunction(() => [...document.querySelectorAll('dialog img')].some(i => i.complete && i.naturalWidth > 0), null, { timeout: 15000 }); }
+  await shot(mara, 'vtt-04-spotlight'); await mara.click('#spclose');
+  await mara.click('#vhand'); await mara.waitForSelector('[data-open]'); await mara.keyboard.press('Escape');
+  await gm.waitForTimeout(500); await shot(gm, 'vtt-05-gm-table');
+});
+await step('taking the board off the table clears it for players', async () => {
+  await gm.click('[data-tab=boards]'); await gm.click('#offt');
+  await mara.waitForSelector('text=Waiting for the Dungeon Master', { timeout: 8000 });
+});
+await browser.close();
+console.log(errors.length ? 'Console errors:\n' + errors.join('\n') : 'No console errors');
+if (errors.length) process.exitCode = 1;

@@ -376,3 +376,67 @@ test('library: GM books and adventures stay with DMs, only admins install', asyn
   denied(await U.gmA.sb.rpc('admin_overview'));
   for (const d of [pdoc, gdoc, adoc]) execFileSync('psql', [process.env.SB_DB || 'postgresql://postgres:postgres@127.0.0.1:54322/postgres', '-qc', `delete from public.library_docs where doc = '${d}'`]);
 });
+
+test('tabletop: players see only the board on the table and move only their own token', async () => {
+  const png = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]);
+  const mapPath = `${A}/gm/vtt-${run}.png`;
+  ok(await U.gmA.sb.storage.from('files').upload(mapPath, png, { contentType: 'image/png' }));
+  denied(await U.p1.sb.from('vtt_boards').insert({ campaign_id: A, name: 'sneaky' }));
+  const board = ok(await U.gmA.sb.from('vtt_boards').insert({ campaign_id: A, name: 'Harbor', map_path: mapPath, grid: 20 }).select().single());
+  const toks = ok(await U.gmA.sb.from('vtt_tokens').insert([
+    { board_id: board.id, campaign_id: A, label: 'P1', kind: 'pc', member_user: U.p1.id, x: 0.1, y: 0.1, hidden: false, size: 1, color: '#336699' },
+    { board_id: board.id, campaign_id: A, label: 'Lurker', kind: 'monster', x: 0.5, y: 0.5, hidden: true, size: 1, color: '#993333' },
+    { board_id: board.id, campaign_id: A, label: 'Crab', kind: 'monster', x: 0.6, y: 0.6, hidden: false, size: 2, color: '#993333' }], { defaultToNull: false }).select());
+  const [mine, lurker, crab] = toks;
+  // tokens can't point at another campaign's board
+  denied(await U.gmB.sb.from('vtt_tokens').insert({ board_id: board.id, campaign_id: B, label: 'x' }));
+  // not on the table yet
+  assert.equal(ok(await U.p1.sb.from('vtt_boards').select('id')).length, 0);
+  assert.equal(ok(await U.p1.sb.from('vtt_tokens').select('id')).length, 0);
+  denied(await U.p1.sb.storage.from('files').download(mapPath));
+  denied(await U.p1.sb.from('vtt_state').insert({ campaign_id: A, board_id: board.id }));
+  ok(await U.gmA.sb.from('vtt_state').upsert({ campaign_id: A, board_id: board.id }));
+  // on the table: members see the board and the visible tokens, other campaigns see nothing
+  assert.equal(ok(await U.p1.sb.from('vtt_boards').select('id')).length, 1);
+  assert.deepEqual(ok(await U.p1.sb.from('vtt_tokens').select('label').order('label')).map(t => t.label), ['Crab', 'P1']);
+  assert.ok(!(await U.p1.sb.storage.from('files').download(mapPath)).error);
+  assert.equal(ok(await U.p3.sb.from('vtt_boards').select('id')).length, 0);
+  assert.equal(ok(await U.p3.sb.from('vtt_tokens').select('id')).length, 0);
+  assert.ok((await U.p3.sb.storage.from('files').download(mapPath)).error);
+  // moving: own token only, through the server
+  ok(await U.p1.sb.rpc('vtt_move', { p_token: mine.id, p_x: 0.3, p_y: 0.4 }));
+  denied(await U.p1.sb.rpc('vtt_move', { p_token: crab.id, p_x: 0.9, p_y: 0.9 }));
+  denied(await U.p1.sb.rpc('vtt_move', { p_token: lurker.id, p_x: 0.9, p_y: 0.9 }));
+  denied(await U.p2.sb.rpc('vtt_move', { p_token: mine.id, p_x: 0.9, p_y: 0.9 }));
+  assert.equal(ok(await U.p1.sb.from('vtt_tokens').update({ hidden: true }).eq('id', crab.id).select()).length, 0);
+  assert.equal(ok(await U.p1.sb.from('vtt_boards').update({ reveals: [{ x: 0, y: 0, w: 1, h: 1 }] }).eq('id', board.id).select()).length, 0);
+  const me = ok(await U.gmA.sb.from('vtt_tokens').select('x,y').eq('id', mine.id).single());
+  assert.ok(Math.abs(me.x - 0.3) < 1e-6 && Math.abs(me.y - 0.4) < 1e-6);
+  // spotlight a handout: DM only, and it shares the handout with the party
+  const h = ok(await U.gmA.sb.from('handouts').insert({ campaign_id: A, kind: 'text', title: `Notice ${run}`, body: 'Salvage wanted' }).select().single());
+  denied(await U.p1.sb.rpc('vtt_spotlight', { p_campaign: A, p_handout: h.id }));
+  denied(await U.gmB.sb.rpc('vtt_spotlight', { p_campaign: A, p_handout: h.id }));
+  ok(await U.gmA.sb.rpc('vtt_spotlight', { p_campaign: A, p_handout: h.id }));
+  assert.equal(ok(await U.p1.sb.from('vtt_state').select('spotlight').eq('campaign_id', A).single()).spotlight, h.id);
+  assert.equal(ok(await U.p1.sb.from('handouts').select('id').eq('id', h.id)).length, 1);
+  assert.equal(ok(await U.p3.sb.from('vtt_state').select('spotlight').eq('campaign_id', A)).length, 0);
+  // book images: readable to players only once shared
+  const { execFileSync } = await import('node:child_process');
+  const gdoc = `t-vtt-${run}`;
+  ok(await U.admin.sb.rpc('admin_library_doc', { p_doc: { doc: gdoc, title: 'GM book', audience: 'gm' } }));
+  ok(await U.admin.sb.storage.from('library').upload(`${gdoc}/img/h1.jpg`, new Blob(['x'], { type: 'image/jpeg' }), { upsert: true }));
+  ok(await U.admin.sb.storage.from('library').upload(`${gdoc}/img/m1.jpg`, new Blob(['x'], { type: 'image/jpeg' }), { upsert: true }));
+  const lh = ok(await U.gmA.sb.from('handouts').insert({ campaign_id: A, kind: 'image', title: 'Portrait', file_path: `lib:${gdoc}/img/h1.jpg` }).select().single());
+  denied(await U.p1.sb.storage.from('library').createSignedUrl(`${gdoc}/img/h1.jpg`, 60));
+  ok(await U.gmA.sb.rpc('reveal_handout', { p_handout: lh.id, p_audience: 'party' }));
+  ok(await U.p1.sb.storage.from('library').createSignedUrl(`${gdoc}/img/h1.jpg`, 60));
+  denied(await U.p3.sb.storage.from('library').createSignedUrl(`${gdoc}/img/h1.jpg`, 60));
+  denied(await U.p1.sb.storage.from('library').createSignedUrl(`${gdoc}/img/m1.jpg`, 60));
+  ok(await U.gmA.sb.from('vtt_boards').update({ map_path: `lib:${gdoc}/img/m1.jpg` }).eq('id', board.id));
+  ok(await U.p1.sb.storage.from('library').createSignedUrl(`${gdoc}/img/m1.jpg`, 60));
+  // taking the board off the table hides it again
+  ok(await U.gmA.sb.from('vtt_state').update({ board_id: null }).eq('campaign_id', A));
+  assert.equal(ok(await U.p1.sb.from('vtt_boards').select('id')).length, 0);
+  denied(await U.p1.sb.storage.from('library').createSignedUrl(`${gdoc}/img/m1.jpg`, 60));
+  execFileSync('psql', [process.env.SB_DB || 'postgresql://postgres:postgres@127.0.0.1:54322/postgres', '-qc', `delete from public.library_docs where doc = '${gdoc}'`]);
+});

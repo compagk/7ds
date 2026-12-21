@@ -19,5 +19,16 @@ Output:
   book's "Next" links as decisions).
 - `images/<book>/img/*.jpg`: art and map pages.
 
+Then add the extras to the adventure bundles:
+
+```
+python3 tools/books/codex.py --book /folder/7DS_Adventure_Book.pdf --bundle /private/library-out/dawning-sea.json
+python3 tools/books/handouts.py --book /folder/7DS_Adventure_Book.pdf --out /private/library-out
+```
+
+`codex.py` adds quests, NPCs, factions, places, events and items; `handouts.py` adds the player handouts,
+portraits and player maps (rendered to `images/adventure-book/img/h*.jpg`). DMs load both into a campaign
+from the site, where everything starts GM-only.
+
 **Never commit the output.** The repository is public; the book text is the author's and the GM books are
 secret. Install the output from the site's Administration page instead (see `supabase/README.md`).

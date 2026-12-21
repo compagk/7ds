@@ -114,7 +114,9 @@ export async function fileUrl(path) {
   if (!path) return '';
   const hit = signed.get(path);
   if (hit && hit.exp > Date.now()) return hit.url;
-  const { data, error } = await sb.storage.from('files').createSignedUrl(path, 3600);
+  // 'lib:<doc>/img/<file>' points at a book image in the reference library.
+  const lib = path.startsWith('lib:');
+  const { data, error } = await sb.storage.from(lib ? 'library' : 'files').createSignedUrl(lib ? path.slice(4) : path, 3600);
   if (error) return '';
   signed.set(path, { url: data.signedUrl, exp: Date.now() + 3500e3 });
   return data.signedUrl;

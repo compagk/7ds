@@ -7,14 +7,14 @@ let loadedFor = null;
 const NAV_PLAYER = [
   ['Campaign', [['home', '🧭', 'Overview'], ['quests', '📜', 'Quest log'], ['journal', '📓', 'Campaign journal'], ['handouts', '🗺', 'Shared handouts'], ['party', '👥', 'Party members'], ['calendar', '📅', 'Session calendar']]],
   ['My character', [['character', '🧑', 'Character sheet'], ['progression', '📈', 'Progression'], ['powers', '✨', 'Godshards & Unbound'], ['inventory', '🎒', 'Inventory & equipment']]],
-  ['At the table', [['dice', '🎲', 'Dice roller'], ['chat', '💬', 'Campaign chat'], ['messages', '✉️', 'Private messages']]],
+  ['At the table', [['table', '🗺', 'Virtual tabletop'], ['dice', '🎲', 'Dice roller'], ['chat', '💬', 'Campaign chat'], ['messages', '✉️', 'Private messages']]],
   ['Reference', [['library', '📖', 'Reference library']]]
 ];
 const NAV_GM = [
   ['Command deck', [['home', '🧭', 'Overview'], ['live', '⚓', 'Start session'], ['party', '👥', 'Party overview'], ['adventure', '🗺', 'Adventure guide'], ['encounters', '⚔️', 'Encounters']]],
   ['The world', [['quests', '📜', 'Quests'], ['codex', '🏝', 'NPCs, factions & places'], ['notes', '🔒', 'GM notes'], ['journal', '📓', 'Campaign journal'], ['handouts', '🖼', 'Handouts & maps']]],
   ['Sessions', [['sessions', '📅', 'Sessions & recaps']]],
-  ['At the table', [['dice', '🎲', 'Dice roller'], ['chat', '💬', 'Campaign chat'], ['messages', '✉️', 'Private messages']]],
+  ['At the table', [['table', '🗺', 'Virtual tabletop'], ['dice', '🎲', 'Dice roller'], ['chat', '💬', 'Campaign chat'], ['messages', '✉️', 'Private messages']]],
   ['Manage', [['crew', '🗝', 'Crew & invitations'], ['settings', '⚙️', 'Campaign settings']]],
   ['Reference', [['library', '📖', 'Reference library']]]
 ];
@@ -86,8 +86,8 @@ export async function open(cid, parts, view) {
   clearHandlers(); hookGlobal();
   currentPage = page;
   fillSwitcher(cid);
-  const full = page === 'live' || (SHEET_TABS[page] && S.me.char_id && !isGM());
-  setChrome({ nav: page !== 'live', campName: S.camp.name, full: !!full });
+  const full = page === 'live' || page === 'table' || (SHEET_TABS[page] && S.me.char_id && !isGM());
+  setChrome({ nav: page !== 'live' && page !== 'table', campName: S.camp.name, full: !!full });
   renderNav(page);
   const m = view;
   if (!full) m.innerHTML = '<div class="loading">Loading…</div>';
@@ -112,6 +112,7 @@ export async function open(cid, parts, view) {
     case 'encounters': return (await import('./combat.js')).encountersPage(m, sub[0]);
     case 'adventure': return (await import('./adventure.js')).guidePage(m, sub[0]);
     case 'live': return (await import('./live.js')).livePage(m, sub[0]);
+    case 'table': return (await import('./tabletop.js')).tablePage(m);
     case 'library': return (await import('./library.js')).page(m, sub, S.camp.id);
     default: m.innerHTML = '<div class="empty">Page not found.</div>';
   }
