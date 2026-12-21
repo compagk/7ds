@@ -15,7 +15,7 @@ export async function open3d(wrap, ctx) {
   renderer.domElement.className = 'v3d-canvas';
   wrap.append(renderer.domElement);
   const ui = document.createElement('div'); ui.className = 'v3d-ui';
-  ui.innerHTML = '<button class="small" data-v3="reset" title="Back to the starting view">⟲ View</button><button class="small" data-v3="top" title="Look straight down">⬇ Top</button><span class="v3d-hint">Drag to turn · right-drag or two fingers to pan · scroll to zoom</span>';
+  ui.innerHTML = '<button class="small" data-v3="left" title="Turn your own view (nobody else\'s)" aria-label="Turn my view left">↶</button><button class="small" data-v3="right" title="Turn your own view (nobody else\'s)" aria-label="Turn my view right">↷</button><button class="small" data-v3="reset" title="Back to the starting view">⟲ View</button><button class="small" data-v3="top" title="Look straight down">⬇ Top</button><span class="v3d-hint">Your view is your own: drag to turn · right-drag or two fingers to pan · scroll to zoom</span>';
   wrap.append(ui);
 
   const scene = new T.Scene(); scene.background = new T.Color('#0b1620');
@@ -50,6 +50,11 @@ export async function open3d(wrap, ctx) {
   }
   ui.querySelector('[data-v3=reset]').onclick = () => home();
   ui.querySelector('[data-v3=top]').onclick = () => home(true);
+  // Turns only this person's camera a quarter turn around the spot it looks at.
+  const spin = deg => { const off = camera.position.clone().sub(controls.target), a = deg * Math.PI / 180, c = Math.cos(a), sn = Math.sin(a);
+    camera.position.set(controls.target.x + off.x * c - off.z * sn, camera.position.y, controls.target.z + off.x * sn + off.z * c); controls.update(); redraw(); };
+  ui.querySelector('[data-v3=left]').onclick = () => spin(-90);
+  ui.querySelector('[data-v3=right]').onclick = () => spin(90);
   controls.addEventListener('change', redraw);
 
   // ---------------------------------------------------------------- ground and fog
@@ -238,6 +243,8 @@ export async function open3d(wrap, ctx) {
 
   return {
     async update(what = 'all') { if (dead) return; if (what === 'fog') { drawFog(); syncPieces(); return; } if (what === 'pieces') { syncPieces(); return; } if (!ctx.board()) { ground.visible = fog.visible = false; mapKey = ''; syncPieces(); return; } ground.visible = true; await buildGround(); drawFog(); syncPieces(); },
+    // This person's camera (used by the browser tests).
+    camPos: () => camera.position.toArray().map(v => Math.round(v * 100) / 100),
     // Where a piece is on screen (used by the browser tests).
     screenOf(kind, id) {
       const o = (kind === 'token' ? tokObjs : propObjs).get(id); if (!o) return null;
