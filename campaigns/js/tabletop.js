@@ -6,6 +6,7 @@ import { sb, S, $, $$, esc, q, toast, fail, act, dialog, closeDialog, on, route,
 import { rollerPanel, wireRoller, rollCard } from './dice.js';
 import { chatPage } from './chat.js';
 import { setChrome } from './main.js';
+import { bookSort } from './booksort.js';
 
 const COLORS = { pc: '#2b6cb0', npc: '#2f855a', monster: '#9b2c2c', marker: '#b7791f' };
 let st = null; // page state
@@ -60,7 +61,7 @@ async function reload() {
   const cid = S.camp.id;
   st.state = (await q(sb.from('vtt_state').select('*').eq('campaign_id', cid).maybeSingle())) || { campaign_id: cid, board_id: null, spotlight: null };
   if (st.gm) {
-    st.boards = await q(sb.from('vtt_boards').select('*').eq('campaign_id', cid).order('sort').order('created_at'));
+    st.boards = bookSort(await q(sb.from('vtt_boards').select('*').eq('campaign_id', cid).order('sort').order('created_at')));
     if (!st.editId || !st.boards.some(b => b.id === st.editId)) st.editId = st.state.board_id || st.boards[0]?.id || null;
   } else {
     st.boards = st.state.board_id ? await q(sb.from('vtt_boards').select('*').eq('id', st.state.board_id)) : [];
@@ -258,7 +259,7 @@ async function sheetPane() {
 
 async function handList() {
   const el = $('[data-pane=hand]', st.m);
-  const rows = await q(sb.from('handouts').select('id,title').eq('campaign_id', S.camp.id).order('revealed_at', { ascending: false }));
+  const rows = bookSort(await q(sb.from('handouts').select('id,title,body,file_path').eq('campaign_id', S.camp.id).order('revealed_at', { ascending: false })));
   el.innerHTML = rows.length ? `<ul class="list vtt-list">${rows.map(h => `<li><a href="#" class="main" data-open="${h.id}">${esc(h.title)}</a></li>`).join('')}</ul>` : '<p class="muted">Nothing has been shared yet.</p>';
   $$('[data-open]', el).forEach(a => a.onclick = e => { e.preventDefault(); showHandout(a.dataset.open); });
 }
@@ -307,12 +308,12 @@ async function bookMaps() {
     const r = (await q(sb.from('library_adventure').select('content').eq('doc', a.doc).is('parent', null).limit(1)))[0];
     for (const h of r?.content?.handouts || []) if (h.kind === 'map' && !out.some(o => o.path === 'lib:' + h.library_path)) out.push({ path: 'lib:' + h.library_path, title: h.title, from: a.title });
   }
-  return out;
+  return bookSort(out);
 }
 
 async function boardDialog(b) {
-  const [maps, hand] = await Promise.all([bookMaps(), q(sb.from('handouts').select('id,title,file_path,kind').eq('campaign_id', S.camp.id).not('file_path', 'is', null))]);
-  const imgs = hand.filter(h => !/\.pdf$/i.test(h.file_path));
+  const [maps, hand] = await Promise.all([bookMaps(), q(sb.from('handouts').select('id,title,file_path,kind,body').eq('campaign_id', S.camp.id).not('file_path', 'is', null).order('created_at'))]);
+  const imgs = bookSort(hand.filter(h => !/\.pdf$/i.test(h.file_path)));
   const d = dialog(`<form id="bf"><h2>${b ? 'Edit board' : 'New board'}</h2>
     <label class="fld"><span>Name</span><input name="name" required maxlength="120" value="${esc(b?.name || '')}" placeholder="Bellhaven harbor"></label>
     <fieldset style="border:1px solid var(--line);border-radius:8px"><legend>Map</legend>
@@ -382,7 +383,7 @@ function tokenDialog(t, preset = {}) {
 }
 
 async function handoutsPanel(el) {
-  const rows = await q(sb.from('handouts').select('id,title,kind,audience,file_path').eq('campaign_id', S.camp.id).order('title'));
+  const rows = bookSort(await q(sb.from('handouts').select('id,title,kind,audience,file_path,body').eq('campaign_id', S.camp.id).order('created_at')));
   const showing = st.state.spotlight;
   el.innerHTML = `<input type="search" id="hfind" placeholder="Find a handout…" aria-label="Find a handout">
     ${showing ? '<button class="small" id="hstop" style="width:100%;margin-top:6px">Stop showing</button>' : ''}
