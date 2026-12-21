@@ -23,7 +23,7 @@ export async function tablePage(m) {
      <div id="vpanel"></div></aside>` : ''}
    <section class="vtt-stage" aria-label="Map">
      <div class="vtt-bar"><b id="vtitle">The table</b><span id="vlive"></span><span class="spacer"></span>
-       ${gm ? `<div class="seg" role="group" aria-label="Tool"><button data-tool="move" class="on" title="Move tokens">✋ Move</button><button data-tool="reveal" title="Drag to reveal part of the map">☀ Reveal</button><button data-tool="cover" title="Drag to hide part of the map again">☁ Hide</button><button data-tool="ping" title="Click to point something out">📍 Ping</button></div>`
+       ${gm ? `<div class="seg" role="group" aria-label="Tool"><button data-tool="move" class="on" title="Move tokens">✋ Move</button><button data-tool="reveal" title="Drag to reveal part of the map">☀ Reveal</button><button data-tool="cover" title="Drag to hide part of the map again">☁ Hide</button><button data-tool="ping" title="Click to point something out">📍 Ping</button><button data-tool="crop" title="Drag a box: players see only that part of the map">✂️ Crop view</button></div>`
          : `<button class="small" data-tool="ping" title="Click the map to point something out">📍 Ping</button>${!gm ? `<a class="btn small" href="${route('home')}">‹ Leave</a>` : ''}`}
        ${gm ? '<button class="small" id="vprev" aria-pressed="false" title="See the map the way players see it">👁 Preview as players</button>' : ''}
        <button class="small" id="zout" aria-label="Zoom out">−</button><button class="small" id="zin" aria-label="Zoom in">+</button></div>
@@ -109,27 +109,34 @@ function draw() {
   if (st.preview) $('#vlive', st.m).innerHTML = b && onTable ? '<span class="tag ok">👁 Preview: exactly what players see</span>' : '<span class="tag gm">👁 Preview: players see this only once you put it on the table</span>';
   else $('#vlive', st.m).innerHTML = st.gm ? (b ? (onTable ? '<span class="tag ok">On the table: players see this</span>' : '<span class="tag gm">Only you can see this board</span>') : '') : (b ? '<span class="tag ok">Live</span>' : '');
   if (!b) { board.innerHTML = `<div class="empty" style="margin:40px">${st.gm ? 'Create a board from the Boards tab: pick one of the book\'s player maps, a handout or your own picture.' : 'Waiting for the Dungeon Master to put a map on the table.'}</div>`; board.style.width = ''; board.style.height = ''; return; }
-  board.innerHTML = `${st.mapUrl ? `<img id="vmap" src="${esc(st.mapUrl)}" alt="${esc(b.name)}" draggable="false">` : '<div id="vmap" class="vtt-blank"></div>'}
-    <canvas id="vgrid" aria-hidden="true"></canvas><canvas id="vfog" aria-hidden="true"></canvas><div id="vtokens"></div><div id="vsel" hidden></div>`;
+  board.innerHTML = `<div id="vin">${st.mapUrl ? `<img id="vmap" src="${esc(st.mapUrl)}" alt="${esc(b.name)}" draggable="false">` : '<div id="vmap" class="vtt-blank"></div>'}
+    <canvas id="vgrid" aria-hidden="true"></canvas><canvas id="vfog" aria-hidden="true"></canvas><div id="vtokens"></div><div id="vcropline" hidden><span>Players' view</span></div><div id="vsel" hidden></div></div>`;
   const img = $('#vmap', board);
   if (img.tagName === 'IMG' && !img.complete) img.onload = layout;
   layout();
   wireBoard();
 }
 
+// The part of the map players see: the board's crop, or all of it. The DM sees all of it unless previewing.
+const viewCrop = () => (!dmView() && st.board?.crop) || { x: 0, y: 0, w: 1, h: 1 };
+
 function mapSize() {
   const img = $('#vmap', st.m);
-  const nw = img?.naturalWidth || 1600, nh = img?.naturalHeight || 1000;
+  const nw = img?.naturalWidth || 1600, nh = img?.naturalHeight || 1000, c = viewCrop();
   const box = $('#vscroll', st.m).getBoundingClientRect();
-  const fit = Math.min((box.width - 16) / nw, (box.height - 16) / nh) || 1;
+  const fit = Math.min((box.width - 16) / (nw * c.w), (box.height - 16) / (nh * c.h)) || 1;
   return { w: Math.max(200, nw * fit * st.zoom), h: Math.max(120, nh * fit * st.zoom) };
 }
 
 function layout() {
   if (!st?.board) return;
   const board = $('#vboard', st.m); if (!board || !$('#vmap', board)) return;
-  const { w, h } = mapSize();
-  board.style.width = w + 'px'; board.style.height = h + 'px';
+  const { w, h } = mapSize(), c = viewCrop(), inner = $('#vin', board);
+  board.style.width = w * c.w + 'px'; board.style.height = h * c.h + 'px';
+  Object.assign(inner.style, { width: w + 'px', height: h + 'px', left: -c.x * w + 'px', top: -c.y * h + 'px' });
+  const line = $('#vcropline', board), bc = st.board.crop;
+  line.hidden = !(dmView() && bc);
+  if (bc) Object.assign(line.style, { left: bc.x * w + 'px', top: bc.y * h + 'px', width: bc.w * w + 'px', height: bc.h * h + 'px' });
   const img = $('#vmap', board); img.style.width = w + 'px'; img.style.height = h + 'px';
   for (const c of [$('#vgrid', board), $('#vfog', board)]) { c.width = Math.round(w); c.height = Math.round(h); c.style.width = w + 'px'; c.style.height = h + 'px'; }
   drawGrid(); drawFog(); drawTokens();
@@ -169,8 +176,8 @@ const initials = n => String(n).split(/\s+/).map(x => x[0]).join('').slice(0, 3)
 
 // ------------------------------------------------------------------ interaction
 function wireBoard() {
-  const board = $('#vboard', st.m);
-  const pos = e => { const r = board.getBoundingClientRect(); return { x: Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)), y: Math.max(0, Math.min(1, (e.clientY - r.top) / r.height)) }; };
+  const board = $('#vboard', st.m), inner = $('#vin', board);
+  const pos = e => { const r = inner.getBoundingClientRect(); return { x: Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)), y: Math.max(0, Math.min(1, (e.clientY - r.top) / r.height)) }; };
   board.onpointerdown = e => {
     if (e.button !== 0) return;
     const p = pos(e);
@@ -190,7 +197,7 @@ function wireBoard() {
         try { if (st.gm) await q(sb.from('vtt_tokens').update({ x: t.x, y: t.y }).eq('id', t.id)); else await q(sb.rpc('vtt_move', { p_token: t.id, p_x: t.x, p_y: t.y })); } catch (x) { fail(x); reload(); } };
       return;
     }
-    if (st.gm && (st.tool === 'reveal' || st.tool === 'cover')) {
+    if (st.gm && (st.tool === 'reveal' || st.tool === 'cover' || st.tool === 'crop')) {
       e.preventDefault(); board.setPointerCapture(e.pointerId);
       const sel = $('#vsel', board); sel.hidden = false;
       const a = p; let b = p;
@@ -200,6 +207,12 @@ function wireBoard() {
       board.onpointerup = async () => { board.onpointermove = board.onpointerup = null; sel.hidden = true;
         const r = { x: Math.min(a.x, b.x), y: Math.min(a.y, b.y), w: Math.abs(a.x - b.x), h: Math.abs(a.y - b.y) };
         if (r.w < 0.005 || r.h < 0.005) return;
+        if (st.tool === 'crop') {
+          if (r.w < 0.03 || r.h < 0.03) return;
+          st.board.crop = r; layout();
+          try { await q(sb.from('vtt_boards').update({ crop: r }).eq('id', st.board.id)); toast('Players now see only that part of the map.'); if (current() === 'boards') panel('boards'); } catch (x) { fail(x); }
+          return;
+        }
         if (st.tool === 'cover') r.c = true;
         const reveals = [...(st.board.reveals || []), r].slice(-300);
         st.board.reveals = reveals; drawFog();
@@ -220,7 +233,7 @@ function ping(p) {
   showPing(payload); st.rt?.send({ type: 'broadcast', event: 'ping', payload });
 }
 function showPing({ x, y, name, color }) {
-  const board = $('#vboard', st?.m || document); if (!board || !st.board) return;
+  const board = $('#vin', st?.m || document); if (!board || !st.board) return;
   const { w, h } = mapSize();
   const el = Object.assign(document.createElement('div'), { className: 'vping' });
   el.style.left = x * w + 'px'; el.style.top = y * h + 'px'; el.style.setProperty('--c', /^#[0-9a-f]{6}$/i.test(color) ? color : '#b7791f');
@@ -332,6 +345,8 @@ function boardsPanel(el) {
       <label class="fld"><span>Grid squares across (0 = no grid)</span><input type="number" id="bgrid" min="0" max="200" value="${st.board.grid}"></label>
       <label class="check"><input type="checkbox" id="bfog" ${st.board.fog ? 'checked' : ''}> Fog of war (players see only revealed areas)</label>
       <div class="row"><button class="small" id="fogall">Reveal all</button><button class="small" id="fognone">Hide all</button></div>
+      <p class="note" style="margin:6px 0 0">${st.board.crop ? 'Players see only the part inside the gold box.' : 'Players see the whole map. Use ✂️ Crop view to show them just part of it.'}</p>
+      ${st.board.crop ? '<button class="small" id="cropclear" style="width:100%">Show players the whole map</button>' : ''}
       <div class="row" style="margin-top:6px"><button class="small" id="bedit">Rename or change map</button><button class="small danger" id="bdel">Delete</button></div>
       <p class="note">Use ☀ Reveal and ☁ Hide above the map to drag areas open or closed. Alt-click (or 📍) pings a spot for everyone.</p></div>` : ''}`;
   act($('#nb', el), () => boardDialog());
@@ -345,6 +360,7 @@ function boardsPanel(el) {
   act($('#fogall', el), async () => { b.reveals = [{ x: 0, y: 0, w: 1, h: 1 }]; drawFog(); await q(sb.from('vtt_boards').update({ reveals: b.reveals }).eq('id', b.id)); });
   act($('#fognone', el), async () => { b.reveals = []; b.fog = true; drawFog(); await q(sb.from('vtt_boards').update({ reveals: [], fog: true }).eq('id', b.id)); boardsPanel(el); });
   act($('#bedit', el), () => boardDialog(b));
+  act($('#cropclear', el), async () => { await q(sb.from('vtt_boards').update({ crop: null }).eq('id', b.id)); b.crop = null; layout(); boardsPanel(el); });
   act($('#bdel', el), async () => { if (!await confirmBox(`Delete the board "${esc(b.name)}" and its tokens?`, 'Delete', true)) return; await q(sb.from('vtt_boards').delete().eq('id', b.id)); st.editId = null; await reload(); boardsPanel(el); });
 }
 
@@ -381,6 +397,7 @@ async function boardDialog(b) {
       else if (src === 'handout') path = f.handout.value;
       else if (src === 'upload') { const file = f.file.files[0]; if (!file) throw new Error('Choose a picture to upload.'); path = await uploadFile(file, 'gm'); }
       const row = { name: f.name.value.trim(), map_path: path };
+      if (b && path !== b.map_path) row.crop = null;
       if (b) await q(sb.from('vtt_boards').update(row).eq('id', b.id));
       else { const nb = await q(sb.from('vtt_boards').insert({ ...row, campaign_id: S.camp.id, grid: Math.max(0, Math.min(200, +f.grid.value || 0)), fog: f.fog.checked, reveals: [] }).select().single()); st.editId = nb.id; }
       closeDialog(); await reload(); panel('boards');

@@ -174,6 +174,20 @@ await step('players stay on the table: chat links, handouts and sheet open insid
   await mara.click('[data-rt=chat]');
   await gm.waitForTimeout(500); await shot(gm, 'vtt-05-gm-table');
 });
+await step('the DM crops the board and players see only that part of the map', async () => {
+  const before = await mara.evaluate(() => { const r = document.querySelector('#vboard').getBoundingClientRect(); return r.width / r.height; });
+  if (await gm.locator('#vview:not([hidden])').count()) await gm.click('#vview #vvclose');
+  await gm.click('[data-tool=crop]');
+  const b = await gm.locator('#vin').boundingBox();
+  await gm.mouse.move(b.x + b.width * .2, b.y + b.height * .2); await gm.mouse.down(); await gm.mouse.move(b.x + b.width * .8, b.y + b.height * .45, { steps: 5 }); await gm.mouse.up();
+  await gm.waitForSelector('#vcropline:not([hidden])');
+  await mara.waitForFunction(() => parseFloat(document.querySelector('#vin').style.left) < -10, null, { timeout: 8000 });
+  const after = await mara.evaluate(() => { const r = document.querySelector('#vboard').getBoundingClientRect(); return r.width / r.height; });
+  if (!(after > before * 1.5)) throw new Error(`crop not applied: ${before} -> ${after}`);
+  await mara.waitForTimeout(300); await shot(mara, 'vtt-09-board-crop'); await shot(gm, 'vtt-10-gm-board-crop');
+  await gm.click('[data-tool=move]'); await gm.click('[data-tab=boards]'); await gm.click('#cropclear');
+  await mara.waitForFunction(() => Math.abs(parseFloat(document.querySelector('#vin').style.left)) < 1, null, { timeout: 8000 });
+});
 await step('taking the board off the table clears it for players', async () => {
   await gm.click('[data-tab=boards]'); await gm.click('#offt');
   await mara.waitForSelector('text=Waiting for the Dungeon Master', { timeout: 8000 });
