@@ -24,6 +24,7 @@ export async function tablePage(m) {
      <div class="vtt-bar"><b id="vtitle">The table</b><span id="vlive"></span><span class="spacer"></span>
        ${gm ? `<div class="seg" role="group" aria-label="Tool"><button data-tool="move" class="on" title="Move tokens">✋ Move</button><button data-tool="reveal" title="Drag to reveal part of the map">☀ Reveal</button><button data-tool="cover" title="Drag to hide part of the map again">☁ Hide</button><button data-tool="ping" title="Click to point something out">📍 Ping</button></div>`
          : `<button class="small" data-tool="ping" title="Click the map to point something out">📍 Ping</button>${!gm ? `<a class="btn small" href="${route('home')}">‹ Leave</a>` : ''}`}
+       ${gm ? '<button class="small" id="vprev" aria-pressed="false" title="See the map the way players see it">👁 Preview as players</button>' : ''}
        <button class="small" id="zout" aria-label="Zoom out">−</button><button class="small" id="zin" aria-label="Zoom in">+</button></div>
      <div class="vtt-scroll" id="vscroll"><div class="vtt-board" id="vboard"></div></div>
      <div class="vtt-view" id="vview" hidden role="region" aria-label="Handout"></div>
@@ -37,6 +38,7 @@ export async function tablePage(m) {
   await chatPage($('#vchat', m), S.channels.find(c => c.key === 'general')?.id, { compact: true });
   wireRoller($('.vtt-chat', m), { onRolled: r => { $('#lastroll', m).innerHTML = rollCard(r); } });
   $$('[data-tool]', m).forEach(b => b.onclick = () => { st.tool = st.tool === b.dataset.tool && !gm ? 'move' : b.dataset.tool; $$('[data-tool]', m).forEach(x => x.classList.toggle('on', x.dataset.tool === st.tool)); });
+  if (gm) $('#vprev', m).onclick = () => { st.preview = !st.preview; const b = $('#vprev', m); b.setAttribute('aria-pressed', st.preview); b.classList.toggle('primary', st.preview); m.querySelector('.vtt').classList.toggle('previewing', st.preview); draw(); };
   act($('#zin', m), () => { st.zoom = Math.min(4, st.zoom * 1.25); layout(); });
   act($('#zout', m), () => { st.zoom = Math.max(0.4, st.zoom / 1.25); layout(); });
   if (gm) $$('[data-tab]', m).forEach(a => a.onclick = e => { e.preventDefault(); $$('[data-tab]', m).forEach(x => x.classList.toggle('on', x === a)); panel(a.dataset.tab); });
@@ -94,6 +96,7 @@ function connect() {
 }
 // Rows a player can no longer see send them no change event, so the DM nudges players to reload.
 const sync = () => st?.rt?.send({ type: 'broadcast', event: 'sync', payload: {} });
+const dmView = () => st.gm && !st.preview;
 const current = () => $('.vtt-tabs .on', st.m)?.dataset.tab || 'boards';
 
 // ------------------------------------------------------------------ drawing
@@ -101,7 +104,8 @@ function draw() {
   const b = st.board, board = $('#vboard', st.m);
   const onTable = b && st.state.board_id === b.id;
   $('#vtitle', st.m).textContent = b ? b.name : 'The table';
-  $('#vlive', st.m).innerHTML = st.gm ? (b ? (onTable ? '<span class="tag ok">On the table: players see this</span>' : '<span class="tag gm">Only you can see this board</span>') : '') : (b ? '<span class="tag ok">Live</span>' : '');
+  if (st.preview) $('#vlive', st.m).innerHTML = b && onTable ? '<span class="tag ok">👁 Preview: exactly what players see</span>' : '<span class="tag gm">👁 Preview: players see this only once you put it on the table</span>';
+  else $('#vlive', st.m).innerHTML = st.gm ? (b ? (onTable ? '<span class="tag ok">On the table: players see this</span>' : '<span class="tag gm">Only you can see this board</span>') : '') : (b ? '<span class="tag ok">Live</span>' : '');
   if (!b) { board.innerHTML = `<div class="empty" style="margin:40px">${st.gm ? 'Create a board from the Boards tab: pick one of the book\'s player maps, a handout or your own picture.' : 'Waiting for the Dungeon Master to put a map on the table.'}</div>`; board.style.width = ''; board.style.height = ''; return; }
   board.innerHTML = `${st.mapUrl ? `<img id="vmap" src="${esc(st.mapUrl)}" alt="${esc(b.name)}" draggable="false">` : '<div id="vmap" class="vtt-blank"></div>'}
     <canvas id="vgrid" aria-hidden="true"></canvas><canvas id="vfog" aria-hidden="true"></canvas><div id="vtokens"></div><div id="vsel" hidden></div>`;
@@ -143,10 +147,10 @@ function drawGrid() {
 function drawFog() {
   const c = $('#vfog', st.m); if (!c) return; const g = c.getContext('2d'); g.clearRect(0, 0, c.width, c.height);
   if (!st.board.fog) return;
-  g.globalCompositeOperation = 'source-over'; g.fillStyle = st.gm ? 'rgba(10,20,30,.55)' : '#0b1620'; g.fillRect(0, 0, c.width, c.height);
+  g.globalCompositeOperation = 'source-over'; g.fillStyle = dmView() ? 'rgba(10,20,30,.55)' : '#0b1620'; g.fillRect(0, 0, c.width, c.height);
   for (const r of st.board.reveals || []) {
     g.globalCompositeOperation = r.c ? 'source-over' : 'destination-out';
-    g.fillStyle = st.gm ? 'rgba(10,20,30,.55)' : '#0b1620';
+    g.fillStyle = dmView() ? 'rgba(10,20,30,.55)' : '#0b1620';
     if (r.c) g.clearRect(r.x * c.width, r.y * c.height, r.w * c.width, r.h * c.height);
     g.fillRect(r.x * c.width, r.y * c.height, r.w * c.width, r.h * c.height);
   }
@@ -156,7 +160,7 @@ function drawFog() {
 function drawTokens() {
   const el = $('#vtokens', st.m); if (!el || !st.board) return;
   const { w, h } = mapSize(), s = cell();
-  el.innerHTML = st.tokens.map(t => { const d = Math.max(18, t.size * s); const mine = t.member_user === S.user.id;
+  el.innerHTML = st.tokens.filter(t => dmView() || !t.hidden).map(t => { const d = Math.max(18, t.size * s); const mine = t.member_user === S.user.id;
     return `<button class="vtok ${t.hidden ? 'hid' : ''} ${mine ? 'mine' : ''}" data-tok="${t.id}" style="left:${t.x * w - d / 2}px;top:${t.y * h - d / 2}px;width:${d}px;height:${d}px;background:${esc(t.color)};font-size:${Math.max(9, Math.min(16, d / 3))}px" title="${esc(t.label)}${t.hidden ? ' (hidden from players)' : ''}" aria-label="${esc(t.label)}">${esc(initials(t.label))}<span>${esc(t.label)}</span></button>`; }).join('');
 }
 const initials = n => String(n).split(/\s+/).map(x => x[0]).join('').slice(0, 3).toUpperCase();
@@ -169,6 +173,7 @@ function wireBoard() {
     if (e.button !== 0) return;
     const p = pos(e);
     if (st.tool === 'ping' || e.altKey) { ping(p); return; }
+    if (st.preview) return; // previewing: look, don't edit
     const tokEl = e.target.closest('[data-tok]');
     if (st.tool === 'move' && tokEl) {
       const t = st.tokens.find(x => x.id === tokEl.dataset.tok);

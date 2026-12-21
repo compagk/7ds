@@ -329,4 +329,6 @@ details.x>div{padding:0 12px 12px}
 .vtt-list button{min-height:32px;padding:2px 8px}
 .vdot{display:inline-block;width:14px;height:14px;border-radius:50%;border:1px solid var(--line);flex:none}
 .vtt-chat{display:flex;flex-direction:column;overflow:hidden}
+.vtt.previewing .vtt-stage{outline:3px solid var(--gold);outline-offset:-3px}
+.vtt.previewing .vtok{cursor:default}
 @media(max-width:1200px){.vtt,.vtt.player{grid-template-columns:1fr;height:auto}.vtt-stage{height:75vh}.vtt-chat{height:60vh}.vtt-side{max-height:none}}
