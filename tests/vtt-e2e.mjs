@@ -125,9 +125,19 @@ await step('a ping shows on everyone\'s map', async () => {
 await step('the DM shows a handout and it pops up for players', async () => {
   await gm.click('[data-tab=handouts]'); await gm.fill('#hfind', ''); 
   const btn = gm.locator('li:not([hidden]) [data-show]').first(); await btn.click(); await gm.waitForSelector('text=Showing');
-  for (const p of players) { await p.waitForSelector('#dlg img[data-file], dialog img', { timeout: 8000 }); await p.waitForFunction(() => [...document.querySelectorAll('dialog img')].some(i => i.complete && i.naturalWidth > 0), null, { timeout: 15000 }); }
-  await shot(mara, 'vtt-04-spotlight'); await mara.click('#spclose');
-  await mara.click('#vhand'); await mara.waitForSelector('[data-open]'); await mara.keyboard.press('Escape');
+  for (const p of players) { await p.waitForSelector('#vview img', { timeout: 8000 }); await p.waitForFunction(() => { const i = document.querySelector('#vview img'); return i && i.complete && i.naturalWidth > 0; }, null, { timeout: 15000 }); }
+  await shot(mara, 'vtt-04-spotlight'); await mara.click('#vvclose');
+  if (!(await mara.locator('#vview').isHidden())) throw new Error('viewer did not close');
+});
+await step('players stay on the table: chat links, handouts and sheet open inside it', async () => {
+  const url = mara.url();
+  await mara.locator('.vtt-chat a:has-text("Open handout")').first().click();
+  await mara.waitForSelector('#vview img'); if (mara.url() !== url) throw new Error('left the table: ' + mara.url());
+  await mara.click('#vvclose');
+  await mara.click('[data-rt=hand]'); await mara.click('[data-pane=hand] [data-open]'); await mara.waitForSelector('#vview img');
+  if (mara.url() !== url) throw new Error('left the table'); await mara.click('#vvclose');
+  await mara.click('[data-rt=sheet]'); await mara.waitForSelector('[data-pane=sheet]:not([hidden])');
+  await mara.click('[data-rt=chat]');
   await gm.waitForTimeout(500); await shot(gm, 'vtt-05-gm-table');
 });
 await step('taking the board off the table clears it for players', async () => {
