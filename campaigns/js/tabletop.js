@@ -633,14 +633,48 @@ function tokenDialog(t, preset = {}) {
 
 // ------------------------------------------------------------------ 3D models and scenery (DM)
 const MAX_MODEL = 20 * 1024 * 1024;
+// Upload .glb files one after another. A file that can't be used is listed with the reason and the rest go on.
+// The DM can switch tabs meanwhile: progress lives in st, not in the form.
+async function uploadModels(files, name) {
+  if (!files.length) return fail(new Error('Choose a .glb file.'));
+  const my = st, cid = S.camp.id, skips = [], many = files.length > 1; let added = 0;
+  const progress = text => { my.uploading = text; const b = st === my && $('#mup button', my.m); if (b) { b.disabled = true; b.textContent = text; } };
+  const stay = e => e.preventDefault(); addEventListener('beforeunload', stay);
+  my.uploadSkips = null;
+  try {
+    for (const [i, file] of files.entries()) {
+      progress(many ? `Uploading ${i + 1} of ${files.length}…` : 'Uploading…');
+      try {
+        if (!/\.glb$/i.test(file.name)) throw new Error('Only .glb models can be uploaded (export from Blender as glTF Binary).');
+        if (file.size > MAX_MODEL) throw new Error('Models can be up to 20 MB.');
+        const magic = new TextDecoder().decode(await file.slice(0, 4).arrayBuffer());
+        if (magic !== 'glTF') throw new Error('That file is not a .glb model.');
+        const label = ((!many && name) || file.name.replace(/\.glb$/i, '').trim() || 'Model').slice(0, 120);
+        // Choosing the same files again only adds what is missing.
+        if (many && my.models.some(x => x.name === label && Number(x.bytes) === file.size)) throw new Error('Already in your models.');
+        const path = `${cid}/gm/models-${Date.now().toString(36)}-${crypto.randomUUID().slice(0, 8)}.glb`;
+        await q(sb.storage.from('files').upload(path, new Blob([file], { type: 'model/gltf-binary' }), { contentType: 'model/gltf-binary', upsert: false }));
+        my.models.push(await q(sb.from('vtt_models').insert({ campaign_id: cid, name: label, path, bytes: file.size }).select().single()));
+        added++;
+      } catch (x) { console.warn(file.name, x); skips.push({ name: file.name, why: x?.message || String(x) }); }
+    }
+  } finally { removeEventListener('beforeunload', stay); my.uploading = null; }
+  if (many) my.uploadSkips = skips; else if (skips.length) fail(new Error(skips[0].why));
+  if (added) toast(added === 1 ? 'Model added.' : `${added} models added.`);
+  if (many && skips.length) toast(`${skips.length} not uploaded. See the list in the 3D tab.`, { err: true });
+  if (st === my) { await reload().catch(fail); if (current() === 'models') panel('models'); }
+}
 function modelsPanel(el) {
   const name = id => st.models.find(x => x.id === id)?.name || 'Model';
   const sel = st.props.find(p => p.id === st.selProp);
-  el.innerHTML = `<form id="mup" class="card" style="padding:10px"><b>Add a 3D model</b>
-      <label class="fld"><span>File (.glb, up to 20 MB)</span><input type="file" name="file" accept=".glb,model/gltf-binary" required></label>
-      <label class="fld"><span>Name</span><input name="name" maxlength="120" placeholder="Watchtower"></label>
-      <button class="primary small" style="width:100%">⬆ Upload</button>
+  const up = st.uploading;
+  el.innerHTML = `<form id="mup" class="card" style="padding:10px"><b>Add 3D models</b>
+      <label class="fld"><span>Files (.glb, up to 20 MB each; pick as many as you like)</span><input type="file" name="file" accept=".glb,model/gltf-binary" multiple required ${up ? 'disabled' : ''}></label>
+      <label class="fld" id="mname"><span>Name</span><input name="name" maxlength="120" placeholder="Watchtower" ${up ? 'disabled' : ''}></label>
+      <p class="note" id="mmany" style="margin:6px 0;display:none"></p>
+      <button class="primary small" style="width:100%" ${up ? 'disabled' : ''}>${up ? esc(up) : '⬆ Upload'}</button>
       <p class="note" style="margin:6px 0 0">Make or download models in tools like Blender and export them as .glb. Players can load a model only while it is on the table and not hidden.</p></form>
+    ${st.uploadSkips?.length ? `<div class="card" id="mskips" style="padding:10px"><b>Not uploaded (${st.uploadSkips.length})</b><ul style="margin:6px 0;padding-left:18px">${st.uploadSkips.map(x => `<li><b>${esc(x.name)}</b>: ${esc(x.why)}</li>`).join('')}</ul><button class="small" id="mskipsx">OK</button></div>` : ''}
     <h4 style="margin:10px 0 4px">Your models</h4>
     <ul class="list vtt-list">${st.models.map(x => `<li><span class="main">${esc(x.name)} <span class="note">${(x.bytes / 1048576).toFixed(1)} MB</span></span>${st.board ? `<button class="small" data-place="${x.id}" title="Put it on this board as scenery">➕ Place</button>` : ''}<button class="small danger" data-mdel="${x.id}" aria-label="Delete ${esc(x.name)}">🗑</button></li>`).join('') || '<li class="muted">No models yet.</li>'}</ul>
     ${st.board ? `<h4 style="margin:10px 0 4px">Scenery on this board</h4>
@@ -652,21 +686,16 @@ function modelsPanel(el) {
       <label class="check"><input type="checkbox" id="phid" ${sel.hidden ? 'checked' : ''}> Hidden from players</label>
       <button class="small danger" id="pdel" style="width:100%">Remove from the board</button></div>` : ''}
     <p class="note">${st.view3d ? 'Drag scenery in the 3D view to move it. Click it to pick it.' : 'Turn on 🧊 3D (above the map) to see and drag scenery and models.'}</p>` : '<p class="muted">Pick a board to place scenery.</p>'}`;
-  $('#mup', el).onsubmit = async e => {
-    e.preventDefault(); const f = e.target, file = f.file.files[0];
-    try {
-      if (!file) throw new Error('Choose a .glb file.');
-      if (!/\.glb$/i.test(file.name)) throw new Error('Only .glb models can be uploaded (export from Blender as glTF Binary).');
-      if (file.size > MAX_MODEL) throw new Error('Models can be up to 20 MB.');
-      const magic = new TextDecoder().decode(await file.slice(0, 4).arrayBuffer());
-      if (magic !== 'glTF') throw new Error('That file is not a .glb model.');
-      const btn = $('button', f); btn.disabled = true; btn.textContent = 'Uploading…';
-      const path = `${S.camp.id}/gm/models-${Date.now().toString(36)}-${crypto.randomUUID().slice(0, 8)}.glb`;
-      await q(sb.storage.from('files').upload(path, new Blob([file], { type: 'model/gltf-binary' }), { contentType: 'model/gltf-binary', upsert: false }));
-      await q(sb.from('vtt_models').insert({ campaign_id: S.camp.id, name: (f.name.value.trim() || file.name.replace(/\.glb$/i, '')).slice(0, 120), path, bytes: file.size }));
-      toast('Model added.'); await reload(); modelsPanel(el);
-    } catch (x) { fail(x); const btn = $('button', f); btn.disabled = false; btn.textContent = '⬆ Upload'; }
+  const form = $('#mup', el);
+  // One file can be given a name; several are named after their files.
+  form.file.onchange = () => {
+    const files = [...form.file.files], many = files.length > 1;
+    $('#mname', el).style.display = many ? 'none' : ''; $('#mmany', el).style.display = many ? '' : 'none';
+    $('#mmany', el).textContent = many ? `${files.length} files, ${(files.reduce((n, x) => n + x.size, 0) / 1048576).toFixed(1)} MB. Each model is named after its file.` : '';
+    $('button', form).textContent = many ? `⬆ Upload ${files.length} models` : '⬆ Upload';
   };
+  form.onsubmit = e => { e.preventDefault(); if (!st.uploading) uploadModels([...form.file.files], form.name.value.trim()); };
+  const ok = $('#mskipsx', el); if (ok) ok.onclick = () => { st.uploadSkips = null; modelsPanel(el); };
   $$('[data-place]', el).forEach(b => act(b, async () => {
     const p = await q(sb.from('vtt_props').insert({ board_id: st.board.id, campaign_id: S.camp.id, model_id: b.dataset.place, x: 0.5, y: 0.5, size: 4 }).select().single());
     st.selProp = p.id; await reload(); modelsPanel(el);
