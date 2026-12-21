@@ -30,6 +30,8 @@ textarea{resize:vertical;min-height:auto}
 #bar select{width:auto;max-width:240px;background:#0a2534;color:#f3e7cb;border-color:#3d6880}
 #bar button{background:transparent;color:#f3e7cb;border-color:#3d6880;padding:8px 12px}
 #bar button:hover{border-color:#e0b24f}
+#bar .barlink{color:#f3e7cb;border:1px solid #3d6880;border-radius:8px;padding:8px 12px;min-height:44px;display:inline-flex;align-items:center;text-decoration:none}#bar .barlink:hover{border-color:#e0b24f}
+.embed #bar{display:none}.embed main{padding-top:8px}
 main{max-width:1240px;margin:0 auto;padding:16px}
 /* hero */
 .hero{background:linear-gradient(160deg,var(--sea2),var(--sea) 70%);color:#f6ecd3;border-radius:14px 14px 0 0;padding:22px 22px 18px;display:flex;flex-wrap:wrap;gap:16px;justify-content:space-between;align-items:flex-end;position:relative;overflow:hidden}
@@ -262,7 +264,7 @@ Resources:`;for(let t of c){if(!t||typeof t!=`string`)throw Error(`@supabase/aut
 </script>
 </head><body>
 <header id="bar"><div class="brand"><svg viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="14" fill="none" stroke="#e0b24f" stroke-width="2"/><path d="M16 3 L19 16 L16 29 L13 16Z" fill="#e0b24f"/><path d="M3 16 L16 13 L29 16 L16 19Z" fill="#e0b24f" opacity=".6"/></svg><span>7 Deadly Seas</span></div>
-<button id="bhome">My sailors</button><button id="bacct" hidden>Sign in</button><button id="bbook" hidden title="Open the Player Handbook (PDF) in a new tab">📖 Handbook</button><select id="picker" aria-label="Choose character"></select><button id="bnew">New</button><button id="bdup">Copy</button><button id="bexp">Back up / share</button><button id="bimp">Import</button><button id="bprint">Print</button><button id="bdel">Delete</button></header>
+<button id="bhome">My sailors</button><a id="bcamp" class="barlink" href="campaigns/" hidden>⚓ Campaigns</a><button id="bacct" hidden>Sign in</button><button id="bbook" hidden title="Open the Player Handbook (PDF) in a new tab">📖 Handbook</button><select id="picker" aria-label="Choose character"></select><button id="bnew">New</button><button id="bdup">Copy</button><button id="bexp">Back up / share</button><button id="bimp">Import</button><button id="bprint">Print</button><button id="bdel">Delete</button></header>
 <main id="app"><p>Loading your character sheet…</p></main>
 <aside><h2>Dice log</h2><ul id="log"></ul></aside>
 <div id="toast" role="status" aria-live="polite"></div>
@@ -399,10 +401,20 @@ const discOf=n=>DISC.find(d=>d.name===n);
 
 // ---------- dice ----------
 function roll(expr){const m=String(expr).match(/(\d*)d(\d+)/g)||[];let tot=0,parts=[];for(const t of m){const[a,b]=t.split('d');for(let i=0;i<(+a||1);i++){const r=1+Math.floor(Math.random()*+b);tot+=r;parts.push(r);}}return{tot,parts};}
-function d20(label,bonus){const a=1+Math.floor(Math.random()*20),b=1+Math.floor(Math.random()*20);let k=a,note='';
+const QS=new URLSearchParams(location.search),CAMP=QS.get('campaign'),EMBED=QS.get('embed')==='1',PCHAR=QS.get('char');
+const rollWait=new Map();
+function remoteRoll(label,expr,mode){if(!CAMP||window.parent===window)return false;const id=uid();rollWait.set(id,{label,expr,mode});
+ window.parent.postMessage({type:'7ds-roll',id,label,expr,mode:mode==='a'?'advantage':mode==='d'?'disadvantage':'normal'},location.origin);
+ rollWait.get(id).t=setTimeout(()=>{if(rollWait.has(id)){rollWait.delete(id);push(label,'…','The campaign roller did not answer. Try again.');}},12000);return true;}
+addEventListener('message',e=>{if(e.origin!==location.origin||e.data?.type!=='7ds-roll-result')return;const w=rollWait.get(e.data.id);if(!w)return;clearTimeout(w.t);rollWait.delete(e.data.id);
+ if(e.data.error){push(w.label,'!',e.data.error);return;}const r=e.data.roll;const terms=r.detail?.terms||[];
+ const txt=terms.map(t=>t.flat!=null?(t.sign<0?'−':'+')+t.flat:`${t.sign<0?'−':''}${t.count}d${t.sides} [${t.rolls.join(', ')}]${t.keep?' keep '+(t.keep[1]==='h'?'high':'low'):''}`).join(' ');
+ const d=terms.find(t=>t.sides===20&&t.kept?.length===1);const vis={public:'shared with the campaign',private:'private',gm:'DM only',whisper:'whisper'}[e.data.visibility]||'';
+ push(w.label,r.total,`${txt} · ${vis}`,d?(d.kept[0]===20?'nat 20':d.kept[0]===1?'nat 1':''):'');});
+function d20(label,bonus){if(remoteRoll(label,'1d20'+(bonus?sg(bonus):''),db.mode))return;const a=1+Math.floor(Math.random()*20),b=1+Math.floor(Math.random()*20);let k=a,note='';
  if(db.mode==='a'){k=Math.max(a,b);note=` (adv ${a}, ${b})`;}else if(db.mode==='d'){k=Math.min(a,b);note=` (dis ${a}, ${b})`;}
  const t=k+bonus;push(label,t,`d20 ${k}${note} ${sg(bonus)}`,k===20?'nat 20':k===1?'nat 1':'');}
-function dmg(label,die,bonus){const r=roll(die);push(label,r.tot+bonus,`${die} [${r.parts.join(', ')}] ${bonus?sg(bonus):''}`);}
+function dmg(label,die,bonus){if(/^\d*d\d+$/.test(die)&&remoteRoll(label,die+(bonus?sg(bonus):''),'n'))return;const r=roll(die);push(label,r.tot+bonus,`${die} [${r.parts.join(', ')}] ${bonus?sg(bonus):''}`);}
 function push(label,total,detail,flag=''){log.unshift({label,total,detail,flag});log=log.slice(0,30);drawLog(true);}
 function drawLog(pop){const L=$('#log');if(!L)return;L.innerHTML=log.length?log.map((r,i)=>`<li class="${i===0&&pop?'new':''}"><b>${esc(r.total)}</b><span>${esc(r.label)}${r.flag?` <em>${esc(r.flag)}</em>`:''}<small>${esc(r.detail)}</small></span></li>`).join(''):'<li class="empty">Tap any bonus on the sheet to roll it.</li>';
  if(pop&&log[0]){const t=$('#toast');t.innerHTML=`<b>${esc(log[0].total)}</b> ${esc(log[0].label)}${log[0].flag?` · <em>${esc(log[0].flag)}</em>`:''}<small>${esc(log[0].detail)}</small>`;t.classList.add('on');clearTimeout(t._t);t._t=setTimeout(()=>t.classList.remove('on'),3200);}}
@@ -1099,12 +1111,19 @@ function bchange(e){const t=e.target;if(db.view!=='build')return false;const b=d
  if(t.dataset.bkeep!=null){b.keepGear=t.checked;}else if(t.dataset.bgiftsel!=null){db.draft.giftChoice=t.value;}else if(t.dataset.bassign){b.assign[t.dataset.bassign]=t.value;}else if(t.dataset.binc2){b[t.dataset.binc2]=t.value;}else if(t.dataset.btool){const k=t.dataset.btool;if(t.value==='__other'){b[k]='';b[k+'o']=1;}else{b[k]=t.value;b[k+'o']=0;}}else if(t.dataset.btoolo){b[t.dataset.btoolo]=t.value;save();return true;}else return false;save();render();return true;}
 
 // ---------- accounts & cloud saves (Supabase) ----------
-const SB_URL='https://dbsnltzoqgzkfahnxjcr.supabase.co',SB_KEY='sb_publishable_o7ub4Zu_nK86y5ehW3fhTg_I-lYuSkx';
+const SB_URL=window.SEVENDS_CONFIG?.url||'https://dbsnltzoqgzkfahnxjcr.supabase.co',SB_KEY=window.SEVENDS_CONFIG?.key||'sb_publishable_o7ub4Zu_nK86y5ehW3fhTg_I-lYuSkx';
+const SB_TOKEN='sb-'+new URL(SB_URL).hostname.split('.')[0]+'-auth-token';
 const GUEST_KEY=KEY;
 const cloud={on:!window.claude&&!!window.supabase,sb:null,user:null,state:'off',synced:{},pushT:null,busy:false,again:false};
 const hsh=s=>{let h=0;for(let i=0;i<s.length;i++)h=(h*31+s.charCodeAt(i))|0;return h.toString(36)+':'+s.length;};
 const cjson=c=>JSON.stringify(c);
-function cloudBoot(){if(!cloud.on)return;try{const t=JSON.parse(localStorage.getItem('sb-dbsnltzoqgzkfahnxjcr-auth-token')||'null');const id=t?.user?.id;if(id){cloud.user=t.user;KEY='7ds-cloud-'+id;}}catch(e){}
+// Three-way merge of top-level fields: keep what this device changed since the last sync, take everything else from the server
+// (for example hit points or rewards changed by the Dungeon Master).
+function baseOf(id){try{return (JSON.parse(localStorage.getItem(KEY+'-base')||'{}'))[id]||null;}catch(e){return null;}}
+function setBase(id,data){try{const b=JSON.parse(localStorage.getItem(KEY+'-base')||'{}');if(data==null)delete b[id];else b[id]=data;localStorage.setItem(KEY+'-base',JSON.stringify(b));}catch(e){}}
+function merge3(base,loc,rem){if(!base)return rem;const out={};const keys=new Set([...Object.keys(loc),...Object.keys(rem)]);
+ for(const k of keys){const lc=JSON.stringify(loc[k])!==JSON.stringify(base[k]);out[k]=lc?loc[k]:(k in rem?rem[k]:loc[k]);}return out;}
+function cloudBoot(){if(!cloud.on)return;try{const t=JSON.parse(localStorage.getItem(SB_TOKEN)||'null');const id=t?.user?.id;if(id){cloud.user=t.user;KEY='7ds-cloud-'+id;}}catch(e){}
  try{cloud.sb=window.supabase.createClient(SB_URL,SB_KEY,{auth:{persistSession:true,autoRefreshToken:true,detectSessionInUrl:true}});}catch(e){cloud.on=false;return;}
  const sm=JSON.parse(localStorage.getItem(KEY+'-synced')||'{}');cloud.synced=sm;
  cloud.sb.auth.onAuthStateChange((ev,ses)=>{setTimeout(()=>authChanged(ev,ses),0);});}
@@ -1118,7 +1137,7 @@ async function authChanged(ev,ses){const u=ses?.user||null;
  if(u&&(!cloud.user||cloud.user.id!==u.id||KEY===GUEST_KEY)){cloud.user=u;switchStore('7ds-cloud-'+u.id);render();await cpull(true);}
  else if(u){cloud.user=u;if(ev==='INITIAL_SESSION'||ev==='SIGNED_IN')await cpull(false);}
  else if(!u&&cloud.user){cloud.user=null;const old=KEY;switchStore(GUEST_KEY);if(old!==GUEST_KEY){localStorage.removeItem(old);localStorage.removeItem(old+'-synced');}render();}
- cbtn();}
+ if(u)cloudLive();cbtn();}
 function saveSynced(){try{localStorage.setItem(KEY+'-synced',JSON.stringify(cloud.synced));}catch(e){}}
 async function cpull(first){if(!cloud.user)return;setState('saving');
  const {data,error}=await cloud.sb.from('characters').select('id,data,updated_at');
@@ -1126,11 +1145,13 @@ async function cpull(first){if(!cloud.user)return;setState('saving');
  const remote=new Map(data.map(r=>[r.id,r.data]));const out=[];const toPush=[];
  for(const [id,rd] of remote){const loc=db.chars.find(c=>c.id===id);const rh=hsh(cjson(rd));
   if(loc){const lh=hsh(cjson(loc));const localEdited=lh!==cloud.synced[id];const remoteSame=rh===cloud.synced[id];
-   if(localEdited&&remoteSame){out.push(loc);toPush.push(id);}else{out.push(norm(rd));cloud.synced[id]=rh;}}
-  else{out.push(norm(rd));cloud.synced[id]=rh;}}
+   if(localEdited&&remoteSame){out.push(loc);toPush.push(id);}
+   else if(localEdited){const mg=norm(merge3(baseOf(id),JSON.parse(cjson(loc)),rd));out.push(mg);cloud.synced[id]=rh;setBase(id,rd);if(cjson(mg)!==cjson(rd))toPush.push(id);}
+   else{out.push(norm(rd));cloud.synced[id]=rh;setBase(id,rd);}}
+  else{out.push(norm(rd));cloud.synced[id]=rh;setBase(id,rd);}}
  for(const loc of db.chars){if(remote.has(loc.id))continue;if(cloud.synced[loc.id]){delete cloud.synced[loc.id];continue;}out.push(loc);toPush.push(loc.id);}
  const order=new Map(db.chars.map((c,i)=>[c.id,i]));out.sort((a,b)=>(order.get(a.id)??1e9)-(order.get(b.id)??1e9));
- const keepDraft=db.view==='build';db.chars=out;if(!db.chars.find(c=>c.id===db.cur))db.cur=db.chars[0]?.id||null;saveSynced();
+ const keepDraft=db.view==='build';db.chars=out;if(typeof PCHAR!=='undefined'&&PCHAR&&first&&db.chars.some(c=>c.id===PCHAR))db.cur=PCHAR;if(!db.chars.find(c=>c.id===db.cur))db.cur=db.chars[0]?.id||null;saveSynced();
  try{localStorage.setItem(KEY,JSON.stringify(db));}catch(e){}if(!keepDraft)render();
  setState('saved');if(toPush.length)await cpush();
  if(first)offerGuest();}
@@ -1145,8 +1166,10 @@ function cloudDirty(){if(!cloud.user)return;clearTimeout(cloud.pushT);setState('
 async function cpush(){if(!cloud.user)return;if(cloud.busy){cloud.again=true;return;}cloud.busy=true;cloud.again=false;setState('saving');
  try{const rows=[];const hs={};for(const c of db.chars){const j=cjson(c);const h=hsh(j);if(cloud.synced[c.id]!==h){rows.push({owner:cloud.user.id,id:c.id,name:c.name||'',data:JSON.parse(j),updated_at:new Date().toISOString()});hs[c.id]=h;}}
   const gone=Object.keys(cloud.synced).filter(id=>!db.chars.some(c=>c.id===id));
-  if(rows.length){const {error}=await cloud.sb.from('characters').upsert(rows,{onConflict:'owner,id'});if(error)throw error;Object.assign(cloud.synced,hs);}
-  if(gone.length){const {error}=await cloud.sb.from('characters').delete().in('id',gone);if(error)throw error;gone.forEach(id=>delete cloud.synced[id]);}
+  if(rows.length){const {data:cur,error:e0}=await cloud.sb.from('characters').select('id,data').in('id',rows.map(r=>r.id));if(e0)throw e0;
+   let merged=false;for(const r of rows){const rem=cur.find(x=>x.id===r.id);if(rem&&cloud.synced[r.id]&&hsh(cjson(rem.data))!==cloud.synced[r.id]){const mg=norm(merge3(baseOf(r.id),r.data,rem.data));r.data=JSON.parse(cjson(mg));r.name=mg.name||'';hs[r.id]=hsh(cjson(mg));const i=db.chars.findIndex(c=>c.id===r.id);if(i>=0)db.chars[i]=mg;merged=true;}}
+   const {error}=await cloud.sb.from('characters').upsert(rows,{onConflict:'owner,id'});if(error)throw error;Object.assign(cloud.synced,hs);rows.forEach(r=>setBase(r.id,r.data));if(merged){try{localStorage.setItem(KEY,JSON.stringify(db));}catch(e){}if(db.view!=='build')render();}}
+  if(gone.length){const {error}=await cloud.sb.from('characters').delete().in('id',gone);if(error)throw error;gone.forEach(id=>{delete cloud.synced[id];setBase(id,null);});}
   saveSynced();setState('saved');}
  catch(e){console.warn('cloud save',e);setState(navigator.onLine?'error':'offline');}
  finally{cloud.busy=false;if(cloud.again)cpush();}}
@@ -1169,6 +1192,8 @@ function acctDialog(mode){const dl=$('#dlg');const u=cloud.user;mode=mode||(u?'a
  on('#aout',async()=>{clearTimeout(cloud.pushT);await cpush();await cloud.sb.auth.signOut();dl.close('ok');});
  dl.onclose=null;if(!dl.open)dl.showModal();}
 document.addEventListener('click',e=>{if(e.target.closest('#bacct')&&cloud.on)acctDialog();});
+let liveCh=null;function cloudLive(){if(!cloud.sb||!cloud.user)return;if(liveCh)cloud.sb.removeChannel(liveCh);
+ liveCh=cloud.sb.channel('own-chars').on('postgres_changes',{event:'UPDATE',schema:'public',table:'characters',filter:'owner=eq.'+cloud.user.id},p=>{const id=p.new?.id;if(!id||!p.new.data)return;if(hsh(cjson(p.new.data))===cloud.synced[id])return;clearTimeout(cloudLive.t);cloudLive.t=setTimeout(()=>{if(!cloud.busy)cpull(false);},300);}).subscribe();}
 document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&cloud.user&&!cloud.busy&&cloud.state!=='saving')cpull(false);});
 addEventListener('online',()=>{if(cloud.user)cpush();});
 document.addEventListener('click',e=>{if(e.target.closest('#bbook'))window.open('handbook.pdf','_blank','noopener');});
@@ -1176,7 +1201,13 @@ document.addEventListener('click',e=>{if(e.target.closest('#bbook'))window.open(
 cloudBoot();load();db.chars.forEach(norm);if(!db.chars.find(c=>c.id===db.cur))db.cur=db.chars[0]?.id||null;
 const h=location.hash.slice(1);if(TABS.some(t=>t[0]===h))db.tab=h;
 addEventListener('hashchange',()=>{const h=location.hash.slice(1);if(TABS.some(t=>t[0]===h)&&h!==db.tab){db.tab=h;render();}});
-const start=d=>{if(d&&d.chars&&d.chars.length&&!db.chars.length)db=Object.assign(db,d);render();cbtn();};
+const start=d=>{if(d&&d.chars&&d.chars.length&&!db.chars.length)db=Object.assign(db,d);
+ if(EMBED)document.documentElement.classList.add('embed');
+ const th=location.hash.slice(1);if(TABS.some(t=>t[0]===th))db.tab=th;
+ if(PCHAR&&db.chars.some(c=>c.id===PCHAR)){db.cur=PCHAR;db.view=null;}
+ if(QS.get('new')==='1'&&db.view!=='build'){db.draft=newDraft();db.view='build';}
+ const bc=document.getElementById('bcamp');if(bc){bc.hidden=!window.supabase||window.claude;if(CAMP)bc.href='campaigns/#/c/'+encodeURIComponent(CAMP)+'/character';}
+ render();cbtn();};
 window.claude?.hot?.ready?window.claude.hot.ready(start):start(window.claude?.hot?.data);
 }
 </script></body></html>

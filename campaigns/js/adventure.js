@@ -1,0 +1,249 @@
+// Interactive Adventure Guide: Adventure > Chapter > Location > Scene, with progress, decisions and actions.
+import { sb, S, $, $$, esc, q, toast, fail, act, dialog, closeDialog, route, fmt, confirmBox, ago, fileUrl, uploadFile, clean } from './core.js';
+import { enhanceBook } from './library.js';
+import { createEncounter } from './combat.js';
+import { rewardDialog, loadSheets } from './party.js';
+import { handoutDialog, codexDialog } from './records.js';
+
+const KIDS = { adventure: 'chapter', chapter: 'location', location: 'scene', scene: null };
+const ICON = { open: '○', in_progress: '◐', completed: '●', skipped: '⤼' };
+const LABEL = { adventure: 'Adventure', chapter: 'Chapter', location: 'Location', scene: 'Scene' };
+
+let cache = null;
+async function loadTree() {
+  const [nodes, prog] = await Promise.all([
+    q(sb.from('adventure_nodes').select('id,parent_id,kind,title,sort').eq('campaign_id', S.camp.id).order('sort')),
+    q(sb.from('scene_progress').select('*').eq('campaign_id', S.camp.id))
+  ]);
+  cache = { nodes, prog: new Map(prog.map(p => [p.node_id, p])) };
+  return cache;
+}
+const kids = id => cache.nodes.filter(n => n.parent_id === id).sort((a, b) => a.sort - b.sort);
+const pathOf = id => { const out = []; let n = cache.nodes.find(x => x.id === id); while (n) { out.unshift(n); n = cache.nodes.find(x => x.id === n.parent_id); } return out; };
+const scenesInOrder = () => { const out = []; const walk = p => kids(p).forEach(n => { if (n.kind === 'scene') out.push(n); walk(n.id); }); walk(null); return out; };
+function rollup(id) {
+  const n = cache.nodes.find(x => x.id === id);
+  if (n.kind === 'scene') return cache.prog.get(id)?.status || 'open';
+  const sc = []; const walk = p => kids(p).forEach(k => { if (k.kind === 'scene') sc.push(cache.prog.get(k.id)?.status || 'open'); else walk(k.id); }); walk(id);
+  if (!sc.length) return 'open';
+  if (sc.every(s => s === 'completed' || s === 'skipped')) return 'completed';
+  return sc.some(s => s !== 'open') ? 'in_progress' : 'open';
+}
+
+function treeHtml(cur) {
+  const open = new Set(pathOf(cur).map(n => n.id));
+  const li = n => {
+    const ch = kids(n.id); const st = rollup(n.id); const bm = cache.prog.get(n.id)?.bookmarked;
+    const a = `<a href="${route('adventure', n.id)}" class="k-${n.kind} ${n.id === cur ? 'on' : ''}" ${n.id === cur ? 'aria-current="page"' : ''}><span class="st" title="${st.replace('_', ' ')}">${ICON[st]}</span>${esc(n.title)}${bm ? ' 🔖' : ''}</a>`;
+    return ch.length ? `<li><details ${open.has(n.id) || n.kind === 'adventure' ? 'open' : ''}><summary>${a}</summary><ul>${ch.map(li).join('')}</ul></details></li>` : `<li>${a}</li>`;
+  };
+  return `<ul>${kids(null).map(li).join('')}</ul>`;
+}
+
+export async function guidePage(m, id) {
+  await loadTree();
+  if (!cache.nodes.length) return emptyGuide(m);
+  if (!id) { id = S.camp.current_node && cache.nodes.some(n => n.id === S.camp.current_node) ? S.camp.current_node : scenesInOrder()[0]?.id || cache.nodes[0].id; history.replaceState(null, '', route('adventure', id)); }
+  const node = await q(sb.from('adventure_nodes').select('*').eq('id', id).maybeSingle());
+  if (!node) { m.innerHTML = '<div class="empty">That part of the adventure no longer exists.</div>'; return; }
+  const bookmarks = cache.nodes.filter(n => cache.prog.get(n.id)?.bookmarked);
+  m.innerHTML = `<div class="pagehead"><div><h1>Adventure guide</h1><p>${pathOf(id).slice(0, -1).map(n => esc(n.title)).join(' › ') || 'Choose a scene'}</p></div>
+   <div class="row">${S.camp.current_node && S.camp.current_node !== id ? `<a class="btn" href="${route('adventure', S.camp.current_node)}">⏯ Resume where you left off</a>` : ''}<button id="addroot">➕ Add adventure</button><button id="importb">📥 Load a published adventure</button></div></div>
+   <div class="guide"><nav class="tree" aria-label="Adventure contents">${bookmarks.length ? `<p class="note" style="margin:4px 8px">Bookmarks</p><ul>${bookmarks.map(b => `<li><a href="${route('adventure', b.id)}">🔖 ${esc(b.title)}</a></li>`).join('')}</ul><hr style="border:0;border-top:1px solid var(--line)">` : ''}${treeHtml(id)}</nav>
+   <div id="node">${await nodeHtml(node)}</div></div>`;
+  wireNode(m, node);
+  act($('#addroot', m), () => nodeDialog(null, 'adventure', () => guidePage(m, id)));
+  act($('#importb', m), () => importDialog(m));
+  if (node.kind === 'scene' && S.camp.current_node !== id) { S.camp.current_node = id; sb.from('campaigns').update({ current_node: id }).eq('id', S.camp.id).then(() => {}); }
+}
+
+function emptyGuide(m) {
+  m.innerHTML = `<div class="pagehead"><div><h1>Adventure guide</h1><p>Run an adventure scene by scene: read-aloud text, checks, encounters, decisions and treasure, with your progress saved as you go.</p></div></div>
+   <div class="cards"><section class="card"><h2>📥 Load a published adventure</h2><p>Bring in <b>The Dawning Sea</b> (or <b>The Last Lantern</b>) from the official Adventure Book, already split into chapters, locations and scenes.</p><button class="primary" id="importb">Choose an adventure</button></section>
+   <section class="card"><h2>✒️ Write your own</h2><p>Build an adventure of your own with the same structure. Everything stays private to Dungeon Masters.</p><button id="addroot">Start an adventure</button></section></div>`;
+  act($('#importb', m), () => importDialog(m));
+  act($('#addroot', m), () => nodeDialog(null, 'adventure', () => guidePage(m)));
+}
+
+async function importDialog(m) {
+  const list = await q(sb.rpc('library_adventures')).catch(e => { fail(e); return []; });
+  const d = dialog(`<h2>Load a published adventure</h2>${list.length ? `<ul class="list">${list.map(a => `<li><div class="main"><div class="t">${esc(a.title)}</div><div class="note">${esc(a.summary || '')} · ${a.scenes} scenes</div></div><button class="primary small" data-imp="${esc(a.doc)}">Load</button></li>`).join('')}</ul><p class="note">Loading copies the adventure into this campaign. Your edits and progress stay with this campaign.</p>`
+    : '<p>No published adventures are installed on this site yet. The site administrator adds them from the Administration page.</p>'}<div class="row end"><button onclick="this.closest('dialog').close()">Close</button></div>`, { wide: true });
+  $$('[data-imp]', d).forEach(b => act(b, async () => {
+    if (cache?.nodes?.length && !await confirmBox('This adds a second copy alongside what is already in the guide.', 'Load anyway')) return;
+    const n = await q(sb.rpc('import_adventure', { p_campaign: S.camp.id, p_doc: b.dataset.imp }));
+    closeDialog(); toast(`Loaded ${n} parts of the adventure.`); guidePage(m);
+  }));
+}
+
+const list = (a, f) => (a || []).length ? a.map(f).join('') : '';
+async function nodeHtml(n) {
+  const c = n.content || {}; const p = cache.prog.get(n.id) || {};
+  const ch = kids(n.id);
+  const seq = scenesInOrder(); const i = seq.findIndex(s => s.id === n.id);
+  const prev = i > 0 ? seq[i - 1] : null, next = i >= 0 && i < seq.length - 1 ? seq[i + 1] : null;
+  const pageLink = c.page ? `<button class="small" data-pdf="${c.pdf || c.page}" data-doc="${esc(c.source || '')}">📄 Book page ${esc(c.page)}</button>` : '';
+  const maps = await Promise.all((c.maps || []).map(async mp => ({ ...mp, url: mp.file_path ? await fileUrl(mp.file_path) : mp.library_path ? (await sb.storage.from('library').createSignedUrl(mp.library_path, 3600)).data?.signedUrl : '' })));
+  const sec = (title, body, icon = '') => body ? `<div class="sec"><h3>${icon} ${title}</h3>${body}</div>` : '';
+  return `<article class="card">
+   <div class="row"><span class="tag">${LABEL[n.kind]}</span>${n.kind === 'scene' ? `<span class="tag ${p.status === 'completed' ? 'ok' : p.status === 'in_progress' ? 'blue' : ''}">${(p.status || 'open').replace('_', ' ')}</span>` : ''}<span class="spacer"></span>${pageLink}<button class="small" id="bm">${p.bookmarked ? '🔖 Bookmarked' : '🔖 Bookmark'}</button><button class="small" id="editn">✎ Edit</button></div>
+   <h2 style="margin-top:8px">${esc(n.title)}</h2>
+   ${c.meta ? `<p class="note">${esc(c.meta)}</p>` : ''}
+   ${c.summary ? `<p class="prose">${fmt(c.summary)}</p>` : ''}
+   ${n.kind === 'scene' ? `<div class="row" style="margin:8px 0">${p.status !== 'in_progress' ? '<button class="small" data-st="in_progress">◐ Mark in progress</button>' : ''}${p.status !== 'completed' ? '<button class="small primary" data-st="completed">● Mark complete</button>' : ''}${p.status !== 'skipped' ? '<button class="small" data-st="skipped">⤼ Skip</button>' : ''}${p.status && p.status !== 'open' ? '<button class="small ghost" data-st="open">Reset</button>' : ''}</div>` : ''}
+   ${sec('Objectives', c.objectives ? `<div class="prose">${fmt(c.objectives)}</div>` : '', '🎯')}
+   ${sec('Preparation', c.prep ? `<div class="prose">${fmt(c.prep)}</div>` : '', '🧰')}
+   ${list(c.readaloud, t => `<div class="readaloud">${fmt(t)}</div>`)}
+   ${sec('Maps', maps.length ? `<div class="cards">${maps.map((mp, k) => `<figure style="margin:0">${mp.url ? `<a href="${esc(mp.url)}" target="_blank" rel="noopener"><img src="${esc(mp.url)}" alt="${esc(mp.label)}" style="width:100%;border-radius:8px;border:1px solid var(--line)"></a>` : ''}<figcaption class="note">${esc(mp.label)}${mp.player ? ' · player version' : ' · GM version'}</figcaption>${mp.player || mp.file_path ? `<button class="small" data-reveal="${k}">👁 Reveal to players</button>` : ''}</figure>`).join('')}</div>` : '', '🗺')}
+   ${sec('People here', list(c.npcs, x => `<details class="x"><summary>${esc(x.name)}${x.tag ? ` <span class="note">${esc(x.tag)}</span>` : ''}</summary><div class="prose">${fmt(x.text || '')}${x.stat ? `<div class="statblock prose" style="margin-top:6px">${esc(x.stat)}</div>` : ''}</div></details>`), '🧑')}
+   ${sec('Important dialogue', c.dialogue ? `<div class="prose">${fmt(c.dialogue)}</div>` : '', '💬')}
+   ${sec('Skill checks', list(c.checks, x => `<div style="margin:6px 0"><span class="check">${esc(x.dc ? 'DC ' + x.dc : '')} ${esc(x.skill || '')}</span> ${fmt(x.text || '')}</div>`), '🎲')}
+   ${sec('Encounters', list(c.encounters, (x, k) => `<details class="x" open><summary>⚔️ ${esc(x.name)}</summary><div>${x.text ? `<div class="prose">${fmt(x.text)}</div>` : ''}${list(x.foes, f => `<div class="statblock" style="margin:6px 0"><h4>${esc(f.name)}${f.count > 1 ? ' ×' + f.count : ''}</h4><div class="note">AC ${esc(f.ac ?? '–')} · HP ${esc(f.hp ?? '–')}${f.cr != null ? ' · CR ' + esc(f.cr) : ''}</div>${f.text ? `<div class="prose">${esc(f.text)}</div>` : ''}</div>`)}
+      <button class="primary small" data-launch="${(c.encounters || []).indexOf(x)}">⚔️ Launch encounter</button></div></details>`), '')}
+   ${sec('What might the players do?', list(c.decisions, (x, k) => `<div class="tip"><b>${esc(x.option)}</b>${x.outcome ? `<div class="prose">${fmt(x.outcome)}</div>` : ''}${x.next ? `<a class="btn small" href="${route('adventure', x.next)}">Go to ${esc(cache.nodes.find(z => z.id === x.next)?.title || 'scene')} ›</a>` : ''}<button class="small" data-choose="${(c.decisions || []).indexOf(x)}">✔ They chose this</button></div>`), '🔀')}
+   ${sec('Treasure and rewards', (c.treasure || []).length ? `<ul>${c.treasure.map(t => `<li>${esc(t.qty > 1 ? t.qty + ' × ' : '')}${esc(t.item)}${t.value ? ` <span class="note">(${esc(t.value)})</span>` : ''}</li>`).join('')}</ul><button class="small primary" id="award">🎁 Award to the party</button>` : '', '💰')}
+   ${sec('Rules that come up', c.rules ? `<div class="prose">${fmt(c.rules)}</div>` : '', '📖')}
+   ${c.secrets ? `<div class="secret prose">${fmt(c.secrets)}</div>` : ''}
+   ${sec('If the players do something unexpected', c.improv ? `<div class="tip prose">${fmt(c.improv)}</div>` : '', '🧭')}
+   ${c.html ? `<details class="x" id="booktext"><summary>Full text from the book</summary><div class="book">${clean(c.html)}</div></details>` : c.body ? `<details class="x"><summary>Full text from the book</summary><div class="prose">${fmt(c.body)}</div></details>` : ''}
+   ${ch.length ? `<div class="sec"><h3>In this ${LABEL[n.kind].toLowerCase()}</h3><ul class="list">${ch.map(k => `<li><span class="st">${ICON[rollup(k.id)]}</span><a class="main" href="${route('adventure', k.id)}">${esc(k.title)}</a><span class="tag">${LABEL[k.kind]}</span></li>`).join('')}</ul></div>` : ''}
+   ${KIDS[n.kind] ? `<button class="small" id="addkid">➕ Add ${LABEL[KIDS[n.kind]].toLowerCase()}</button>` : ''}
+  </article>
+  ${n.kind === 'scene' ? `<article class="card"><h2>At the table</h2>
+   ${(p.decisions || []).length ? `<h3>Decisions made</h3><ul class="act">${p.decisions.map(x => `<li>${esc(x.text)}<time>${esc(ago(x.at))}</time></li>`).join('')}</ul>` : ''}
+   <div class="row"><input id="decision" placeholder="Record what the players decided or did…" maxlength="300" style="flex:1"><button id="adddec">Record</button></div>
+   <label class="fld" style="margin-top:10px"><span>Outcome of this scene</span><textarea id="outcome" rows="3" maxlength="8000">${esc(p.outcome || '')}</textarea></label>
+   <label class="fld"><span>Discoveries (clues found, secrets learned)</span><textarea id="disc" rows="3" maxlength="8000">${esc(p.discoveries || '')}</textarea></label>
+   <div class="row"><span class="note" id="psave"></span><span class="spacer"></span><button class="small" id="tojournal">📓 Share discoveries in the journal</button><button class="small" id="tocodex">🏝 Add to NPCs & places</button><button class="small" id="custenc">⚔️ Custom encounter</button><button class="small" id="mkhand">🖼 New handout</button></div></article>` : ''}
+  <div class="row" style="justify-content:space-between">${prev ? `<a class="btn" href="${route('adventure', prev.id)}">‹ ${esc(prev.title)}</a>` : '<span></span>'}${next ? `<a class="btn primary" href="${route('adventure', next.id)}">${esc(next.title)} ›</a>` : ''}</div>`;
+}
+
+async function setProgress(n, patch) {
+  const cur = cache.prog.get(n.id) || { campaign_id: S.camp.id, node_id: n.id, status: 'open', decisions: [], outcome: '', discoveries: '', bookmarked: false };
+  const row = { ...cur, ...patch, campaign_id: S.camp.id, node_id: n.id }; delete row.updated_at;
+  const saved = await q(sb.from('scene_progress').upsert(row).select().single());
+  cache.prog.set(n.id, saved); return saved;
+}
+
+function wireNode(m, n, go = id => { location.hash = route('adventure', id); }, rerender = () => guidePage(m, n.id)) {
+  const c = n.content || {};
+  const bt = $('#booktext', m);
+  if (bt) bt.addEventListener('toggle', () => { if (bt.open && !bt.dataset.done) { bt.dataset.done = 1; enhanceBook(bt, c.source || 'adventure-book', S.camp.id).catch(fail); } });
+  $$('[data-st]', m).forEach(b => act(b, async () => { await setProgress(n, { status: b.dataset.st }); if (b.dataset.st === 'completed') { const seq = scenesInOrder(); const i = seq.findIndex(s => s.id === n.id); toast('Scene complete.'); if (seq[i + 1]) { go(seq[i + 1].id); return; } } rerender(); }));
+  act($('#bm', m), async () => { await setProgress(n, { bookmarked: !(cache.prog.get(n.id)?.bookmarked) }); rerender(); });
+  act($('#editn', m), () => nodeDialog(n, n.kind, rerender));
+  act($('#addkid', m), () => nodeDialog(null, KIDS[n.kind], rerender, n));
+  $$('[data-pdf]', m).forEach(b => act(b, async () => openBookPage(b.dataset.doc || 'adventure-book', +b.dataset.pdf)));
+  $$('[data-launch]', m).forEach(b => act(b, async () => {
+    const e = c.encounters[+b.dataset.launch];
+    const enc = await createEncounter(e.name, { pcs: true, foes: e.foes || [], node: n.id, notes: e.text || '', rewards: e.rewards || {} });
+    await setProgress(n, { status: 'in_progress' });
+    location.hash = route('encounters', enc.id);
+  }));
+  $$('[data-choose]', m).forEach(b => act(b, async () => {
+    const x = c.decisions[+b.dataset.choose]; const p = cache.prog.get(n.id) || {};
+    await setProgress(n, { decisions: [...(p.decisions || []), { text: x.option, at: new Date().toISOString() }], status: p.status === 'open' || !p.status ? 'in_progress' : p.status });
+    if (x.next) go(x.next); else rerender();
+  }));
+  $$('[data-reveal]', m).forEach(b => act(b, async () => {
+    const mp = c.maps[+b.dataset.reveal];
+    let path = mp.file_path;
+    if (!path && mp.library_path) {
+      const blob = await q(sb.storage.from('library').download(mp.library_path));
+      path = await uploadFile(new File([blob], mp.library_path.split('/').pop(), { type: blob.type || 'image/jpeg' }), 'gm');
+    }
+    const h = await q(sb.from('handouts').insert({ campaign_id: S.camp.id, kind: 'map', title: mp.label, file_path: path }).select().single());
+    await q(sb.rpc('reveal_handout', { p_handout: h.id, p_audience: 'party', p_users: [], p_announce: true }));
+    toast(`${esc(mp.label)} revealed to the party.`);
+  }));
+  act($('#award', m), async () => {
+    const players = S.party.filter(p => p.role === 'player' && p.status === 'active' && p.char_id);
+    const crowns = (c.treasure || []).filter(t => /^\d+\s*Crowns?$/i.test(t.item)).reduce((a, t) => a + parseInt(t.item), 0);
+    rewardDialog(players, { crown: crowns ? Math.floor(crowns / Math.max(1, players.length)) : '', items: (c.treasure || []).filter(t => !/^\d+\s*Crowns?$/i.test(t.item)).map(t => (t.qty > 1 ? t.qty + ' x ' : '') + t.item).join('\n'), why: n.title });
+  });
+  if (n.kind !== 'scene') return;
+  act($('#adddec', m), async () => { const v = $('#decision', m).value.trim(); if (!v) return; const p = cache.prog.get(n.id) || {}; await setProgress(n, { decisions: [...(p.decisions || []), { text: v, at: new Date().toISOString() }], status: !p.status || p.status === 'open' ? 'in_progress' : p.status }); rerender(); });
+  let t; const autosave = () => { clearTimeout(t); $('#psave').textContent = 'Saving…'; t = setTimeout(async () => { try { await setProgress(n, { outcome: $('#outcome', m).value, discoveries: $('#disc', m).value }); $('#psave').textContent = 'Saved'; } catch (x) { $('#psave').textContent = x.message; } }, 700); };
+  $('#outcome', m).oninput = autosave; $('#disc', m).oninput = autosave;
+  act($('#tojournal', m), async () => {
+    const body = $('#disc', m).value.trim(); if (!body) { toast('Write the discoveries first.', { err: true }); return; }
+    await q(sb.from('journal_entries').insert({ campaign_id: S.camp.id, title: n.title, body, kind: 'discovery', status: 'published' }));
+    toast('Shared with the party in the journal.');
+  });
+  act($('#tocodex', m), () => codexDialog('npc', null, () => toast('Saved to NPCs & places.')));
+  act($('#custenc', m), async () => { const enc = await createEncounter(n.title, { pcs: true, node: n.id }); location.hash = route('encounters', enc.id); });
+  act($('#mkhand', m), () => handoutDialog(null, () => toast('Handout saved.'), { title: n.title }));
+}
+
+export async function openBookPage(doc, page) {
+  const url = await q(sb.rpc('library_pdf', { p_doc: doc })).catch(() => null);
+  if (!url) { toast('The original book PDF has not been uploaded yet.', { err: true }); return; }
+  const { data, error } = await sb.storage.from('library').createSignedUrl(url, 3600);
+  if (error) { fail(error); return; }
+  window.open(data.signedUrl + '#page=' + page, '_blank', 'noopener');
+}
+
+function nodeDialog(n, kind, done, parent) {
+  const c = n?.content || {};
+  const lines = a => (a || []).join('\n\n');
+  const pairs = (a, f) => (a || []).map(f).join('\n');
+  const d = dialog(`<form id="ndf"><h2>${n ? 'Edit' : 'New'} ${LABEL[kind].toLowerCase()}</h2>
+   <label class="fld"><span>Title</span><input name="title" required maxlength="200" value="${esc(n?.title || '')}"></label>
+   <label class="fld"><span>Summary</span><textarea name="summary" rows="3">${esc(c.summary || '')}</textarea></label>
+   ${kind === 'scene' ? `
+   <label class="fld"><span>Read-aloud text (separate passages with a blank line)</span><textarea name="readaloud" rows="4">${esc(lines(c.readaloud))}</textarea></label>
+   <div class="grid2"><label class="fld"><span>Objectives</span><textarea name="objectives" rows="3">${esc(c.objectives || '')}</textarea></label><label class="fld"><span>Preparation</span><textarea name="prep" rows="3">${esc(c.prep || '')}</textarea></label></div>
+   <label class="fld"><span>Skill checks, one per line: "DC 13 Athletics: what happens"</span><textarea name="checks" rows="3">${esc(pairs(c.checks, x => `DC ${x.dc} ${x.skill}: ${x.text || ''}`))}</textarea></label>
+   <label class="fld"><span>People, one per line: "Name: who they are"</span><textarea name="npcs" rows="3">${esc(pairs(c.npcs, x => `${x.name}: ${(x.text || '').replace(/\n/g, ' ')}`))}</textarea></label>
+   <label class="fld"><span>Important dialogue</span><textarea name="dialogue" rows="3">${esc(c.dialogue || '')}</textarea></label>
+   <label class="fld"><span>Possible decisions, one per line: "What they do => what happens"</span><textarea name="decisions" rows="3">${esc(pairs(c.decisions, x => `${x.option} => ${x.outcome || ''}`))}</textarea></label>
+   <label class="fld"><span>Encounter (optional): creatures one per line "2 x Name / AC 13 / HP 22 / CR 1"</span><input name="encname" placeholder="Encounter name" value="${esc(c.encounters?.[0]?.name || '')}"><textarea name="foes" rows="3" style="margin-top:6px">${esc(pairs(c.encounters?.[0]?.foes, f => `${f.count || 1} x ${f.name} / AC ${f.ac ?? ''} / HP ${f.hp ?? ''}${f.cr != null ? ' / CR ' + f.cr : ''}`))}</textarea></label>
+   <label class="fld"><span>Treasure, one per line ("2 x Pearl (5 Crowns each)")</span><textarea name="treasure" rows="2">${esc(pairs(c.treasure, t => `${t.qty > 1 ? t.qty + ' x ' : ''}${t.item}${t.value ? ` (${t.value})` : ''}`))}</textarea></label>
+   <label class="fld"><span>Rules that come up</span><textarea name="rules" rows="2">${esc(c.rules || '')}</textarea></label>
+   <label class="fld"><span>🔒 Secrets and background</span><textarea name="secrets" rows="3">${esc(c.secrets || '')}</textarea></label>
+   <label class="fld"><span>If the players do something unexpected</span><textarea name="improv" rows="3">${esc(c.improv || '')}</textarea></label>
+   <label class="fld"><span>Add a map picture (GM copy; you can reveal it to players later)</span><input type="file" name="map" accept="image/*,application/pdf"></label>` : ''}
+   <div class="row end">${n ? '<button type="button" class="danger" id="ndel">Delete</button><span class="spacer"></span>' : ''}<button type="button" onclick="this.closest('dialog').close()">Cancel</button><button class="primary">Save</button></div></form>`, { wide: true });
+  $('#ndf', d).onsubmit = async e => {
+    e.preventDefault(); const f = e.target; const v = Object.fromEntries(new FormData(f));
+    try {
+      const content = { ...c, summary: v.summary };
+      if (kind === 'scene') {
+        const ln = s => (s || '').split('\n').map(x => x.trim()).filter(Boolean);
+        Object.assign(content, {
+          readaloud: (v.readaloud || '').split(/\n\s*\n/).map(x => x.trim()).filter(Boolean), objectives: v.objectives, prep: v.prep, dialogue: v.dialogue, rules: v.rules, secrets: v.secrets, improv: v.improv,
+          checks: ln(v.checks).map(l => { const m = l.match(/^DC\s*(\d+)\s*([^:]*):?\s*(.*)$/i); return m ? { dc: +m[1], skill: m[2].trim(), text: m[3] } : { dc: null, skill: '', text: l }; }),
+          npcs: ln(v.npcs).map(l => { const i = l.indexOf(':'); const old = (c.npcs || []).find(x => x.name === (i > 0 ? l.slice(0, i).trim() : l)); return { ...(old || {}), name: i > 0 ? l.slice(0, i).trim() : l, text: i > 0 ? l.slice(i + 1).trim() : '' }; }),
+          decisions: ln(v.decisions).map(l => { const [o, r] = l.split('=>'); const old = (c.decisions || []).find(x => x.option === o.trim()); return { ...(old || {}), option: o.trim(), outcome: (r || '').trim() }; }),
+          treasure: ln(v.treasure).map(l => { const m = l.match(/^(?:(\d+)\s*[x×]\s*)?(.*?)(?:\s*\(([^)]*)\))?$/i); return { qty: +m[1] || 1, item: m[2].trim(), value: m[3] || '' }; }),
+        });
+        const foes = ln(v.foes).map(l => { const parts = l.split('/').map(x => x.trim()); const m = parts[0].match(/^(?:(\d+)\s*[x×]\s*)?(.*)$/i); const g = k => parts.find(p => p.toUpperCase().startsWith(k))?.slice(k.length).trim();
+          const old = (c.encounters?.[0]?.foes || []).find(x => x.name === m[2].trim()); return { ...(old || {}), count: +m[1] || 1, name: m[2].trim(), ac: g('AC') ? +g('AC') : old?.ac ?? null, hp: g('HP') ? +g('HP') : old?.hp ?? null, cr: g('CR') ?? old?.cr ?? null }; });
+        const rest = (c.encounters || []).slice(1);
+        content.encounters = foes.length || v.encname ? [{ ...(c.encounters?.[0] || {}), name: v.encname || n?.title || 'Encounter', foes }, ...rest] : rest;
+        const file = f.map?.files?.[0];
+        if (file) { const path = await uploadFile(file, 'gm'); content.maps = [...(c.maps || []), { label: file.name.replace(/\.[^.]+$/, ''), file_path: path, player: false }]; }
+      }
+      const row = { campaign_id: S.camp.id, kind, title: v.title.trim(), content };
+      if (n) await q(sb.from('adventure_nodes').update(row).eq('id', n.id));
+      else { const sort = Math.max(0, ...cache.nodes.filter(x => x.parent_id === (parent?.id || null)).map(x => x.sort + 1)); const r = await q(sb.from('adventure_nodes').insert({ ...row, parent_id: parent?.id || null, sort }).select().single()); closeDialog(); location.hash = route('adventure', r.id); return; }
+      closeDialog(); done?.();
+    } catch (x) { fail(x); }
+  };
+  act($('#ndel', d), async () => { if (!await confirmBox(`Delete ${esc(n.title)} and everything inside it?`, 'Delete', true)) return; await q(sb.from('adventure_nodes').delete().eq('id', n.id)); closeDialog(); location.hash = route('adventure', n.parent_id || ''); });
+}
+
+// Compact scene panel for Start Session mode.
+export async function scenePanel(el, id) {
+  await loadTree();
+  if (!cache.nodes.length) { el.innerHTML = `<p class="muted">No adventure loaded. <a href="${route('adventure')}">Open the Adventure Guide</a>.</p>`; return; }
+  const seq = scenesInOrder();
+  id = id || (S.camp.current_node && cache.nodes.some(n => n.id === S.camp.current_node) ? S.camp.current_node : seq.find(s => cache.prog.get(s.id)?.status !== 'completed')?.id || seq[0]?.id);
+  id = id || cache.nodes[0].id;
+  const node = await q(sb.from('adventure_nodes').select('*').eq('id', id).single());
+  el.innerHTML = `${seq.length ? '' : `<p class="note">This adventure has no scenes yet. <a href="${route('adventure', id)}" target="_blank" rel="noopener">Add some in the Adventure Guide</a>.</p>`}<div class="row"><select id="scenepick" aria-label="Jump to scene" style="flex:1">${seq.map(s => `<option value="${s.id}" ${s.id === id ? 'selected' : ''}>${ICON[cache.prog.get(s.id)?.status || 'open']} ${esc(pathOf(s.id).slice(1, -1).map(x => x.title).join(' › '))} › ${esc(s.title)}</option>`).join('')}</select><a class="btn small" href="${route('adventure', id)}" target="_blank" rel="noopener">Open full</a></div><div id="node">${await nodeHtml(node)}</div>`;
+  const go = nid => { S.camp.current_node = nid; sb.from('campaigns').update({ current_node: nid }).eq('id', S.camp.id).then(() => {}); scenePanel(el, nid); };
+  wireNode(el, node, go, () => scenePanel(el, id));
+  $('#scenepick', el).onchange = e => go(e.target.value);
+  $$('a[href*="/adventure/"]', el).forEach(a => { if (a.target === '_blank') return; a.onclick = e => { e.preventDefault(); go(a.getAttribute('href').split('/').pop()); }; });
+}
