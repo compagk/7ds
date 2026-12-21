@@ -10,6 +10,8 @@ and storage policies for files.
    - `migrations/20261220000000_characters.sql` (already live; included for completeness)
    - `migrations/20261221000000_campaign_platform.sql`
    - `migrations/20261221010000_library.sql`
+   - `migrations/20261221020000_tabletop.sql` (virtual tabletop; run it after library.sql, and again if you
+     ever re-run library.sql, because it extends the library's file rule)
 2. **Authentication → URL configuration**: Site URL `https://compagk.github.io/7ds/`, and add
    `https://compagk.github.io/7ds/**` to the redirect URLs (sign-up confirmation and password reset).
 3. **Make yourself the platform administrator** (SQL Editor, with your own sign-in email):
@@ -26,4 +28,5 @@ cd tests && npm install
 SB_KEY=<local publishable key> npm test                       # permissions with 2 DMs and 3 players
 SB_KEY=... NODE_PATH=$(npm root -g) node e2e.mjs                # browser walkthrough
 SB_KEY=... LIB=<library-out> NODE_PATH=$(npm root -g) node library-e2e.mjs
+SB_KEY=... LIB=<folder with the adventure bundles> IMGS=<images folder> NODE_PATH=$(npm root -g) node vtt-e2e.mjs
 ```

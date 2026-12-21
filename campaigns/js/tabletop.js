@@ -1,0 +1,383 @@
+// Virtual tabletop. The DM prepares map boards (from the book's player maps, a handout or an upload),
+// places tokens, draws a grid and reveals the map through fog. One board at a time is "on the table":
+// players see it live, move their own token, ping spots and get handouts the DM shows to everyone.
+// The server decides what each player can see (vtt_* tables and policies).
+import { sb, S, $, $$, esc, q, toast, fail, act, dialog, closeDialog, on, route, isGM, fileUrl, uploadFile, hydrateFiles, fmt, confirmBox } from './core.js';
+import { rollerPanel, wireRoller, rollCard } from './dice.js';
+import { chatPage } from './chat.js';
+import { setChrome } from './main.js';
+
+const COLORS = { pc: '#2b6cb0', npc: '#2f855a', monster: '#9b2c2c', marker: '#b7791f' };
+let st = null; // page state
+
+export async function tablePage(m) {
+  const gm = isGM();
+  setChrome({ nav: false, campName: S.camp.name + ' · table', full: true });
+  m.classList.add('full');
+  st = { m, gm, boards: [], board: null, tokens: [], state: null, editId: null, tool: 'move', rt: null, mapUrl: '', lastSpot: null, zoom: 1 };
+  m.innerHTML = `<div class="vtt ${gm ? 'gm' : 'player'}">
+   ${gm ? `<aside class="vtt-side" aria-label="Table controls">
+     <div class="row" style="margin-bottom:6px"><a class="btn small" href="${route('home')}">‹ Leave table</a><span class="spacer"></span><a class="btn small" href="${route('live')}">⚓ Session</a></div>
+     <nav class="tabs vtt-tabs" role="tablist">${[['boards', '🗺 Boards'], ['tokens', '♟ Tokens'], ['handouts', '🖼 Handouts'], ['party', '👥 Party'], ['enc', '⚔️ Fight']].map(([k, l], i) => `<a href="#" data-tab="${k}" class="${i ? '' : 'on'}" role="tab">${l}</a>`).join('')}</nav>
+     <div id="vpanel"></div></aside>` : ''}
+   <section class="vtt-stage" aria-label="Map">
+     <div class="vtt-bar"><b id="vtitle">The table</b><span id="vlive"></span><span class="spacer"></span>
+       ${gm ? `<div class="seg" role="group" aria-label="Tool"><button data-tool="move" class="on" title="Move tokens">✋ Move</button><button data-tool="reveal" title="Drag to reveal part of the map">☀ Reveal</button><button data-tool="cover" title="Drag to hide part of the map again">☁ Hide</button><button data-tool="ping" title="Click to point something out">📍 Ping</button></div>`
+         : `<button class="small" data-tool="ping" title="Click the map to point something out">📍 Ping</button><button class="small" id="vhand">🖼 Handouts</button>${!gm ? `<a class="btn small" href="${route('home')}">‹ Leave</a>` : ''}`}
+       <button class="small" id="zout" aria-label="Zoom out">−</button><button class="small" id="zin" aria-label="Zoom in">+</button></div>
+     <div class="vtt-scroll" id="vscroll"><div class="vtt-board" id="vboard"></div></div>
+   </section>
+   <section class="vtt-chat chatcol" aria-label="Chat and dice"><details class="x" style="margin:8px"><summary>🎲 Dice</summary><div>${rollerPanel({ compact: true })}<div id="lastroll"></div></div></details><div id="vchat" style="flex:1;min-height:0"></div></section>
+  </div>`;
+  await chatPage($('#vchat', m), S.channels.find(c => c.key === 'general')?.id, { compact: true });
+  wireRoller($('.vtt-chat', m), { onRolled: r => { $('#lastroll', m).innerHTML = rollCard(r); } });
+  $$('[data-tool]', m).forEach(b => b.onclick = () => { st.tool = st.tool === b.dataset.tool && !gm ? 'move' : b.dataset.tool; $$('[data-tool]', m).forEach(x => x.classList.toggle('on', x.dataset.tool === st.tool)); });
+  act($('#zin', m), () => { st.zoom = Math.min(4, st.zoom * 1.25); layout(); });
+  act($('#zout', m), () => { st.zoom = Math.max(0.4, st.zoom / 1.25); layout(); });
+  if (gm) $$('[data-tab]', m).forEach(a => a.onclick = e => { e.preventDefault(); $$('[data-tab]', m).forEach(x => x.classList.toggle('on', x === a)); panel(a.dataset.tab); });
+  else act($('#vhand', m), handoutDrawer);
+  await reload();
+  if (gm) panel('boards');
+  connect();
+  addEventListener('resize', layout);
+}
+
+// ------------------------------------------------------------------ data
+async function reload() {
+  const cid = S.camp.id;
+  st.state = (await q(sb.from('vtt_state').select('*').eq('campaign_id', cid).maybeSingle())) || { campaign_id: cid, board_id: null, spotlight: null };
+  if (st.gm) {
+    st.boards = await q(sb.from('vtt_boards').select('*').eq('campaign_id', cid).order('sort').order('created_at'));
+    if (!st.editId || !st.boards.some(b => b.id === st.editId)) st.editId = st.state.board_id || st.boards[0]?.id || null;
+  } else {
+    st.boards = st.state.board_id ? await q(sb.from('vtt_boards').select('*').eq('id', st.state.board_id)) : [];
+    st.editId = st.boards[0]?.id || null;
+  }
+  st.board = st.boards.find(b => b.id === st.editId) || null;
+  st.tokens = st.board ? await q(sb.from('vtt_tokens').select('*').eq('board_id', st.board.id).order('created_at')) : [];
+  st.mapUrl = st.board?.map_path ? await fileUrl(st.board.map_path) : '';
+  draw();
+  if (st.lastSpot === null) st.lastSpot = st.state.spotlight_at || '';
+}
+
+function connect() {
+  const cid = S.camp.id;
+  let t;
+  const later = () => { clearTimeout(t); t = setTimeout(() => reload().then(() => st.gm && panel(current())).catch(fail), 150); };
+  st.rt = sb.channel('vtt-' + cid, { config: { broadcast: { self: false } } })
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'vtt_state', filter: `campaign_id=eq.${cid}` }, p => { const n = p.new || {}; if (!st.gm && n.spotlight && n.spotlight_at && n.spotlight_at !== st.lastSpot) { st.lastSpot = n.spotlight_at; spotlight(n.spotlight); } later(); })
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'vtt_boards', filter: `campaign_id=eq.${cid}` }, later)
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'vtt_tokens', filter: `campaign_id=eq.${cid}` }, p => {
+      const n = p.new; if (p.eventType === 'UPDATE' && n && st.board && n.board_id === st.board.id && !st.drag) { const i = st.tokens.findIndex(x => x.id === n.id); if (i >= 0 && !n.hidden === !st.tokens[i].hidden) { st.tokens[i] = n; drawTokens(); return; } } later(); })
+    .on('broadcast', { event: 'sync' }, () => { if (!st.gm) later(); })
+    .on('broadcast', { event: 'ping' }, ({ payload }) => showPing(payload))
+    .on('broadcast', { event: 'drag' }, ({ payload }) => { const tk = st.tokens.find(x => x.id === payload.id); if (tk && st.drag?.id !== tk.id) { tk.x = payload.x; tk.y = payload.y; drawTokens(); } })
+    .subscribe();
+  on('handouts', () => { if (st.gm && current() === 'handouts') panel('handouts'); });
+  on('characters', () => { if (st.gm && current() === 'party') panel('party'); });
+  on('combatants', () => { if (st.gm && current() === 'enc') panel('enc'); });
+  on('encounters', () => { if (st.gm && current() === 'enc') panel('enc'); });
+  // leaving the page closes the channel
+  const stop = () => { if (st?.rt) { sb.removeChannel(st.rt); st.rt = null; } removeEventListener('hashchange', stop); removeEventListener('resize', layout); };
+  addEventListener('hashchange', stop);
+}
+// Rows a player can no longer see send them no change event, so the DM nudges players to reload.
+const sync = () => st?.rt?.send({ type: 'broadcast', event: 'sync', payload: {} });
+const current = () => $('.vtt-tabs .on', st.m)?.dataset.tab || 'boards';
+
+// ------------------------------------------------------------------ drawing
+function draw() {
+  const b = st.board, board = $('#vboard', st.m);
+  const onTable = b && st.state.board_id === b.id;
+  $('#vtitle', st.m).textContent = b ? b.name : 'The table';
+  $('#vlive', st.m).innerHTML = st.gm ? (b ? (onTable ? '<span class="tag ok">On the table: players see this</span>' : '<span class="tag gm">Only you can see this board</span>') : '') : (b ? '<span class="tag ok">Live</span>' : '');
+  if (!b) { board.innerHTML = `<div class="empty" style="margin:40px">${st.gm ? 'Create a board from the Boards tab: pick one of the book\'s player maps, a handout or your own picture.' : 'Waiting for the Dungeon Master to put a map on the table.'}</div>`; board.style.width = ''; board.style.height = ''; return; }
+  board.innerHTML = `${st.mapUrl ? `<img id="vmap" src="${esc(st.mapUrl)}" alt="${esc(b.name)}" draggable="false">` : '<div id="vmap" class="vtt-blank"></div>'}
+    <canvas id="vgrid" aria-hidden="true"></canvas><canvas id="vfog" aria-hidden="true"></canvas><div id="vtokens"></div><div id="vsel" hidden></div>`;
+  const img = $('#vmap', board);
+  if (img.tagName === 'IMG' && !img.complete) img.onload = layout;
+  layout();
+  wireBoard();
+}
+
+function mapSize() {
+  const img = $('#vmap', st.m);
+  const nw = img?.naturalWidth || 1600, nh = img?.naturalHeight || 1000;
+  const box = $('#vscroll', st.m).getBoundingClientRect();
+  const fit = Math.min((box.width - 16) / nw, (box.height - 16) / nh) || 1;
+  return { w: Math.max(200, nw * fit * st.zoom), h: Math.max(120, nh * fit * st.zoom) };
+}
+
+function layout() {
+  if (!st?.board) return;
+  const board = $('#vboard', st.m); if (!board || !$('#vmap', board)) return;
+  const { w, h } = mapSize();
+  board.style.width = w + 'px'; board.style.height = h + 'px';
+  const img = $('#vmap', board); img.style.width = w + 'px'; img.style.height = h + 'px';
+  for (const c of [$('#vgrid', board), $('#vfog', board)]) { c.width = Math.round(w); c.height = Math.round(h); c.style.width = w + 'px'; c.style.height = h + 'px'; }
+  drawGrid(); drawFog(); drawTokens();
+}
+
+function cell() { const { w } = mapSize(); return st.board.grid ? w / st.board.grid : w / 25; }
+
+function drawGrid() {
+  const c = $('#vgrid', st.m); if (!c) return; const g = c.getContext('2d'); g.clearRect(0, 0, c.width, c.height);
+  if (!st.board.grid) return;
+  const s = c.width / st.board.grid; g.strokeStyle = 'rgba(0,0,0,.28)'; g.lineWidth = 1; g.beginPath();
+  for (let x = 0; x <= c.width + 1; x += s) { g.moveTo(Math.round(x) + .5, 0); g.lineTo(Math.round(x) + .5, c.height); }
+  for (let y = 0; y <= c.height + 1; y += s) { g.moveTo(0, Math.round(y) + .5); g.lineTo(c.width, Math.round(y) + .5); }
+  g.stroke();
+}
+
+function drawFog() {
+  const c = $('#vfog', st.m); if (!c) return; const g = c.getContext('2d'); g.clearRect(0, 0, c.width, c.height);
+  if (!st.board.fog) return;
+  g.globalCompositeOperation = 'source-over'; g.fillStyle = st.gm ? 'rgba(10,20,30,.55)' : '#0b1620'; g.fillRect(0, 0, c.width, c.height);
+  for (const r of st.board.reveals || []) {
+    g.globalCompositeOperation = r.c ? 'source-over' : 'destination-out';
+    g.fillStyle = st.gm ? 'rgba(10,20,30,.55)' : '#0b1620';
+    if (r.c) g.clearRect(r.x * c.width, r.y * c.height, r.w * c.width, r.h * c.height);
+    g.fillRect(r.x * c.width, r.y * c.height, r.w * c.width, r.h * c.height);
+  }
+  g.globalCompositeOperation = 'source-over';
+}
+
+function drawTokens() {
+  const el = $('#vtokens', st.m); if (!el || !st.board) return;
+  const { w, h } = mapSize(), s = cell();
+  el.innerHTML = st.tokens.map(t => { const d = Math.max(18, t.size * s); const mine = t.member_user === S.user.id;
+    return `<button class="vtok ${t.hidden ? 'hid' : ''} ${mine ? 'mine' : ''}" data-tok="${t.id}" style="left:${t.x * w - d / 2}px;top:${t.y * h - d / 2}px;width:${d}px;height:${d}px;background:${esc(t.color)};font-size:${Math.max(9, Math.min(16, d / 3))}px" title="${esc(t.label)}${t.hidden ? ' (hidden from players)' : ''}" aria-label="${esc(t.label)}">${esc(initials(t.label))}<span>${esc(t.label)}</span></button>`; }).join('');
+}
+const initials = n => String(n).split(/\s+/).map(x => x[0]).join('').slice(0, 3).toUpperCase();
+
+// ------------------------------------------------------------------ interaction
+function wireBoard() {
+  const board = $('#vboard', st.m);
+  const pos = e => { const r = board.getBoundingClientRect(); return { x: Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)), y: Math.max(0, Math.min(1, (e.clientY - r.top) / r.height)) }; };
+  board.onpointerdown = e => {
+    if (e.button !== 0) return;
+    const p = pos(e);
+    if (st.tool === 'ping' || e.altKey) { ping(p); return; }
+    const tokEl = e.target.closest('[data-tok]');
+    if (st.tool === 'move' && tokEl) {
+      const t = st.tokens.find(x => x.id === tokEl.dataset.tok);
+      if (!t || !(st.gm || t.member_user === S.user.id)) return;
+      e.preventDefault(); board.setPointerCapture(e.pointerId);
+      st.drag = { id: t.id, sent: 0, moved: false };
+      board.onpointermove = ev => { const q2 = pos(ev); t.x = q2.x; t.y = q2.y; st.drag.moved = true; drawTokens();
+        if (Date.now() - st.drag.sent > 120) { st.drag.sent = Date.now(); st.rt?.send({ type: 'broadcast', event: 'drag', payload: { id: t.id, x: t.x, y: t.y } }); } };
+      board.onpointerup = async () => { board.onpointermove = board.onpointerup = null; const moved = st.drag.moved; st.drag = null;
+        if (!moved) { if (st.gm) tokenDialog(t); return; }
+        const sn = snap(t); t.x = sn.x; t.y = sn.y; drawTokens();
+        try { if (st.gm) await q(sb.from('vtt_tokens').update({ x: t.x, y: t.y }).eq('id', t.id)); else await q(sb.rpc('vtt_move', { p_token: t.id, p_x: t.x, p_y: t.y })); } catch (x) { fail(x); reload(); } };
+      return;
+    }
+    if (st.gm && (st.tool === 'reveal' || st.tool === 'cover')) {
+      e.preventDefault(); board.setPointerCapture(e.pointerId);
+      const sel = $('#vsel', board); sel.hidden = false;
+      const a = p; let b = p;
+      const show = () => { const { w, h } = mapSize(); Object.assign(sel.style, { left: Math.min(a.x, b.x) * w + 'px', top: Math.min(a.y, b.y) * h + 'px', width: Math.abs(a.x - b.x) * w + 'px', height: Math.abs(a.y - b.y) * h + 'px' }); sel.className = st.tool; };
+      show();
+      board.onpointermove = ev => { b = pos(ev); show(); };
+      board.onpointerup = async () => { board.onpointermove = board.onpointerup = null; sel.hidden = true;
+        const r = { x: Math.min(a.x, b.x), y: Math.min(a.y, b.y), w: Math.abs(a.x - b.x), h: Math.abs(a.y - b.y) };
+        if (r.w < 0.005 || r.h < 0.005) return;
+        if (st.tool === 'cover') r.c = true;
+        const reveals = [...(st.board.reveals || []), r].slice(-300);
+        st.board.reveals = reveals; drawFog();
+        try { await q(sb.from('vtt_boards').update({ reveals, fog: true }).eq('id', st.board.id)); st.board.fog = true; } catch (x) { fail(x); } };
+    }
+  };
+}
+
+function snap(t) {
+  if (!st.board.grid) return t;
+  const { w, h } = mapSize(), s = cell(), half = (t.size % 2 === 1) ? s / 2 : 0;
+  const sx = Math.round((t.x * w - half) / s) * s + half, sy = Math.round((t.y * h - half) / s) * s + half;
+  return { x: Math.max(0, Math.min(1, sx / w)), y: Math.max(0, Math.min(1, sy / h)) };
+}
+
+function ping(p) {
+  const payload = { x: p.x, y: p.y, name: st.gm ? 'DM' : (S.me.char_name || S.profile?.display_name || ''), color: st.gm ? '#b7791f' : '#2b6cb0' };
+  showPing(payload); st.rt?.send({ type: 'broadcast', event: 'ping', payload });
+}
+function showPing({ x, y, name, color }) {
+  const board = $('#vboard', st?.m || document); if (!board || !st.board) return;
+  const { w, h } = mapSize();
+  const el = Object.assign(document.createElement('div'), { className: 'vping' });
+  el.style.left = x * w + 'px'; el.style.top = y * h + 'px'; el.style.setProperty('--c', /^#[0-9a-f]{6}$/i.test(color) ? color : '#b7791f');
+  el.innerHTML = `<i></i><span>${esc(String(name || '').slice(0, 40))}</span>`;
+  board.append(el); setTimeout(() => el.remove(), 2600);
+}
+
+// ------------------------------------------------------------------ player: handouts and spotlight
+async function spotlight(id) {
+  const h = (await q(sb.from('handouts').select('*').eq('id', id).maybeSingle()).catch(() => null));
+  if (!h) return;
+  const d = dialog(`<h2>${esc(h.title)}</h2>${h.file_path ? `<img data-file="${esc(h.file_path)}" alt="${esc(h.title)}" style="width:100%;max-height:60vh;object-fit:contain;border-radius:8px;background:var(--paper2)">` : ''}${h.body ? `<div class="prose" style="margin-top:8px">${fmt(h.body)}</div>` : ''}
+    <div class="row end" style="margin-top:10px"><a class="btn" href="${route('handouts', h.id)}" target="_blank" rel="noopener">Open in handouts</a><button class="primary" id="spclose">Close</button></div>`, { wide: true });
+  act($('#spclose', d), () => closeDialog());
+  hydrateFiles(d);
+}
+
+async function handoutDrawer() {
+  const rows = await q(sb.from('handouts').select('*').eq('campaign_id', S.camp.id).order('revealed_at', { ascending: false }));
+  const d = dialog(`<h2>Shared handouts</h2>${rows.length ? `<div class="cards">${rows.map(h => `<article class="card"><h3 style="margin:0 0 6px">${esc(h.title)}</h3>${h.file_path ? `<img data-file="${esc(h.file_path)}" alt="" style="width:100%;max-height:220px;object-fit:contain;border-radius:8px;background:var(--paper2)">` : ''}${h.body ? `<div class="prose note">${fmt(h.body.slice(0, 300))}</div>` : ''}<button class="small" data-open="${h.id}">View</button></article>`).join('')}</div>` : '<p class="muted">Nothing has been shared yet.</p>'}
+    <div class="row end"><button id="hdclose">Close</button></div>`, { wide: true });
+  act($('#hdclose', d), () => closeDialog());
+  $$('[data-open]', d).forEach(b => act(b, () => spotlight(b.dataset.open)));
+  hydrateFiles(d);
+}
+
+// ------------------------------------------------------------------ DM panels
+async function panel(tab) {
+  const el = $('#vpanel', st.m); if (!el) return;
+  try {
+    if (tab === 'boards') return boardsPanel(el);
+    if (tab === 'tokens') return tokensPanel(el);
+    if (tab === 'handouts') return handoutsPanel(el);
+    if (tab === 'party') return partyPanel(el);
+    if (tab === 'enc') return encPanel(el);
+  } catch (x) { fail(x); }
+}
+
+function boardsPanel(el) {
+  const onTable = st.state.board_id;
+  el.innerHTML = `<button class="primary small" id="nb" style="width:100%">➕ New board</button>
+    <ul class="list vtt-list">${st.boards.map(b => `<li class="${b.id === st.editId ? 'sel' : ''}"><a href="#" class="main" data-b="${b.id}">${esc(b.name)}${b.id === onTable ? ' <span class="tag ok">on the table</span>' : ''}</a></li>`).join('') || '<li class="muted">No boards yet.</li>'}</ul>
+    ${st.board ? `<div class="card" style="padding:10px"><h3 style="margin-top:0">${esc(st.board.name)}</h3>
+      ${st.board.id === onTable ? '<button class="small" id="offt" style="width:100%">Take off the table</button>' : '<button class="small primary" id="ont" style="width:100%">🎲 Put on the table</button>'}
+      <label class="fld"><span>Grid squares across (0 = no grid)</span><input type="number" id="bgrid" min="0" max="200" value="${st.board.grid}"></label>
+      <label class="check"><input type="checkbox" id="bfog" ${st.board.fog ? 'checked' : ''}> Fog of war (players see only revealed areas)</label>
+      <div class="row"><button class="small" id="fogall">Reveal all</button><button class="small" id="fognone">Hide all</button></div>
+      <div class="row" style="margin-top:6px"><button class="small" id="bedit">Rename or change map</button><button class="small danger" id="bdel">Delete</button></div>
+      <p class="note">Use ☀ Reveal and ☁ Hide above the map to drag areas open or closed. Alt-click (or 📍) pings a spot for everyone.</p></div>` : ''}`;
+  act($('#nb', el), () => boardDialog());
+  $$('[data-b]', el).forEach(a => a.onclick = async e => { e.preventDefault(); st.editId = a.dataset.b; await reload(); boardsPanel(el); });
+  if (!st.board) return;
+  const b = st.board;
+  act($('#ont', el), async () => { await q(sb.from('vtt_state').upsert({ campaign_id: S.camp.id, board_id: b.id, updated_at: new Date().toISOString() })); toast('Players now see this board.'); await reload(); boardsPanel(el); });
+  act($('#offt', el), async () => { await q(sb.from('vtt_state').upsert({ campaign_id: S.camp.id, board_id: null, updated_at: new Date().toISOString() })); sync(); await reload(); boardsPanel(el); });
+  $('#bgrid', el).onchange = async e => { const g = Math.max(0, Math.min(200, Math.floor(+e.target.value || 0))); await q(sb.from('vtt_boards').update({ grid: g }).eq('id', b.id)).catch(fail); b.grid = g; layout(); };
+  $('#bfog', el).onchange = async e => { b.fog = e.target.checked; drawFog(); await q(sb.from('vtt_boards').update({ fog: b.fog }).eq('id', b.id)).catch(fail); };
+  act($('#fogall', el), async () => { b.reveals = [{ x: 0, y: 0, w: 1, h: 1 }]; drawFog(); await q(sb.from('vtt_boards').update({ reveals: b.reveals }).eq('id', b.id)); });
+  act($('#fognone', el), async () => { b.reveals = []; b.fog = true; drawFog(); await q(sb.from('vtt_boards').update({ reveals: [], fog: true }).eq('id', b.id)); boardsPanel(el); });
+  act($('#bedit', el), () => boardDialog(b));
+  act($('#bdel', el), async () => { if (!await confirmBox(`Delete the board "${esc(b.name)}" and its tokens?`, 'Delete', true)) return; await q(sb.from('vtt_boards').delete().eq('id', b.id)); st.editId = null; await reload(); boardsPanel(el); });
+}
+
+async function bookMaps() {
+  const list = await q(sb.rpc('library_adventures')).catch(() => []);
+  const out = [];
+  for (const a of list) {
+    const r = (await q(sb.from('library_adventure').select('content').eq('doc', a.doc).is('parent', null).limit(1)))[0];
+    for (const h of r?.content?.handouts || []) if (h.kind === 'map' && !out.some(o => o.path === 'lib:' + h.library_path)) out.push({ path: 'lib:' + h.library_path, title: h.title, from: a.title });
+  }
+  return out;
+}
+
+async function boardDialog(b) {
+  const [maps, hand] = await Promise.all([bookMaps(), q(sb.from('handouts').select('id,title,file_path,kind').eq('campaign_id', S.camp.id).not('file_path', 'is', null))]);
+  const imgs = hand.filter(h => !/\.pdf$/i.test(h.file_path));
+  const d = dialog(`<form id="bf"><h2>${b ? 'Edit board' : 'New board'}</h2>
+    <label class="fld"><span>Name</span><input name="name" required maxlength="120" value="${esc(b?.name || '')}" placeholder="Bellhaven harbor"></label>
+    <fieldset style="border:1px solid var(--line);border-radius:8px"><legend>Map</legend>
+     ${maps.length ? `<label class="check"><input type="radio" name="src" value="book" ${!b ? 'checked' : ''}> A player map from the book</label><select name="book" aria-label="Book map">${maps.map(x => `<option value="${esc(x.path)}" ${b?.map_path === x.path ? 'selected' : ''}>${esc(x.title)}</option>`).join('')}</select>` : '<p class="note">Install an adventure to pick its player maps here.</p>'}
+     ${imgs.length ? `<label class="check"><input type="radio" name="src" value="handout"> A picture from your handouts</label><select name="handout" aria-label="Handout">${imgs.map(h => `<option value="${esc(h.file_path)}">${esc(h.title)}</option>`).join('')}</select>` : ''}
+     <label class="check"><input type="radio" name="src" value="upload" ${!maps.length && !b ? 'checked' : ''}> Upload a picture</label><input type="file" name="file" accept="image/*">
+     ${b ? '<label class="check"><input type="radio" name="src" value="keep" checked> Keep the current map</label>' : ''}
+    </fieldset>
+    ${b ? '' : `<div class="grid2"><label class="fld"><span>Grid squares across (0 = none)</span><input type="number" name="grid" min="0" max="200" value="0"></label><label class="check" style="align-self:end"><input type="checkbox" name="fog" checked> Start covered by fog</label></div>`}
+    <p class="note">Use player maps or pictures players may see in full. Fog hides areas on screen, so keep secret GM maps off the table.</p>
+    <div class="row end"><button type="button" id="bcancel">Cancel</button><button class="primary">Save</button></div></form>`, { wide: true });
+  act($('#bcancel', d), () => closeDialog());
+  $('#bf', d).onsubmit = async e => {
+    e.preventDefault(); const f = e.target; const src = f.src?.value || 'upload';
+    try {
+      let path = b?.map_path || null;
+      if (src === 'book') path = f.book.value;
+      else if (src === 'handout') path = f.handout.value;
+      else if (src === 'upload') { const file = f.file.files[0]; if (!file) throw new Error('Choose a picture to upload.'); path = await uploadFile(file, 'gm'); }
+      const row = { name: f.name.value.trim(), map_path: path };
+      if (b) await q(sb.from('vtt_boards').update(row).eq('id', b.id));
+      else { const nb = await q(sb.from('vtt_boards').insert({ ...row, campaign_id: S.camp.id, grid: Math.max(0, Math.min(200, +f.grid.value || 0)), fog: f.fog.checked, reveals: [] }).select().single()); st.editId = nb.id; }
+      closeDialog(); await reload(); panel('boards');
+    } catch (x) { fail(x); }
+  };
+}
+
+function tokensPanel(el) {
+  if (!st.board) { el.innerHTML = '<p class="muted">Create or pick a board first.</p>'; return; }
+  const players = S.party.filter(p => p.role === 'player' && p.status === 'active');
+  el.innerHTML = `<div class="row"><button class="small primary" id="tparty">👥 Add the party</button><button class="small" id="tnew">➕ Token</button></div>
+    <ul class="list vtt-list">${st.tokens.map(t => `<li><span class="vdot" style="background:${esc(t.color)}"></span><a href="#" class="main" data-t="${t.id}">${esc(t.label)}</a>${t.hidden ? '<span class="tag gm">hidden</span>' : ''}<button class="small" data-vis="${t.id}" title="${t.hidden ? 'Show to players' : 'Hide from players'}">${t.hidden ? '👁 Show' : '🙈 Hide'}</button></li>`).join('') || '<li class="muted">No tokens on this board.</li>'}</ul>
+    <p class="note">Drag tokens on the map. Click one to edit it. Players can move only their own.</p>`;
+  act($('#tparty', el), async () => {
+    const have = new Set(st.tokens.map(t => t.member_user).filter(Boolean));
+    const rows = players.filter(p => !have.has(p.user_id)).map((p, i) => ({ board_id: st.board.id, campaign_id: S.camp.id, label: (p.char_name || p.display_name || 'Sailor').slice(0, 60), kind: 'pc', member_user: p.user_id, color: COLORS.pc, x: Math.min(0.95, 0.08 + i * 0.06), y: 0.92, size: 1, hidden: false }));
+    if (!rows.length) { toast('The whole party already has tokens here.'); return; }
+    await q(sb.from('vtt_tokens').insert(rows, { defaultToNull: false })); await reload(); tokensPanel(el);
+  });
+  act($('#tnew', el), () => tokenDialog(null));
+  $$('[data-t]', el).forEach(a => a.onclick = e => { e.preventDefault(); tokenDialog(st.tokens.find(t => t.id === a.dataset.t)); });
+  $$('[data-vis]', el).forEach(b => act(b, async () => { const t = st.tokens.find(x => x.id === b.dataset.vis); await q(sb.from('vtt_tokens').update({ hidden: !t.hidden }).eq('id', t.id)); sync(); await reload(); tokensPanel(el); }));
+}
+
+function tokenDialog(t, preset = {}) {
+  const v = t || { label: '', kind: 'monster', color: COLORS.monster, size: 1, hidden: true, ...preset };
+  const d = dialog(`<form id="tf"><h2>${t ? 'Edit token' : 'New token'}</h2>
+    <div class="grid2"><label class="fld"><span>Label</span><input name="label" required maxlength="60" value="${esc(v.label)}"></label>
+    <label class="fld"><span>Kind</span><select name="kind">${['pc', 'npc', 'monster', 'marker'].map(k => `<option value="${k}" ${v.kind === k ? 'selected' : ''}>${{ pc: 'Player character', npc: 'NPC', monster: 'Monster', marker: 'Marker' }[k]}</option>`).join('')}</select></label>
+    <label class="fld"><span>Colour</span><input type="color" name="color" value="${esc(v.color)}"></label>
+    <label class="fld"><span>Size in squares</span><input type="number" name="size" min="0.25" max="10" step="0.25" value="${v.size}"></label></div>
+    <label class="fld"><span>Belongs to (can move it)</span><select name="member"><option value="">Only the DM</option>${S.party.filter(p => p.role === 'player' && p.status === 'active').map(p => `<option value="${p.user_id}" ${v.member_user === p.user_id ? 'selected' : ''}>${esc(p.char_name || p.display_name)}</option>`).join('')}</select></label>
+    <label class="check"><input type="checkbox" name="hidden" ${v.hidden ? 'checked' : ''}> Hidden from players</label>
+    <div class="row end">${t ? '<button type="button" class="danger" id="tdel">Remove</button><span class="spacer"></span>' : ''}<button type="button" id="tcancel">Cancel</button><button class="primary">Save</button></div></form>`);
+  act($('#tcancel', d), () => closeDialog());
+  $('[name=kind]', d).onchange = e => { if (!t) $('[name=color]', d).value = COLORS[e.target.value]; };
+  $('#tf', d).onsubmit = async e => {
+    e.preventDefault(); const f = e.target;
+    const row = { label: f.label.value.trim(), kind: f.kind.value, color: f.color.value, size: Math.max(0.25, Math.min(10, +f.size.value || 1)), member_user: f.member.value || null, hidden: f.hidden.checked };
+    try {
+      if (t) { await q(sb.from('vtt_tokens').update(row).eq('id', t.id)); sync(); }
+      else await q(sb.from('vtt_tokens').insert({ ...row, board_id: st.board.id, campaign_id: S.camp.id, x: preset.x ?? 0.5, y: preset.y ?? 0.5 }));
+      closeDialog(); await reload(); panel(current());
+    } catch (x) { fail(x); }
+  };
+  act($('#tdel', d), async () => { await q(sb.from('vtt_tokens').delete().eq('id', t.id)); sync(); closeDialog(); await reload(); panel(current()); });
+}
+
+async function handoutsPanel(el) {
+  const rows = await q(sb.from('handouts').select('id,title,kind,audience,file_path').eq('campaign_id', S.camp.id).order('title'));
+  const showing = st.state.spotlight;
+  el.innerHTML = `<input type="search" id="hfind" placeholder="Find a handout…" aria-label="Find a handout">
+    ${showing ? '<button class="small" id="hstop" style="width:100%;margin-top:6px">Stop showing</button>' : ''}
+    <ul class="list vtt-list">${rows.map(h => `<li data-name="${esc(h.title.toLowerCase())}"><span class="main">${esc(h.title)} ${h.audience === 'gm' ? '<span class="tag gm">GM only</span>' : '<span class="tag ok">shared</span>'}</span><button class="small ${h.id === showing ? 'primary' : ''}" data-show="${h.id}">${h.id === showing ? 'Showing' : '🖥 Show'}</button></li>`).join('') || '<li class="muted">No handouts yet. Load them from the book on the Handouts page.</li>'}</ul>
+    <p class="note">🖥 Show pops the handout up on every player's screen and shares it with the party.</p>`;
+  $('#hfind', el).oninput = e => { const v = e.target.value.toLowerCase(); $$('[data-name]', el).forEach(li => li.hidden = !!v && !li.dataset.name.includes(v)); };
+  $$('[data-show]', el).forEach(b => act(b, async () => { await q(sb.rpc('vtt_spotlight', { p_campaign: S.camp.id, p_handout: b.dataset.show })); toast('Showing it to the table.'); await reload(); handoutsPanel(el); }));
+  act($('#hstop', el), async () => { await q(sb.rpc('vtt_spotlight', { p_campaign: S.camp.id, p_handout: null })); await reload(); handoutsPanel(el); });
+}
+
+async function partyPanel(el) {
+  const { drawMini } = await import('./live.js');
+  await drawMini(el);
+}
+
+async function encPanel(el) {
+  const { drawEnc } = await import('./live.js');
+  const box = document.createElement('div'); el.innerHTML = ''; el.append(box);
+  await drawEnc(box);
+  const active = (await q(sb.from('encounters').select('id,name').eq('campaign_id', S.camp.id).eq('status', 'active').limit(1)))[0];
+  if (active && st.board) {
+    const b = Object.assign(document.createElement('button'), { className: 'small', textContent: '♟ Put this fight\'s foes on the board' });
+    b.style.marginTop = '8px'; el.append(b);
+    act(b, async () => {
+      const cs = await q(sb.from('combatants').select('name,public_name,kind,hidden').eq('encounter_id', active.id));
+      const have = new Set(st.tokens.map(t => t.label));
+      const rows = cs.filter(c => c.kind !== 'pc' && !have.has((c.public_name || c.name).slice(0, 60))).map((c, i) => ({ board_id: st.board.id, campaign_id: S.camp.id, label: (c.public_name || c.name).slice(0, 60), kind: c.kind === 'ally' ? 'npc' : (c.kind === 'npc' ? 'npc' : 'monster'), color: c.kind === 'ally' ? COLORS.npc : COLORS.monster, x: Math.min(0.95, 0.1 + (i % 12) * 0.07), y: 0.1 + Math.floor(i / 12) * 0.07, size: 1, hidden: true, member_user: null }));
+      if (!rows.length) { toast('Those foes are already on the board.'); return; }
+      await q(sb.from('vtt_tokens').insert(rows, { defaultToNull: false })); toast(`Added ${rows.length} tokens, hidden until you show them.`); await reload();
+    });
+  }
+}

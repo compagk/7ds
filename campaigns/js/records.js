@@ -34,6 +34,29 @@ export async function loadBookCodex(doc) {
   return rows.length;
 }
 
+// Book handouts reference library images ('lib:' paths); they start GM-only like any handout.
+export async function loadBookHandouts(doc) {
+  const root = (await q(sb.from('library_adventure').select('content').eq('doc', doc).is('parent', null).limit(1)))[0];
+  const list = root?.content?.handouts || [];
+  if (!list.length) return 0;
+  const have = new Set((await q(sb.from('handouts').select('file_path').eq('campaign_id', S.camp.id))).map(h => h.file_path));
+  const rows = list.filter(h => !have.has('lib:' + h.library_path)).map(h => ({ campaign_id: S.camp.id, kind: h.kind === 'map' ? 'map' : 'image', title: h.title.slice(0, 160),
+    body: `${h.group || 'Handout'} · Adventure Book, page ${h.page}`, file_path: 'lib:' + h.library_path, audience: 'gm', audience_users: [] }));
+  for (let i = 0; i < rows.length; i += 50) await q(sb.from('handouts').insert(rows.slice(i, i + 50), { defaultToNull: false }));
+  return rows.length;
+}
+
+export async function bookHandoutsDialog(done) {
+  const list = await q(sb.rpc('library_adventures')).catch(() => []);
+  const avail = [];
+  for (const a of list) { const r = (await q(sb.from('library_adventure').select('content').eq('doc', a.doc).is('parent', null).limit(1)))[0]; if (r?.content?.handouts?.length) avail.push({ ...a, n: r.content.handouts.length }); }
+  const d = dialog(`<h2>Handouts from a published adventure</h2>${avail.length ? `<p>Adds the adventure's player handouts, portraits and player maps. They stay <b>GM only</b> until you reveal or show them. Ones you already have are skipped.</p>
+    <ul class="list">${avail.map(a => `<li><div class="main"><div class="t">${esc(a.title)}</div><div class="note">${a.n} handouts and maps</div></div><button class="primary small" data-hx="${esc(a.doc)}">Load</button></li>`).join('')}</ul>`
+    : '<p>No installed adventure includes handouts yet. An administrator installs them from the Administration page.</p>'}<div class="row end"><button id="hxclose">Close</button></div>`, { wide: true });
+  act($('#hxclose', d), () => closeDialog());
+  $$('[data-hx]', d).forEach(b => act(b, async () => { const n = await loadBookHandouts(b.dataset.hx); closeDialog(); toast(n ? `Added ${n} handouts and maps. They are GM only until you reveal them.` : 'Every handout from that adventure is already here.'); done?.(); }));
+}
+
 async function bookCodexDialog(done) {
   const list = await q(sb.rpc('library_adventures')).catch(() => []);
   const withCodex = [];
@@ -161,16 +184,18 @@ function journalDialog(r, done) {
 export async function handoutsPage(m, focus) {
   const gm = isGM();
   const rows = await q(sb.from('handouts').select('*').eq('campaign_id', S.camp.id).order('created_at', { ascending: false }));
-  m.innerHTML = `<div class="pagehead"><div><h1>${gm ? 'Handouts & maps' : 'Shared handouts'}</h1><p>${gm ? 'Upload letters, maps and pictures. Players only see what you reveal, and the files themselves stay locked until then.' : 'Letters, maps and pictures your Dungeon Master has shared.'}</p></div>${gm ? '<button class="primary" id="nh">➕ New handout</button>' : ''}</div>
+  m.innerHTML = `<div class="pagehead"><div><h1>${gm ? 'Handouts & maps' : 'Shared handouts'}</h1><p>${gm ? 'Upload letters, maps and pictures. Players only see what you reveal, and the files themselves stay locked until then.' : 'Letters, maps and pictures your Dungeon Master has shared.'}</p></div>${gm ? '<div class="row"><button id="hbook">📚 Load from the book</button><button class="primary" id="nh">➕ New handout</button></div>' : ''}</div>
    ${rows.length ? `<div class="cards">${rows.map(h => `<article class="card" id="h-${h.id}" ${h.id === focus ? 'style="border-color:var(--brass);border-width:2px"' : ''}><div class="row"><h3 style="margin:0">${esc(h.title)}</h3><span class="tag">${h.kind}</span>${gm ? audTag(h) : ''}</div>
      ${h.file_path ? (/\.pdf$/i.test(h.file_path) ? `<p><a class="btn" data-file="${esc(h.file_path)}" target="_blank" rel="noopener">📄 Open PDF</a></p>` : `<a data-file="${esc(h.file_path)}" target="_blank" rel="noopener"><img data-file="${esc(h.file_path)}" alt="${esc(h.title)}" style="width:100%;max-height:420px;object-fit:contain;border-radius:8px;margin-top:8px;background:var(--paper2)"></a>`) : ''}
      ${h.body ? `<div class="prose" style="margin-top:8px">${fmt(h.body)}</div>` : ''}${h.revealed_at ? `<p class="note">Shared ${esc(ago(h.revealed_at))}</p>` : ''}
-     ${gm ? `<div class="row" style="margin-top:8px"><button class="small" data-he="${h.id}">Edit</button>${h.audience !== 'party' ? `<button class="small primary" data-hr="${h.id}">Reveal to party</button>` : `<button class="small" data-hh="${h.id}">Hide again</button>`}</div>` : ''}</article>`).join('')}</div>`
+     ${gm ? `<div class="row" style="margin-top:8px"><button class="small" data-he="${h.id}">Edit</button>${h.audience !== 'party' ? `<button class="small primary" data-hr="${h.id}">Reveal to party</button>` : `<button class="small" data-hh="${h.id}">Hide again</button>`}<button class="small" data-hs="${h.id}" title="Pops it up on every player's screen">🖥 Show to the table</button></div>` : ''}</article>`).join('')}</div>`
      : `<div class="empty">${gm ? 'No handouts yet.' : 'Nothing has been shared with you yet.'}</div>`}`;
   await hydrateFiles(m);
   if (focus) $('#h-' + focus, m)?.scrollIntoView({ behavior: 'smooth' });
   if (!gm) { on('handouts', () => handoutsPage(m, focus)); return; }
   act($('#nh', m), () => handoutDialog(null, () => handoutsPage(m)));
+  act($('#hbook', m), () => bookHandoutsDialog(() => handoutsPage(m)));
+  $$('[data-hs]', m).forEach(b => act(b, async () => { await q(sb.rpc('vtt_spotlight', { p_campaign: S.camp.id, p_handout: b.dataset.hs })); toast('Showing it to everyone at the table.'); handoutsPage(m); }));
   $$('[data-he]', m).forEach(b => act(b, () => handoutDialog(rows.find(r => r.id === b.dataset.he), () => handoutsPage(m))));
   $$('[data-hr]', m).forEach(b => act(b, async () => { await q(sb.rpc('reveal_handout', { p_handout: b.dataset.hr, p_audience: 'party', p_users: [], p_announce: true })); toast('Revealed and announced in General.'); handoutsPage(m); }));
   $$('[data-hh]', m).forEach(b => act(b, async () => { await q(sb.rpc('reveal_handout', { p_handout: b.dataset.hh, p_audience: 'gm', p_users: [], p_announce: false })); handoutsPage(m); }));
@@ -197,7 +222,7 @@ export function handoutDialog(h, done, preset = {}) {
       closeDialog(); toast('Handout saved.'); done?.(saved);
     } catch (x) { fail(x); }
   };
-  act($('#hdel', d), async () => { if (!await confirmBox('Delete this handout?', 'Delete', true)) return; await q(sb.from('handouts').delete().eq('id', h.id)); if (h.file_path) await sb.storage.from('files').remove([h.file_path]); closeDialog(); done?.(); });
+  act($('#hdel', d), async () => { if (!await confirmBox('Delete this handout?', 'Delete', true)) return; await q(sb.from('handouts').delete().eq('id', h.id)); if (h.file_path && !h.file_path.startsWith('lib:')) await sb.storage.from('files').remove([h.file_path]); closeDialog(); done?.(); });
 }
 
 // ---------------------------------------------------------------- sessions and calendar
