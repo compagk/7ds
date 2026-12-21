@@ -118,6 +118,14 @@ await step('the DM shows the hidden token, then hides it again', async () => {
   await gm.locator('[data-vis]').last().click();
   await mara.waitForSelector('.vtok[aria-label="Sea wolf"]', { state: 'detached', timeout: 8000 });
 });
+await step('the DM previews the map as players see it', async () => {
+  await gm.click('#vprev'); await gm.waitForSelector('text=Preview: exactly what players see');
+  if (await gm.locator('.vtok[aria-label="Sea wolf"]').count()) throw new Error('hidden token shown in preview');
+  const a = await gm.evaluate(() => { const c = document.querySelector('#vfog'); return c.getContext('2d').getImageData(Math.floor(c.width * .9), Math.floor(c.height * .9), 1, 1).data[3]; });
+  if (a !== 255) throw new Error('fog not opaque in preview: ' + a);
+  await shot(gm, 'vtt-06-gm-preview');
+  await gm.click('#vprev'); await gm.waitForSelector('.vtok.hid[aria-label="Sea wolf"]');
+});
 await step('a ping shows on everyone\'s map', async () => {
   await nico.click('[data-tool=ping]'); const b = await nico.locator('#vboard').boundingBox(); await nico.mouse.click(b.x + b.width * .5, b.y + b.height * .5);
   await gm.waitForSelector('.vping', { state: 'attached', timeout: 5000 });
