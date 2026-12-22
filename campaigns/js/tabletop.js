@@ -519,10 +519,60 @@ async function panel(tab) {
   } catch (x) { fail(x); }
 }
 
+// ------------------------------------------------------------------ folders
+// Long lists in the side panel are grouped into folders that open and close, so the DM is not
+// scrolling past everything. Which folders are open is remembered in this browser.
+const FOLD_KEY = '7ds-vtt-folders';
+const foldState = () => { try { return JSON.parse(localStorage.getItem(FOLD_KEY)) || {}; } catch { return {}; } };
+// Models and scenery: "Building - Tavern" goes in the folder "Building". Rename one to move it.
+const modelFolder = n => (/^(.{1,40}?) - ./.exec(n || '')?.[1].trim()) || 'Scenery';
+// Boards: "Folder - Name" like models, else the letters of a book map's code ("T02 · Harbor" → "T maps").
+const boardFolder = b => { const m = /^(.{1,40}?) - ./.exec(b.name); if (m) return m[1].trim(); const c = /^([A-Z]+)(?:-[A-Z]+)*-?\d/.exec(b.name); return c ? `${/^MAP-/.test(b.name) ? b.name.split(/-\d/)[0] : c[1]} maps` : 'Boards'; };
+// Handouts: the group a book handout came from ("Player maps · Adventure Book, page 203").
+const handoutFolder = h => (/^(.{1,40}?) · Adventure Book, page \d+/.exec(h.body || '')?.[1]) || 'Your handouts';
+const TOKEN_FOLDERS = { pc: 'Party', npc: 'NPCs', monster: 'Monsters', marker: 'Markers' };
+
+// items → <details> folders. li(x) draws one row; `open(x)` marks a row whose folder starts open
+// (the one being edited). Short lists start with their folders open. A single folder is drawn as a plain list.
+function folderList(kind, items, folderOf, li, { empty = 'Nothing here yet.', sort = false, open = () => false } = {}) {
+  if (!items.length) return `<ul class="list vtt-list"><li class="muted">${empty}</li></ul>`;
+  const groups = new Map();
+  for (const x of items) { const f = folderOf(x); if (!groups.has(f)) groups.set(f, []); groups.get(f).push(x); }
+  if (groups.size === 1) return `<ul class="list vtt-list">${items.map(li).join('')}</ul>`;
+  let names = [...groups.keys()];
+  if (sort) names = names.sort((a, b) => a.localeCompare(b));
+  const saved = foldState();
+  return `<div class="vfolds" data-fkind="${kind}">${names.map(f => {
+    const rows = groups.get(f), key = `${kind}:${f}`;
+    return `<details class="vfold" data-fold="${esc(key)}" data-small="${items.length <= 12 ? 1 : 0}" ${rows.some(open) || (key in saved ? saved[key] : items.length <= 12) ? 'open' : ''}><summary>📁 ${esc(f)} <span class="note">${rows.length}</span></summary><ul class="list vtt-list">${rows.map(li).join('')}</ul></details>`;
+  }).join('')}</div>`;
+}
+// Remembers folders as they are opened and closed, and wires a search box (if any) that looks
+// through every folder and opens the ones with matches.
+function wireFolders(el, find) {
+  $$('.vfold', el).forEach(d => d.addEventListener('toggle', () => {
+    if (el.dataset.finding) return;
+    const s = foldState(); s[d.dataset.fold] = d.open ? 1 : 0;
+    localStorage.setItem(FOLD_KEY, JSON.stringify(s));
+  }));
+  if (!find) return;
+  find.oninput = () => {
+    const v = find.value.trim().toLowerCase(), saved = foldState();
+    el.dataset.finding = '1';
+    $$('[data-name]', el).forEach(li => li.hidden = !!v && !li.dataset.name.includes(v));
+    $$('.vfold', el).forEach(d => {
+      const hits = $$('[data-name]', d).filter(li => !li.hidden).length;
+      d.hidden = !!v && !hits; d.open = v ? hits > 0 : (d.dataset.fold in saved ? !!saved[d.dataset.fold] : d.dataset.small === '1') || !!$('li.sel', d);
+    });
+    setTimeout(() => delete el.dataset.finding);
+  };
+}
+
 function boardsPanel(el) {
   const onTable = st.state.board_id;
   el.innerHTML = `<button class="primary small" id="nb" style="width:100%">➕ New board</button>
-    <ul class="list vtt-list">${st.boards.map(b => `<li class="${b.id === st.editId ? 'sel' : ''}"><a href="#" class="main" data-b="${b.id}">${esc(b.name)}${b.id === onTable ? ' <span class="tag ok">on the table</span>' : ''}</a></li>`).join('') || '<li class="muted">No boards yet.</li>'}</ul>
+    ${st.boards.length > 8 ? '<input type="search" id="bfind" placeholder="Find a board…" aria-label="Find a board" style="margin-top:6px">' : ''}
+    ${folderList('boards', st.boards, boardFolder, b => `<li class="${b.id === st.editId ? 'sel' : ''}" data-name="${esc(b.name.toLowerCase())}"><a href="#" class="main" data-b="${b.id}">${esc(b.name)}${b.id === onTable ? ' <span class="tag ok">on the table</span>' : ''}</a></li>`, { empty: 'No boards yet.', open: b => b.id === st.editId || b.id === onTable })}
     ${st.board ? `<div class="card" style="padding:10px"><h3 style="margin-top:0">${esc(st.board.name)}</h3>
       ${st.board.id === onTable ? '<button class="small" id="offt" style="width:100%">Take off the table</button>' : '<button class="small primary" id="ont" style="width:100%">🎲 Put on the table</button>'}
       <label class="fld"><span>Grid squares across (0 = no grid)</span><input type="number" id="bgrid" min="0" max="200" value="${st.board.grid}"></label>
@@ -533,6 +583,7 @@ function boardsPanel(el) {
       <div class="row" style="margin-top:6px"><button class="small" id="bedit">Rename or change map</button><button class="small danger" id="bdel">Delete</button></div>
       <p class="note">Use ☀ Reveal and ☁ Hide above the map to open or close areas: drag a ▭ Box, or pick 🖌 Brush to paint like an eraser (Reveal) or paint fog back on (Hide). Alt-click (or 📍) pings a spot for everyone.</p></div>` : ''}`;
   act($('#nb', el), () => boardDialog());
+  wireFolders(el, $('#bfind', el));
   $$('[data-b]', el).forEach(a => a.onclick = async e => { e.preventDefault(); st.editId = a.dataset.b; st.gmWhole = false; await reload(); boardsPanel(el); });
   if (!st.board) return;
   const b = st.board;
@@ -592,7 +643,7 @@ function tokensPanel(el) {
   if (!st.board) { el.innerHTML = '<p class="muted">Create or pick a board first.</p>'; return; }
   const players = S.party.filter(p => p.role === 'player' && p.status === 'active');
   el.innerHTML = `<div class="row"><button class="small primary" id="tparty">👥 Add the party</button><button class="small" id="tnew">➕ Token</button></div>
-    <ul class="list vtt-list">${st.tokens.map(t => `<li><span class="vdot" style="background:${esc(t.color)}"></span><a href="#" class="main" data-t="${t.id}">${esc(t.label)}</a>${t.hidden ? '<span class="tag gm">hidden</span>' : ''}<button class="small" data-vis="${t.id}" title="${t.hidden ? 'Show to players' : 'Hide from players'}">${t.hidden ? '👁 Show' : '🙈 Hide'}</button></li>`).join('') || '<li class="muted">No tokens on this board.</li>'}</ul>
+    ${folderList('tokens', [...st.tokens].sort((a, b) => Object.keys(TOKEN_FOLDERS).indexOf(a.kind) - Object.keys(TOKEN_FOLDERS).indexOf(b.kind)), t => TOKEN_FOLDERS[t.kind] || 'Other', t => `<li><span class="vdot" style="background:${esc(t.color)}"></span><a href="#" class="main" data-t="${t.id}">${esc(t.label)}</a>${t.hidden ? '<span class="tag gm">hidden</span>' : ''}<button class="small" data-vis="${t.id}" title="${t.hidden ? 'Show to players' : 'Hide from players'}">${t.hidden ? '👁 Show' : '🙈 Hide'}</button></li>`, { empty: 'No tokens on this board.' })}
     <p class="note">Drag tokens on the map. Click one to edit it. Players can move only their own.</p>`;
   act($('#tparty', el), async () => {
     const have = new Set(st.tokens.map(t => t.member_user).filter(Boolean));
@@ -600,6 +651,7 @@ function tokensPanel(el) {
     if (!rows.length) { toast('The whole party already has tokens here.'); return; }
     await q(sb.from('vtt_tokens').insert(rows, { defaultToNull: false })); await reload(); tokensPanel(el);
   });
+  wireFolders(el);
   act($('#tnew', el), () => tokenDialog(null));
   $$('[data-t]', el).forEach(a => a.onclick = e => { e.preventDefault(); tokenDialog(st.tokens.find(t => t.id === a.dataset.t)); });
   $$('[data-vis]', el).forEach(b => act(b, async () => { const t = st.tokens.find(x => x.id === b.dataset.vis); await q(sb.from('vtt_tokens').update({ hidden: !t.hidden }).eq('id', t.id)); sync(); await reload(); tokensPanel(el); }));
@@ -664,21 +716,36 @@ async function uploadModels(files, name) {
   if (many && skips.length) toast(`${skips.length} not uploaded. See the list in the 3D tab.`, { err: true });
   if (st === my) { await reload().catch(fail); if (current() === 'models') panel('models'); }
 }
+// Models built to scale (metres) land at their real size: one 5 ft square is 1.524 m, and the size
+// of a piece is its longest side seen from above. Anything odd (no size, or tiny or huge) starts at 4.
+const SQUARE_M = 1.524;
+async function naturalSize(m) {
+  try {
+    const T = await import('../../vendor/three-3d.js');
+    const url = m && await fileUrl(m.path); if (!url) return 4;
+    const gltf = await new T.GLTFLoader().loadAsync(url);
+    const s = new T.Box3().setFromObject(gltf.scene).getSize(new T.Vector3());
+    const sq = Math.max(s.x, s.z) / SQUARE_M;
+    return sq >= 0.3 && sq <= 60 ? Math.round(sq * 10) / 10 : 4;
+  } catch (x) { console.warn('Could not size the model:', x?.message); return 4; }
+}
 function modelsPanel(el) {
   const name = id => st.models.find(x => x.id === id)?.name || 'Model';
   const sel = st.props.find(p => p.id === st.selProp);
   const up = st.uploading;
-  el.innerHTML = `<form id="mup" class="card" style="padding:10px"><b>Add 3D models</b>
+  el.innerHTML = `<details class="vfold" id="mupbox" ${!st.models.length || up || st.mupOpen ? 'open' : ''}><summary>⬆ Add 3D models</summary><form id="mup" style="padding:0 10px 10px">
       <label class="fld"><span>Files (.glb, up to 20 MB each; pick as many as you like)</span><input type="file" name="file" accept=".glb,model/gltf-binary" multiple required ${up ? 'disabled' : ''}></label>
       <label class="fld" id="mname"><span>Name</span><input name="name" maxlength="120" placeholder="Watchtower" ${up ? 'disabled' : ''}></label>
       <p class="note" id="mmany" style="margin:6px 0;display:none"></p>
       <button class="primary small" style="width:100%" ${up ? 'disabled' : ''}>${up ? esc(up) : '⬆ Upload'}</button>
-      <p class="note" style="margin:6px 0 0">Make or download models in tools like Blender and export them as .glb. Players can load a model only while it is on the table and not hidden.</p></form>
+      <p class="note" style="margin:6px 0 0">Make or download models in tools like Blender and export them as .glb. Players can load a model only while it is on the table and not hidden.</p></form></details>
     ${st.uploadSkips?.length ? `<div class="card" id="mskips" style="padding:10px"><b>Not uploaded (${st.uploadSkips.length})</b><ul style="margin:6px 0;padding-left:18px">${st.uploadSkips.map(x => `<li><b>${esc(x.name)}</b>: ${esc(x.why)}</li>`).join('')}</ul><button class="small" id="mskipsx">OK</button></div>` : ''}
-    <h4 style="margin:10px 0 4px">Your models</h4>
-    <ul class="list vtt-list">${st.models.map(x => `<li><span class="main">${esc(x.name)} <span class="note">${(x.bytes / 1048576).toFixed(1)} MB</span></span>${st.board ? `<button class="small" data-place="${x.id}" title="Put it on this board as scenery">➕ Place</button>` : ''}<button class="small danger" data-mdel="${x.id}" aria-label="Delete ${esc(x.name)}">🗑</button></li>`).join('') || '<li class="muted">No models yet.</li>'}</ul>
+    <h4 style="margin:10px 0 4px">Your models <span class="note">${st.models.length || ''}</span></h4>
+    ${st.models.length > 8 ? '<input type="search" id="mfind" placeholder="Find a model…" aria-label="Find a model">' : ''}
+    ${folderList('models', [...st.models].sort((a, b) => a.name.localeCompare(b.name)), x => modelFolder(x.name), x => `<li data-name="${esc(x.name.toLowerCase())}"><span class="main">${esc(x.name.replace(/^.{1,40}? - (?=.)/, ''))} <span class="note">${(x.bytes / 1048576).toFixed(1)} MB</span></span>${st.board ? `<button class="small" data-place="${x.id}" title="Put it on this board as scenery">➕ Place</button>` : ''}<button class="small" data-mren="${x.id}" aria-label="Rename ${esc(x.name)}" title="Rename. Name it &quot;Folder - Name&quot; to put it in a folder.">✏️</button><button class="small danger" data-mdel="${x.id}" aria-label="Delete ${esc(x.name)}">🗑</button></li>`, { empty: 'No models yet.', sort: true })}
+    <p class="note" style="margin:4px 0">A model named "Building - Tavern" goes in the folder Building. Use ✏️ to rename or move one.</p>
     ${st.board ? `<h4 style="margin:10px 0 4px">Scenery on this board</h4>
-    <ul class="list vtt-list">${st.props.map(p => `<li class="${p.id === st.selProp ? 'sel' : ''}"><a href="#" class="main" data-psel="${p.id}">${esc(name(p.model_id))}</a>${p.hidden ? '<span class="tag gm">hidden</span>' : ''}</li>`).join('') || '<li class="muted">Nothing placed yet.</li>'}</ul>
+    ${folderList('props', st.props, p => modelFolder(name(p.model_id)), p => `<li class="${p.id === st.selProp ? 'sel' : ''}"><a href="#" class="main" data-psel="${p.id}">${esc(name(p.model_id))}</a>${p.hidden ? '<span class="tag gm">hidden</span>' : ''}</li>`, { empty: 'Nothing placed yet.', sort: true, open: p => p.id === st.selProp })}
     ${sel ? `<div class="card" style="padding:10px"><b>${esc(name(sel.model_id))}</b>
       <label class="fld"><span>Size (squares across)</span><input type="number" id="psize" min="0.1" max="200" step="0.5" value="${sel.size}"></label>
       <label class="fld"><span>Turn: <b id="pturnv">${Math.round(sel.turn)}°</b></span><input type="range" id="pturn" min="0" max="345" step="15" value="${Math.round(sel.turn / 15) * 15 % 360}"></label>
@@ -686,6 +753,7 @@ function modelsPanel(el) {
       <label class="check"><input type="checkbox" id="phid" ${sel.hidden ? 'checked' : ''}> Hidden from players</label>
       <button class="small danger" id="pdel" style="width:100%">Remove from the board</button></div>` : ''}
     <p class="note">${st.view3d ? 'Drag scenery in the 3D view to move it. Click it to pick it.' : 'Turn on 🧊 3D (above the map) to see and drag scenery and models.'}</p>` : '<p class="muted">Pick a board to place scenery.</p>'}`;
+  $('#mupbox', el).addEventListener('toggle', e => { st.mupOpen = e.target.open; });
   const form = $('#mup', el);
   // One file can be given a name; several are named after their files.
   form.file.onchange = () => {
@@ -695,11 +763,22 @@ function modelsPanel(el) {
     $('button', form).textContent = many ? `⬆ Upload ${files.length} models` : '⬆ Upload';
   };
   form.onsubmit = e => { e.preventDefault(); if (!st.uploading) uploadModels([...form.file.files], form.name.value.trim()); };
+  wireFolders(el, $('#mfind', el));
   const ok = $('#mskipsx', el); if (ok) ok.onclick = () => { st.uploadSkips = null; modelsPanel(el); };
   $$('[data-place]', el).forEach(b => act(b, async () => {
-    const p = await q(sb.from('vtt_props').insert({ board_id: st.board.id, campaign_id: S.camp.id, model_id: b.dataset.place, x: 0.5, y: 0.5, size: 4 }).select().single());
+    const size = await naturalSize(st.models.find(x => x.id === b.dataset.place));
+    const p = await q(sb.from('vtt_props').insert({ board_id: st.board.id, campaign_id: S.camp.id, model_id: b.dataset.place, x: 0.5, y: 0.5, size }).select().single());
     st.selProp = p.id; await reload(); modelsPanel(el);
     if (!st.view3d) toast('Placed. Turn on 🧊 3D to see it.');
+  }));
+  $$('[data-mren]', el).forEach(b => act(b, async () => {
+    const x = st.models.find(y => y.id === b.dataset.mren);
+    const d = dialog(`<form id="mrf"><h2>Rename model</h2><label class="fld"><span>Name</span><input name="name" required maxlength="120" value="${esc(x.name)}"></label>
+      <p class="note">Put a folder in front with " - ", for example "Building - ${esc(x.name.replace(/^.{1,40}? - (?=.)/, ''))}". Without one it goes in Scenery.</p>
+      <div class="row end"><button type="button" id="mrx">Cancel</button><button class="primary">Save</button></div></form>`);
+    $('#mrx', d).onclick = () => closeDialog();
+    $('#mrf', d).onsubmit = async e => { e.preventDefault(); const v = e.target.name.value.trim().slice(0, 120); if (!v) return;
+      try { await q(sb.from('vtt_models').update({ name: v }).eq('id', x.id)); closeDialog(); await reload(); modelsPanel(el); } catch (err) { fail(err); } };
   }));
   $$('[data-mdel]', el).forEach(b => act(b, async () => {
     const x = st.models.find(y => y.id === b.dataset.mdel);
@@ -722,9 +801,9 @@ async function handoutsPanel(el) {
   const showing = st.state.spotlight;
   el.innerHTML = `<input type="search" id="hfind" placeholder="Find a handout…" aria-label="Find a handout">
     ${showing ? '<button class="small" id="hstop" style="width:100%;margin-top:6px">Stop showing</button>' : ''}
-    <ul class="list vtt-list">${rows.map(h => `<li data-name="${esc(h.title.toLowerCase())}"><span class="main">${esc(h.title)} ${h.audience === 'gm' ? '<span class="tag gm">GM only</span>' : '<span class="tag ok">shared</span>'}</span><button class="small ${h.id === showing ? 'primary' : ''}" data-show="${h.id}">${h.id === showing ? 'Showing' : '🖥 Show'}</button></li>`).join('') || '<li class="muted">No handouts yet. Load them from the book on the Handouts page.</li>'}</ul>
+    ${folderList('handouts', rows, handoutFolder, h => `<li data-name="${esc(h.title.toLowerCase())}"><span class="main">${esc(h.title)} ${h.audience === 'gm' ? '<span class="tag gm">GM only</span>' : '<span class="tag ok">shared</span>'}</span><button class="small ${h.id === showing ? 'primary' : ''}" data-show="${h.id}">${h.id === showing ? 'Showing' : '🖥 Show'}</button></li>`, { empty: 'No handouts yet. Load them from the book on the Handouts page.', open: h => h.id === showing })}
     <p class="note">🖥 Show pops the handout up on every player's screen and shares it with the party.</p>`;
-  $('#hfind', el).oninput = e => { const v = e.target.value.toLowerCase(); $$('[data-name]', el).forEach(li => li.hidden = !!v && !li.dataset.name.includes(v)); };
+  wireFolders(el, $('#hfind', el));
   $$('[data-show]', el).forEach(b => act(b, async () => { await q(sb.rpc('vtt_spotlight', { p_campaign: S.camp.id, p_handout: b.dataset.show })); toast('Showing it to the table.'); showHandout(b.dataset.show); await reload(); handoutsPanel(el); }));
   act($('#hstop', el), async () => { await q(sb.rpc('vtt_spotlight', { p_campaign: S.camp.id, p_handout: null })); closeView(); await reload(); handoutsPanel(el); });
 }

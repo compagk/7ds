@@ -178,8 +178,9 @@ await step('a roll shows 3D dice for the roller and the rest of the table', asyn
   await mara.check('#d3d'); await mara.click('.vtt-chat details.x summary');
 });
 await step('the DM shows a handout and it pops up for players', async () => {
-  await gm.click('[data-tab=handouts]'); await gm.fill('#hfind', ''); 
-  const btn = gm.locator('li:not([hidden]) [data-show]').first(); await btn.click(); await gm.waitForSelector('text=Showing');
+  await gm.click('[data-tab=handouts]'); await gm.fill('#hfind', '');
+  if (await gm.locator('.vfold').count()) { const f = gm.locator('.vfold:not([open])').first(); if (await f.count()) await f.locator('summary').click(); }
+  const btn = gm.locator('[data-show]:visible').first(); await btn.click(); await gm.waitForSelector('text=Showing');
   for (const p of players) { await p.waitForSelector('#vview img', { timeout: 8000 }); await p.waitForFunction(() => { const i = document.querySelector('#vview img'); return i && i.complete && i.naturalWidth > 0; }, null, { timeout: 15000 }); }
   await shot(mara, 'vtt-04-spotlight'); await mara.click('#vvclose');
   if (!(await mara.locator('#vview').isHidden())) throw new Error('viewer did not close');
@@ -301,6 +302,7 @@ await step('the DM uploads a 3D model; players can only load it once it is in pl
   const check = async () => ({ rows: (await sb.from('vtt_models').select('id').eq('campaign_id', cid)).data.length, file: !(await sb.storage.from('files').createSignedUrl(path, 60)).error });
   let c = await check(); if (c.rows || c.file) throw new Error('player could read a model not in play: ' + JSON.stringify(c));
   await gm.click('[data-place]'); await gm.waitForSelector('#psize');
+  const placed = await gm.inputValue('#psize'); if (placed !== '1.3') throw new Error('a 2 m wide model should start 1.3 squares across, got ' + placed);
   c = await check(); if (c.rows !== 1 || !c.file) throw new Error('player could not read a model in play: ' + JSON.stringify(c));
   await gm.check('#phid'); await gm.waitForSelector('[data-psel] + .tag');
   c = await check(); if (c.rows || c.file) throw new Error('player could read a hidden model: ' + JSON.stringify(c));
@@ -319,7 +321,7 @@ await step('the DM uploads several models at once; bad files are listed and the 
   const count = () => +psql(`select count(*) from vtt_models where campaign_id = '${cid}'`);
   const glb = (name, h) => ({ name, mimeType: 'application/octet-stream', buffer: glbBox(h) });
   const before = count(), batch = [glb('Pier.glb', 1), glb('Crab.GLB', 2), { name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('hello') }, { name: 'Broken.glb', mimeType: '', buffer: Buffer.from('not a model') }, glb('Rock.glb', 4)];
-  await gm.click('[data-tab=models]'); await gm.setInputFiles('#mup input[type=file]', batch);
+  await gm.click('[data-tab=models]'); if (!await gm.$eval('#mupbox', d => d.open)) await gm.click('#mupbox > summary'); await gm.setInputFiles('#mup input[type=file]', batch);
   if (await gm.isVisible('#mup input[name=name]')) throw new Error('name box should be hidden for several files');
   await gm.click('#mup button:text("Upload 5 models")');
   // Switching tabs while it runs must not stop the upload or paint over the other tab.
@@ -336,6 +338,26 @@ await step('the DM uploads several models at once; bad files are listed and the 
   await gm.setInputFiles('#mup input[type=file]', [batch[0], batch[1], glb('Buoy.glb', 5)]); await gm.click('#mup button');
   await gm.waitForSelector('#mskips'); if (count() !== before + 4) throw new Error('a model was added twice');
   await gm.click('#mskipsx');
+});
+await step('models sort into folders by name, and the DM can move one by renaming it', async () => {
+  // Tower, Pier, Crab, Rock, Buoy: all in Scenery, so no folders yet.
+  if (await gm.locator('[data-fkind=models]').count()) throw new Error('one folder should be a plain list');
+  for (const [from, to] of [['Crab', 'Creature - Crab'], ['Rock', 'Nature - Rock'], ['Buoy', 'Harbor - Buoy']]) {
+    await gm.click(`[data-mren][aria-label="Rename ${from}"]`); await gm.fill('#mrf input[name=name]', to); await gm.click('#mrf button.primary');
+    await gm.waitForFunction(() => !document.querySelector('#dlg[open]'));
+  }
+  await gm.waitForSelector('.vfold[data-fold="models:Harbor"]');
+  const folders = await gm.$$eval('[data-fkind=models] > .vfold > summary', s => s.map(x => x.textContent.trim()));
+  if (folders.join('|') !== '📁 Creature 1|📁 Harbor 1|📁 Nature 1|📁 Scenery 2') throw new Error('wrong folders: ' + folders.join('|'));
+  if (await gm.textContent('[data-fold="models:Creature"] .main') !== 'Crab 0.0 MB') throw new Error('the folder name should not repeat in the row');
+  // Close one; it stays closed after the panel redraws.
+  await gm.click('[data-fold="models:Scenery"] > summary'); await gm.click('[data-tab=tokens]'); await gm.click('[data-tab=models]');
+  if (await gm.$eval('[data-fold="models:Scenery"]', d => d.open)) throw new Error('a closed folder opened again');
+  if (await gm.isVisible('#mfind')) throw new Error('search box shown for a short list');
+  await shot(gm, 'vtt-19-gm-model-folders');
+  // The DM's tabs all show at once, with no sideways scrolling.
+  const tabs = await gm.$eval('.vtt-tabs', n => ({ sw: n.scrollWidth, cw: n.clientWidth, all: [...n.children].every(a => { const r = a.getBoundingClientRect(), p = n.getBoundingClientRect(); return r.right <= p.right + 1 && r.left >= p.left - 1; }) }));
+  if (tabs.sw > tabs.cw + 1 || !tabs.all) throw new Error('tabs overflow: ' + JSON.stringify(tabs));
 });
 await step('the 3D view shows the board, fog, tokens and scenery for the DM and players', async () => {
   for (const p of [gm, mara]) {

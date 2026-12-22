@@ -295,6 +295,13 @@ details.x>div{padding:0 12px 12px}
 .vtt>aside,.vtt>section{background:var(--paper);border:1px solid var(--line);border-radius:12px;min-height:0}
 .vtt-side{overflow:auto;padding:10px}
 .vtt-tabs{margin-bottom:8px}.vtt-tabs a{padding:8px 8px;font-size:14px}
+.vtt-tabs{flex-wrap:wrap;overflow:visible;row-gap:2px}
+.vfold{border:1px solid var(--line);border-radius:8px;margin:6px 0;background:var(--paper)}
+.vfold>summary{cursor:pointer;padding:7px 10px;font-weight:700;list-style:none;display:flex;gap:6px;align-items:center}
+.vfold>summary::-webkit-details-marker{display:none}
+.vfold>summary::after{content:"▸";margin-left:auto;color:var(--brass);transition:transform .15s}
+.vfold[open]>summary::after{transform:rotate(90deg)}
+.vfold>.vtt-list{margin:0 6px 6px}
 .vtt-stage{display:flex;flex-direction:column;overflow:hidden;position:relative}
 .vtt-view{position:absolute;inset:52px 12px 12px;z-index:5;display:flex;flex-direction:column;background:var(--paper);border:1px solid var(--gold);border-radius:12px;box-shadow:0 8px 30px rgba(0,0,0,.55);overflow:hidden}
 .vtt-vhead{display:flex;align-items:center;gap:8px;padding:8px 12px;border-bottom:1px solid var(--line);font-family:Cinzel,Georgia,serif}
