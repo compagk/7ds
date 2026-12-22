@@ -12,7 +12,7 @@ export const sb = window.supabase.createClient(CFG.url, CFG.key, {
 export const SB_URL = CFG.url;
 // GIPHY's key for GIF search in chat. It is a browser key, sent with every search by design.
 // Empty = no GIPHY search (uploads and campaign GIFs still work).
-export const GIPHY_KEY = CFG.giphy ?? '';
+export const GIPHY_KEY = CFG.giphy ?? 'LNk1td4UQh5qqmLEeC3A7hUw1YJegnRC';
 
 export const S = { user: null, profile: null, camps: [], camp: null, me: null, party: [], channels: [], unread: { channels: {}, dms: {}, mentions: 0 }, rt: null };
 
