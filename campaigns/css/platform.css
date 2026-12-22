@@ -292,15 +292,17 @@ details.x>div{padding:0 12px 12px}
 .vtt>aside,.vtt>section{background:var(--paper);border:1px solid var(--line);border-radius:12px;min-height:0}
 /* the DM's open list lies over the map, beside its buttons (makeroom.js keeps it clear of the chat bar) */
 .vtt-side{position:absolute;left:74px;top:8px;bottom:10px;width:320px;z-index:5;display:flex;flex-direction:column;padding:10px;background:var(--paper);border:1px solid var(--line);border-radius:12px;box-shadow:0 8px 30px rgba(0,0,0,.45)}
-.vtt.wide .vtt-side{width:clamp(340px,31vw,460px)}
-@media(min-width:901px){.vtt.gm:not(.panel-open) .vtt-side{display:none}}
-.vtt-side>#vpanel{flex:1 1 auto;min-height:0;overflow:auto}
+.vtt-side[data-list=scene]{width:clamp(340px,31vw,460px)}
+.vtt-side>.vtt-body{flex:1 1 auto;min-height:0;overflow:auto}
 /* windows the DM can drag by the title; .up = no room below, so it opens upward from the title */
 .vtt-side.up,.fcard.up,.vdice.up{flex-direction:column-reverse}
 .vtt-side.up .vtt-sidehead{margin:6px 0 0}
-.vtt-side.front,.fcard.front,.vdice.front{z-index:6}
+.vtt.gm .vtt-view{z-index:4}
+.vtt.player .vtt-chat{margin-bottom:45px} /* clear of the message bar */
+.vtt-map.dockhere::after{content:'Let go to dock';position:absolute;left:74px;top:8px;bottom:10px;width:320px;z-index:3;display:flex;align-items:center;justify-content:center;border:3px dashed var(--gold);border-radius:12px;background:rgba(15,51,71,.55);color:#f6ecd3;font-weight:700;pointer-events:none}
 @media(min-width:601px){.fc-head,.fc-head button,.vd-head,.vd-head button{touch-action:none}.fc-head,.fc-t,.vd-head{cursor:grab}}
 @media(min-width:901px){.vtt-sidehead,.vtt-sidehead button{touch-action:none}.vtt-sidehead{cursor:grab}}
+@keyframes sheetup{from{transform:translateY(105%)}}
 .moving,.moving *{cursor:grabbing!important;user-select:none}
 .vtt-sidehead{margin-bottom:6px;flex:none}.vtt-sidehead h2{margin:0;font-size:18px}
 /* the map fills the stage; the DM's buttons, dice and creature card lie over its edges */
@@ -469,11 +471,10 @@ body.vtt-app .vtt{height:100vh}
   .vdice{top:62px;right:8px}
   .fcard,.fcard.folded{width:calc(100% - 16px);bottom:54px}
   .fstrip{flex-wrap:wrap}.fs-list{order:2;flex:1 0 100%}.fs-round b{display:inline;font-size:16px}.fstrip [data-next]{margin-left:auto}
-  .vtt.gm .vtt-side{left:0;right:0;top:auto;bottom:0;width:auto;height:min(62dvh,600px);z-index:6;transform:translateY(105%);transition:transform .2s;border-radius:14px 14px 0 0;box-shadow:0 -8px 30px #0007;visibility:hidden}
-  .vtt.gm.panel-open .vtt-side{transform:none;visibility:visible}
+  .vtt.gm .vtt-side{left:0;right:0;top:auto;bottom:0;width:auto;height:min(62dvh,600px);z-index:6;animation:sheetup .2s;border-radius:14px 14px 0 0;box-shadow:0 -8px 30px #0007}
 }
 @media(pointer:coarse){
-  .vtt.gm .vtt-bar button,.vtt.gm .fstrip button,.fc-row button,.fc-row input,.fc-row select,.fcard .fc-t,.vd-head button,.fd-list button,.fd-list .fd-ini,#vpanel button.small{min-height:44px}
+  .vtt.gm .vtt-bar button,.vtt.gm .fstrip button,.fc-row button,.fc-row input,.fc-row select,.fcard .fc-t,.vd-head button,.fd-list button,.fd-list .fd-ini,.vtt-body button.small{min-height:44px}
   .vtt.gm .vtt-bar button{min-width:44px}
   .fc-text{line-height:2.1}.sbroll{padding:5px 9px}
   .vctx [role=menuitem]{padding:11px 12px}
@@ -485,7 +486,8 @@ body.vtt-app .vtt{height:100vh}
   .vtt.gm .vtt-stage{height:calc(100dvh - 12px)}
   .fstrip{gap:6px;padding:4px 6px}.fs-round{order:0}.fstrip [data-foes]{font-size:13px}
   .fcard,.fcard.folded{bottom:60px}
-  .vtt.gm.wide .vtt-side{height:72dvh}
+  .vtt.gm .vtt-side[data-list=scene]{height:72dvh}
+  #vhome{display:none}
   /* an open list lies over the round Chats button; an open chat lies over the list */
   body:not(:has(.cwin:not(.min))) .vtt.gm.panel-open .vtt-stage{z-index:58}
   body:has(.vtt.gm) #toasts{top:170px;width:92vw}

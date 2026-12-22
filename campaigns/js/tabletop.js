@@ -35,9 +35,6 @@ export async function tablePage(m) {
        <div class="vtt-scroll" id="vscroll"><div class="vtt-board" id="vboard"></div></div>
        <div class="vtt-3d" id="v3dwrap" hidden></div>
        ${gm ? `<nav class="vtt-tabs" aria-label="Table lists">${TABS.map(([k, i, l]) => `<button type="button" data-tab="${k}" aria-expanded="false"><span aria-hidden="true">${i}</span>${l}</button>`).join('')}</nav>
-       <aside class="vtt-side" aria-label="Table controls">
-         <div class="row vtt-sidehead"><h2 id="vpaneltitle"></h2><span class="spacer"></span><button class="small ghost" id="vhome" hidden aria-label="Put the windows back" title="Put every window you moved back in its usual place">↺</button><button class="small" id="vpanelx" aria-label="Close this list">✕</button></div>
-         <div id="vpanel"></div></aside>
        <section class="vdice" id="vdice" aria-label="Dice"></section>
        <section class="fcard" id="vcard" aria-label="Creature" hidden></section>` : ''}
      </div>
@@ -50,7 +47,7 @@ export async function tablePage(m) {
    </section>`}
   </div>`;
   // Chat is in the docked bar along the bottom. Players have a column of play tools; the DM's dice float over the map.
-  if (gm) { st.dice = diceBox($('#vdice', m)); $('#vpanelx', m).onclick = () => openTab(null); }
+  if (gm) st.dice = diceBox($('#vdice', m));
   else toolsPanel($('#vtools', m), ['dice']);
   if (gm) $('#vwhole', m).onclick = () => { st.gmWhole = !st.gmWhole; layout(); };
   if (gm) act($('#vrot', m), rotateBoard);
@@ -68,12 +65,16 @@ export async function tablePage(m) {
   $('#vfs', m).onclick = () => fullScreen(!document.body.classList.contains('vtt-app'));
   act($('#zin', m), () => { st.zoom = Math.min(4, st.zoom * 1.25); layout(); });
   act($('#zout', m), () => { st.zoom = Math.max(0.4, st.zoom / 1.25); layout(); });
-  if (gm) $$('[data-tab]', m).forEach(a => a.onclick = () => openTab(current() === a.dataset.tab ? null : a.dataset.tab));
+  if (gm) $$('[data-tab]', m).forEach(a => a.onclick = () => (isOpen(a.dataset.tab) ? closeTab : openTab)(a.dataset.tab));
   else $$('[data-rt]', m).forEach(a => a.onclick = e => { e.preventDefault(); rtab(a.dataset.rt); });
   document.removeEventListener('click', openHere); document.addEventListener('click', openHere);
   await reload();
-  if (gm && !st.board) openTab('boards'); // nothing to look at yet: start with the list of maps
-  if (gm) st.room = makeRoom(m);
+  if (gm) {
+    st.room = makeRoom(m, { docked: makeWay, changed: tabsLit });
+    let was = []; try { was = JSON.parse(localStorage.getItem(OPEN_KEY)) || []; } catch { /* unreadable: none */ }
+    if (innerWidth > 900) was.filter(t => st.room.undocked(t)).forEach(openTab); // undocked windows are where they were left
+    if (!st.board) openTab('boards'); // nothing to look at yet: start with the list of maps
+  }
   if (gm) startFight().catch(fail);
   if (gm) import('./live.js').then(l => { const my = st; return l.sessionButton($('#vsession', m), s => { my.session = s; if (st === my) objectives(); }); }).catch(fail);
   connect().catch(fail);
@@ -172,7 +173,7 @@ function later(part, boardId, wait = 150) {
       let drawn = false;
       if (parts.length) drawn = await reload(parts, { quiet: true });
       for (const id of boards) if (st === my) drawn = await freshBoard(id) || drawn;
-      if (st === my && (drawn || parts.includes('models'))) livePanel();
+      if (st === my && (drawn || parts.includes('models'))) livePanel(...(LISTS.every(x => parts.includes(x)) ? [] : ['boards', 'tokens', 'models', 'handouts']));
     } catch (x) { fail(x); }
   }, wait);
 }
@@ -234,7 +235,7 @@ function pieceIn(part, n) {
     if (!diff.length) return;
     if (diff.every(k => k === 'x' || k === 'y')) { showPieces(part); return; } // a move: the side panel doesn't show places
   } else st[part] = [...list, n];
-  const my = st, done = () => { if (st !== my) return; showPieces(part); if (current() === (part === 'props' ? 'models' : 'tokens')) livePanel(); };
+  const my = st, done = () => { if (st !== my) return; showPieces(part); livePanel(part === 'props' ? 'models' : 'tokens'); };
   if (n.model_id) missingModels().then(done, fail); else done();
 }
 const showPieces = part => part === 'tokens' ? drawTokens() : st.t3?.update('pieces');
@@ -250,7 +251,7 @@ function stateIn(p) {
   if (moved && (!st.gm || !st.board)) { later('all'); return; } // players see another board now
   st.state = n;
   if (moved) drawTitle();
-  if ((moved && current() === 'boards') || (shown && current() === 'handouts')) livePanel();
+  if (moved) livePanel('boards'); if (shown) livePanel('handouts');
 }
 
 async function connect() {
@@ -281,24 +282,23 @@ async function connect() {
     .on('broadcast', { event: 'cursor' }, ({ payload }) => cursorIn(payload))
     .on('broadcast', { event: 'drag' }, ({ payload }) => { const tk = st.tokens.find(x => x.id === payload.id); if (tk && st.drag?.id !== tk.id) { tk.x = payload.x; tk.y = payload.y; drawTokens(); } })
     .subscribe(status => { if (status === 'SUBSCRIBED') { clearTimeout(t); t = setTimeout(catchUp, 2000); } });
-  on('handouts', () => { if (st.gm && current() === 'handouts') panel('handouts'); });
+  on('handouts', () => { livePanel('handouts'); });
   // Everyone at the table sees other people's rolls tumble too (only rolls they are allowed to see arrive).
   on('dice_rolls', p => { const r = p.new; if (p.eventType !== 'INSERT' || !r || r.roller === S.user.id) return;
     const who = r.as_name || S.party.find(x => x.user_id === r.roller)?.char_name || S.party.find(x => x.user_id === r.roller)?.display_name || '';
     import('./dice3d.js').then(d => d.showDice(r, { name: who, mine: false })).catch(() => {}); });
-  on('characters', () => { if (st.gm && current() === 'party') panel('party'); });
+  on('characters', () => { livePanel('party'); });
   // leaving the page closes the channel
   // A phone or laptop that slept may have missed changes.
   const woke = () => { if (document.hidden) my.hiddenAt = Date.now(); else if (st === my && my.hiddenAt && Date.now() - my.hiddenAt > 20000) later('all'); };
   document.addEventListener('visibilitychange', woke);
-  const stop = () => { document.removeEventListener('visibilitychange', woke); clearTimeout(t); my.fight?.close(); my.room?.(); fullScreen(false); panStop(); removeEventListener('keydown', panKey); removeEventListener('keyup', panKey); removeEventListener('blur', panStop); st?.ro?.disconnect(); st?.t3?.close(); if (st) st.t3 = null; if (st?.rt) { sb.removeChannel(st.rt); st.rt = null; } removeEventListener('hashchange', stop); removeEventListener('resize', layout); };
+  const stop = () => { document.removeEventListener('visibilitychange', woke); clearTimeout(t); my.fight?.close(); my.room?.stop(); fullScreen(false); panStop(); removeEventListener('keydown', panKey); removeEventListener('keyup', panKey); removeEventListener('blur', panStop); st?.ro?.disconnect(); st?.t3?.close(); if (st) st.t3 = null; if (st?.rt) { sb.removeChannel(st.rt); st.rt = null; } removeEventListener('hashchange', stop); removeEventListener('resize', layout); };
   addEventListener('hashchange', stop);
 }
 // Deleted rows, and rows a player can no longer see, send no change event, so the DM's browser tells
 // the others which lists to load again (none named = everything).
 const sync = (...parts) => st?.rt?.send({ type: 'broadcast', event: 'sync', payload: { parts } });
 const dmView = () => st.gm && !st.preview;
-const current = () => $('.vtt-tabs .on', st.m)?.dataset.tab || ''; // '' = the drawer is closed
 
 // ------------------------------------------------------------------ drawing
 function drawTitle() {
@@ -352,7 +352,7 @@ async function rotateBoard() {
   const strokes = (b.reveals || []).some(r => r.p) && (b.reveals || []).map(turnShape);
   await q(sb.rpc('vtt_rotate_board', { p_board: b.id, p_grid: grid }));
   if (strokes) await saveBoard(b.id, { reveals: strokes });
-  sync(); await reload(['boards', 'tokens', 'props']); if (current() === 'boards') panel('boards');
+  sync(); await reload(['boards', 'tokens', 'props']); panel('boards');
 }
 
 function mapSize() {
@@ -580,7 +580,7 @@ function wireBoard() {
         if (st.tool === 'crop') {
           if (r.w < 0.03 || r.h < 0.03) return;
           st.board.crop = r; st.gmWhole = false; st.tool = 'move'; $$('[data-tool]', st.m).forEach(x => x.classList.toggle('on', x.dataset.tool === 'move')); layout();
-          try { await saveBoard(st.board.id, { crop: r }); toast('Zoomed in to that part for everyone.'); if (current() === 'boards') panel('boards'); } catch (x) { fail(x); }
+          try { await saveBoard(st.board.id, { crop: r }); toast('Zoomed in to that part for everyone.'); panel('boards'); } catch (x) { fail(x); }
           return;
         }
         if (st.tool === 'cover') r.c = true;
@@ -713,7 +713,7 @@ function ctx3d() {
     selectProp(id) {
       st.selProp = id; st.t3?.update('pieces');
       if (!st.gm) return;
-      if (id && current() !== 'models') $('.vtt-tabs [data-tab=models]', st.m)?.click(); else if (current() === 'models') panel('models');
+      if (id && !isOpen('models')) openTab('models'); else panel('models');
     },
     contextMenu: (x, y, target) => mapMenu(x, y, target),
     // Linked scenery shows where it leads (DM only) and a double-click follows the link.
@@ -815,7 +815,7 @@ function mapMenu(cx, cy, target) {
     const name = st.models.find(x => x.id === p.model_id)?.name || 'Scenery';
     items.push(pingHere({ x: p.x, y: p.y }));
     if (gm) {
-      const save = async row => { Object.assign(p, row); st.t3?.update('pieces'); await savePiece('props', p.id, row); if ('hidden' in row) sync('props'); if (current() === 'models') panel('models'); };
+      const save = async row => { Object.assign(p, row); st.t3?.update('pieces'); await savePiece('props', p.id, row); if ('hidden' in row) sync('props'); panel('models'); };
       const to = p.link_board && st.boards.find(x => x.id === p.link_board);
       if (to) items.push({ label: `🚪 Go to ${to.name}`, run: () => goToBoard(to.id) });
       items.push({ label: to ? '🔗 Change the link…' : '🔗 Link to a board…', keep: true, run: () => linkPicker(cx, cy, p) });
@@ -919,12 +919,12 @@ function linkPicker(cx, cy, p) {
   wireFolders(m, $('input', m)); place(m, cx, cy); ($('input', m) || $('[data-lb]', m))?.focus();
   $$('[data-lb]', m).forEach(btn => btn.onclick = async () => {
     closeMenu();
-    try { p.link_board = btn.dataset.lb; st.t3?.update('pieces'); await savePiece('props', p.id, { link_board: p.link_board }); if (current() === 'models') panel('models'); toast('Linked. Right-click it (or double-click it in 3D) to go there.'); }
+    try { p.link_board = btn.dataset.lb; st.t3?.update('pieces'); await savePiece('props', p.id, { link_board: p.link_board }); panel('models'); toast('Linked. Right-click it (or double-click it in 3D) to go there.'); }
     catch (x) { fail(x); reload(); }
   });
 }
 const modelShort = n => n.replace(/^.{1,40}? - (?=.)/, '');
-function refreshPanel() { if (st.gm) panel(current()); }
+function refreshPanel() { if (st.gm) for (const t of ['boards', 'tokens', 'models', 'enc']) panel(t); }
 
 // The DM's models, by folder, to place one where they right-clicked.
 function modelPicker(cx, cy, at) {
@@ -1112,28 +1112,50 @@ async function handList() {
 }
 
 // ------------------------------------------------------------------ DM panels
-// Someone else's change redraws the side panel, but not under a button that is being pressed (the
-// click would be lost) or while a chosen file is waiting to be uploaded (it would be forgotten).
-let pressing = false, waiting = 0;
-addEventListener('pointerdown', e => { pressing = !!e.target.closest?.('#vpanel'); }, true);
-for (const k of ['pointerup', 'pointercancel']) addEventListener(k, () => setTimeout(() => { pressing = false; }), true);
-function livePanel() {
-  clearTimeout(waiting);
-  const el = st?.gm && $('#vpanel', st.m); if (!el?.isConnected) return;
-  if (pressing || (current() === 'enc' && el.contains(document.activeElement) && document.activeElement.matches('input')) || [...el.querySelectorAll('input[type=file]')].some(i => i.files.length)) { waiting = setTimeout(livePanel, 300); return; }
-  panel(current());
+// Each list opens in a window of its own. The docked one sits beside the buttons and gives way to the
+// next; windows the DM has undocked (makeroom.js) stay open until they are closed.
+const sideOf = tab => $(`.vtt-side[data-list="${tab}"]`, st.m);
+const isOpen = tab => !!sideOf(tab);
+const bodyOf = tab => $('.vtt-body', sideOf(tab) || document.createElement('i'));
+const OPEN_KEY = '7ds-gm-open';
+function tabsLit() {
+  const open = $$('.vtt-side', st.m).map(w => w.dataset.list);
+  $$('.vtt-tabs [data-tab]', st.m).forEach(b => { const on = open.includes(b.dataset.tab); b.classList.toggle('on', on); b.setAttribute('aria-expanded', on); });
+  $('.vtt', st.m).classList.toggle('panel-open', !!open.length);
+  if (innerWidth > 900) localStorage.setItem(OPEN_KEY, JSON.stringify(open.filter(t => st.room.undocked(t))));
 }
-// Opens one of the DM's lists over the map (null closes it).
 function openTab(tab) {
-  const m = st.m, t = TABS.find(x => x[0] === tab);
-  $$('.vtt-tabs [data-tab]', m).forEach(b => { const on = b.dataset.tab === tab; b.classList.toggle('on', on); b.setAttribute('aria-expanded', on); });
-  m.querySelector('.vtt').classList.toggle('panel-open', !!t); m.querySelector('.vtt').classList.toggle('wide', tab === 'scene');
-  $('.vtt-side', m).dataset.list = t ? tab : '';
-  $('#vpaneltitle', m).textContent = t ? `${t[1]} ${t[2]}` : '';
-  $('#vpanel', m).innerHTML = ''; if (t) panel(tab);
+  const t = TABS.find(x => x[0] === tab); if (!t) return;
+  if (isOpen(tab)) { st.room.raise(sideOf(tab)); return; }
+  const w = Object.assign(document.createElement('aside'), { className: 'vtt-side', innerHTML: `<div class="row vtt-sidehead"><h2>${t[1]} ${t[2]}</h2><span class="spacer"></span><button class="small" data-dock></button><button class="small" data-x aria-label="Close ${t[2]}">✕</button></div><div class="vtt-body"></div>` });
+  w.dataset.list = tab; w.setAttribute('aria-label', t[2]);
+  $('[data-x]', w).onclick = () => closeTab(tab);
+  $('[data-dock]', w).onclick = () => st.room.toggle(w);
+  $('#vdice', st.m).before(w);
+  st.room.raise(w); if (innerWidth <= 900 || !st.room.undocked(tab)) makeWay(tab); else tabsLit();
+  panel(tab);
+}
+function closeTab(tab) { sideOf(tab)?.remove(); tabsLit(); }
+// One window fits in the dock (and one sheet on a small screen): the others there close.
+function makeWay(tab) { for (const w of $$('.vtt-side', st.m)) if (w.dataset.list !== tab && (innerWidth <= 900 || !st.room.undocked(w.dataset.list))) w.remove(); tabsLit(); }
+
+// Someone else's change redraws an open list, but not under a button that is being pressed (the
+// click would be lost), while something is being typed, or while a chosen file is waiting to be
+// uploaded (it would be forgotten).
+let pressing = null; const waiting = {};
+addEventListener('pointerdown', e => { pressing = e.target.closest?.('.vtt-body') || null; }, true);
+for (const k of ['pointerup', 'pointercancel']) addEventListener(k, () => setTimeout(() => { pressing = null; }), true);
+function livePanel(...tabs) {
+  if (!st?.gm) return;
+  for (const tab of tabs.length ? tabs : TABS.map(t => t[0])) {
+    clearTimeout(waiting[tab]);
+    const el = bodyOf(tab); if (!el?.isConnected) continue;
+    const at = document.activeElement, typing = el.contains(at) && at.matches('input,textarea') && (tab === 'enc' || at.value !== at.defaultValue);
+    if (pressing === el || typing || [...el.querySelectorAll('input[type=file]')].some(i => i.files.length)) waiting[tab] = setTimeout(livePanel, 300, tab); else panel(tab);
+  }
 }
 async function panel(tab) {
-  const el = $('#vpanel', st.m); if (!el || !tab) return;
+  const el = bodyOf(tab); if (!el) return;
   try {
     if (tab === 'boards') return boardsPanel(el);
     if (tab === 'tokens') return tokensPanel(el);
@@ -1201,7 +1223,7 @@ function wireFolders(el, find) {
 }
 
 function boardsPanel(el) {
-  if (current() !== 'boards') return; // another list was opened meanwhile
+  if (!el.isConnected) return; // closed meanwhile
   const onTable = st.state.board_id;
   el.innerHTML = `<button class="primary small" id="nb" style="width:100%">➕ New board</button>
     ${st.boards.length > 8 ? '<input type="search" id="bfind" placeholder="Find a board…" aria-label="Find a board" style="margin-top:6px">' : ''}
@@ -1288,7 +1310,7 @@ async function boardDialog(b) {
 }
 
 function tokensPanel(el) {
-  if (current() !== 'tokens') return; // another list was opened meanwhile
+  if (!el.isConnected) return; // closed meanwhile
   if (!st.board) { el.innerHTML = '<p class="muted">Create or pick a board first.</p>'; return; }
   const players = S.party.filter(p => p.role === 'player' && p.status === 'active');
   el.innerHTML = `<div class="row"><button class="small primary" id="tparty">👥 Add the party</button><button class="small" id="tnew">➕ Token</button></div>
@@ -1326,10 +1348,10 @@ function tokenDialog(t, preset = {}) {
     try {
       if (t) { await q(sb.from('vtt_tokens').update(row).eq('id', t.id)); sync('tokens'); }
       else await q(sb.from('vtt_tokens').insert({ ...row, board_id: st.board.id, campaign_id: S.camp.id, x: preset.x ?? 0.5, y: preset.y ?? 0.5 }));
-      closeDialog(); await reload(['tokens']); panel(current());
+      closeDialog(); await reload(['tokens']); refreshPanel();
     } catch (x) { fail(x); }
   };
-  act($('#tdel', d), async () => { await q(sb.from('vtt_tokens').delete().eq('id', t.id)); sync('tokens'); closeDialog(); await reload(['tokens']); panel(current()); });
+  act($('#tdel', d), async () => { await q(sb.from('vtt_tokens').delete().eq('id', t.id)); sync('tokens'); closeDialog(); await reload(['tokens']); refreshPanel(); });
 }
 
 // ------------------------------------------------------------------ 3D models and scenery (DM)
@@ -1364,7 +1386,7 @@ async function uploadModels(files, name) {
   if (added) { toast(added === 1 ? 'Model added.' : `${added} models added.`); const f = foldState(); f['sec:models'] = 1; localStorage.setItem(FOLD_KEY, JSON.stringify(f)); }
   if (many && skips.length) toast(`${skips.length} not uploaded. See the list in the 3D tab.`, { err: true });
   if (added) my.rt?.send({ type: 'broadcast', event: 'sync', payload: { parts: ['models'] } });
-  if (st === my && current() === 'models') panel('models');
+  if (st === my) panel('models');
 }
 // Models built to scale (metres) land at their real size: one 5 ft square is 1.524 m, and the size
 // of a piece is its longest side seen from above. Anything odd (no size, or tiny or huge) starts at 4.
@@ -1382,7 +1404,7 @@ async function naturalSize(m) {
 // The 3D tab's two long lists fold away like "Add 3D models"; each remembers whether it was left open.
 const secOpen = (key, dflt) => { const s = foldState(); return key in s ? !!s[key] : dflt; };
 function modelsPanel(el) {
-  if (current() !== 'models') return; // another list was opened meanwhile
+  if (!el.isConnected) return; // closed meanwhile
   const name = id => st.models.find(x => x.id === id)?.name || 'Model';
   const sel = st.props.find(p => p.id === st.selProp);
   const up = st.uploading;
@@ -1464,9 +1486,9 @@ function modelsPanel(el) {
 }
 
 async function handoutsPanel(el) {
-  if (current() !== 'handouts') return; // another list was opened meanwhile
+  if (!el.isConnected) return; // closed meanwhile
   const rows = bookSort(await q(sb.from('handouts').select('id,title,kind,audience,file_path,body').eq('campaign_id', S.camp.id).order('created_at')));
-  if (current() !== 'handouts') return;
+  if (!el.isConnected) return;
   const showing = st.state.spotlight;
   el.innerHTML = `<input type="search" id="hfind" placeholder="Find a handout…" aria-label="Find a handout">
     ${showing ? '<button class="small" id="hstop" style="width:100%;margin-top:6px">Stop showing</button>' : ''}
@@ -1483,7 +1505,7 @@ function objectives() { const g = $('#vgoal', st.m), t = st.session?.objectives;
 async function partyPanel(el) {
   const { drawMini } = await import('./live.js'), box = document.createElement('div');
   await drawMini(box);
-  if (current() === 'party') el.replaceChildren(box);
+  if (el.isConnected) el.replaceChildren(box);
 }
 
 // ------------------------------------------------------------------ the fight (DM)
@@ -1502,18 +1524,18 @@ async function startFight() {
     tokens: () => my.board ? my.tokens : [],
     canPlace: () => !!my.board,
     changed: () => { if (st === my && my.fight) fightLit(); },
-    panel: () => { if (st === my && current() === 'enc') livePanel(); },
+    panel: () => { if (st === my) livePanel('enc'); },
     roll: (...a) => my.dice.roll(...a),
     async setHidden(tokens, hidden) {
       await q(sb.from('vtt_tokens').update({ hidden }).in('id', tokens.map(t => t.id))); if (st !== my) return;
-      sync('tokens'); await reload(['tokens']); if (current() === 'tokens') livePanel();
+      sync('tokens'); await reload(['tokens']); livePanel('tokens');
     },
     async place(cs) {
       const rows = cs.map((c, i) => ({ board_id: my.board.id, campaign_id: S.camp.id, label: tokenLabel(c), kind: c.kind === 'monster' ? 'monster' : 'npc', color: c.kind === 'ally' ? COLORS.npc : COLORS.monster, x: 0.42 + (i % 6) * 0.07, y: Math.min(0.95, 0.3 + Math.floor(i / 6) * 0.07), size: 1, hidden: true, member_user: null }));
       await q(sb.from('vtt_tokens').insert(rows, { defaultToNull: false })); if (st !== my) return;
-      await reload(['tokens']); if (current() === 'tokens') livePanel();
+      await reload(['tokens']); livePanel('tokens');
     },
   } });
   if (st !== my || !my.m.isConnected) { fight.close(); return; }
-  my.fight = fight; fight.redraw(); fightLit(); if (current() === 'enc') panel('enc');
+  my.fight = fight; fight.redraw(); fightLit(); panel('enc');
 }
