@@ -29,7 +29,7 @@ export function diceText(text) {
 // api: tokens() on the board · color(c) · changed() the lit token may differ · setHidden(tokens, hidden)
 //      · place(combatants) puts foes on the board, hidden · canPlace() · panel() redraw the drawer if open · roll(expr, label, { as, secret })
 export async function fightTable({ strip, card, api }) {
-  let f = null, picked = null, seq = 0, folded = localStorage.getItem(FOLD) === '0', lastRoll = '', statsOpen = localStorage.getItem(FOLD + '-stats') === '1';
+  let f = null, picked = null, seq = 0, folded = (localStorage.getItem(FOLD) ?? (innerWidth <= 600 ? '0' : '1')) === '0', lastRoll = '', statsOpen = localStorage.getItem(FOLD + '-stats') === '1';
   const alive = () => strip.isConnected && !!S.camp;
 
   // ---- combatants and tokens

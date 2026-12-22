@@ -26,12 +26,12 @@ export async function tablePage(m) {
      <div class="row vtt-sidehead"><h2 id="vpaneltitle"></h2><span class="spacer"></span><button class="small" id="vpanelx" aria-label="Close this list">✕</button></div>
      <div id="vpanel"></div></aside>` : ''}
    <section class="vtt-stage" aria-label="Map">
-     <div class="vtt-bar">${gm ? `<a class="btn small" href="${route('home')}">‹ Leave table</a><a class="btn small" href="${route('live')}">⚓ Session</a>` : ''}<b id="vtitle">The table</b><span id="vlive"></span><span class="spacer"></span>
-       ${gm ? `<div class="seg" role="group" aria-label="Tool"><button data-tool="move" class="on" title="Move tokens">✋ Move</button><button data-tool="reveal" title="Drag to reveal part of the map">☀ Reveal</button><button data-tool="cover" title="Drag to hide part of the map again">☁ Hide</button><button data-tool="ping" title="Click to point something out">📍 Ping</button><button data-tool="crop" title="Drag a box: players see only that part of the map">✂️ Crop view</button></div><span class="seg" id="vfogshape" hidden role="group" aria-label="Fog shape"><button data-shape="box" class="on" title="Drag a box">▭ Box</button><button data-shape="brush" title="Paint freely, like an eraser (Reveal) or a brush (Hide)">🖌 Brush</button><label class="vbsize" title="Brush size"><span class="sr">Brush size</span><input type="range" id="vbsize" min="1" max="20" value="4" aria-label="Brush size"></label></span>`
+     <div class="vtt-bar">${gm ? `<a class="btn small" href="${route('home')}" title="Leave the table">‹ <span class="lbl2">Leave table</span></a><button class="small" id="vsession" hidden></button>` : ''}<b id="vtitle">The table</b><span id="vlive"></span><span class="spacer"></span>
+       ${gm ? `<div class="seg" role="group" aria-label="Tool"><button data-tool="move" class="on" title="Move tokens">✋ <span class="lbl">Move</span></button><button data-tool="reveal" title="Drag to reveal part of the map">☀ <span class="lbl">Reveal</span></button><button data-tool="cover" title="Drag to hide part of the map again">☁ <span class="lbl">Hide</span></button><button data-tool="ping" title="Click to point something out">📍 <span class="lbl">Ping</span></button><button data-tool="crop" title="Drag a box: players see only that part of the map">✂️ <span class="lbl">Crop view</span></button></div><span class="seg" id="vfogshape" hidden role="group" aria-label="Fog shape"><button data-shape="box" class="on" title="Drag a box">▭ <span class="lbl">Box</span></button><button data-shape="brush" title="Paint freely, like an eraser (Reveal) or a brush (Hide)">🖌 <span class="lbl">Brush</span></button><label class="vbsize" title="Brush size"><span class="sr">Brush size</span><input type="range" id="vbsize" min="1" max="20" value="4" aria-label="Brush size"></label></span>`
          : `<button class="small" data-tool="ping" title="Click the map to point something out">📍 Ping</button>${!gm ? `<a class="btn small" href="${route('home')}">‹ Leave</a>` : ''}`}
-       ${gm ? '<button class="small" id="vrot" hidden title="Turn the map a quarter turn clockwise for everyone (fog, crop and tokens turn with it)">↻ Rotate</button><button class="small" id="vwhole" hidden title="Switch between the cropped part and the whole map">🗺 Whole map</button><button class="small" id="vprev" aria-pressed="false" title="See the map the way players see it">👁 Preview as players</button>' : ''}
+       ${gm ? '<button class="small" id="vrot" hidden title="Turn the map a quarter turn clockwise for everyone (fog, crop and tokens turn with it)">↻ <span class="lbl">Rotate</span></button><button class="small" id="vwhole" hidden title="Switch between the cropped part and the whole map">🗺 Whole map</button><button class="small" id="vprev" aria-pressed="false" title="See the map the way players see it">👁 <span class="lbl">Preview as players</span></button>' : ''}
        <button class="small" id="v3d" aria-pressed="false" title="Show the table in 3D">🧊 3D</button>
-       <button class="small" id="zout" aria-label="Zoom out">−</button><button class="small" id="zin" aria-label="Zoom in">+</button><button class="small" id="vfs" aria-pressed="false" title="Fill the whole screen with the table">⛶ Full screen</button></div>
+       <button class="small" id="zout" aria-label="Zoom out">−</button><button class="small" id="zin" aria-label="Zoom in">+</button><button class="small" id="vfs" aria-pressed="false" title="Fill the whole screen with the table">⛶ <span class="lbl">Full screen</span></button></div>
      ${gm ? '<div class="fstrip" id="vfight" role="group" aria-label="Turn order" hidden></div>' : '<div class="turnbar" id="vturn" hidden></div>'}
      <div class="vtt-map">
        <div class="vtt-scroll" id="vscroll"><div class="vtt-board" id="vboard"></div></div>
@@ -73,6 +73,7 @@ export async function tablePage(m) {
   await reload();
   if (gm && !st.board) openTab('boards'); // nothing to look at yet: start with the list of maps
   if (gm) startFight().catch(fail);
+  if (gm) import('./live.js').then(l => { const my = st; return l.sessionButton($('#vsession', m), s => { my.session = s; if (st === my) objectives(); }); }).catch(fail);
   connect().catch(fail);
   if (!gm) turnBar($('#vturn', m)).catch(fail);
   if (localStorage.getItem('7ds-vtt-3d') === '1') toggle3d(true);
@@ -303,12 +304,12 @@ function drawTitle() {
   const onTable = b && st.state.board_id === b.id;
   $('#vtitle', st.m).textContent = b ? b.name : 'The table';
   if (st.preview) $('#vlive', st.m).innerHTML = b && onTable ? '<span class="tag ok">👁 Preview: exactly what players see</span>' : '<span class="tag gm">👁 Preview: players see this only once you put it on the table</span>';
-  else $('#vlive', st.m).innerHTML = st.gm ? (b ? (onTable ? '<span class="tag ok">On the table: players see this</span>' : '<span class="tag gm">Only you can see this board</span>') : '') : (b ? '<span class="tag ok">Live</span>' : '');
+  else $('#vlive', st.m).innerHTML = st.gm ? (b ? (onTable ? '<span class="tag ok">On the table<span class="lbl">: players see this</span></span>' : '<span class="tag gm">Only you can see this board</span>') : '') : (b ? '<span class="tag ok">Live</span>' : '');
 }
 function draw() {
   const b = st.board, board = $('#vboard', st.m);
   drawTitle();
-  if (!b) { st.t3?.update(); board.innerHTML = `<div class="empty" style="margin:40px">${st.gm ? 'Create a board from the Boards tab: pick one of the book\'s player maps, a handout or your own picture.' : 'Waiting for the Dungeon Master to put a map on the table.'}</div>`; board.style.width = ''; board.style.height = ''; return; }
+  if (!b) { st.t3?.update(); board.innerHTML = `<div class="empty" style="margin:40px">${st.gm ? 'Create a board from the 🗺 Boards list: pick one of the book\'s player maps, a handout or your own picture.' : 'Waiting for the Dungeon Master to put a map on the table.'}</div>`; board.style.width = ''; board.style.height = ''; return; }
   board.innerHTML = `<div id="vin">${st.mapUrl ? `<img id="vmap" src="${esc(st.mapUrl)}" alt="${esc(b.name)}" draggable="false">` : '<div id="vmap" class="vtt-blank"></div>'}
     <canvas id="vgrid" aria-hidden="true"></canvas><canvas id="vfog" aria-hidden="true"></canvas><div id="vtokens"></div><div id="vcropline" hidden><span>Players' view</span></div><div id="vsel" hidden></div><div id="vbcur" hidden></div></div>`;
   const img = $('#vmap', board);
@@ -369,10 +370,10 @@ function layout() {
   const line = $('#vcropline', board), bc = st.board.crop;
   line.hidden = !(dmView() && bc && st.gmWhole);
   const wb = $('#vwhole', st.m);
-  if (wb) { wb.hidden = !bc || st.preview; wb.textContent = st.gmWhole ? '🔍 Cropped view' : '🗺 Whole map'; wb.classList.toggle('primary', !!st.gmWhole); }
+  if (wb) { wb.hidden = !bc || st.preview; wb.innerHTML = st.gmWhole ? '🔍 <span class="lbl">Cropped view</span>' : '🗺 <span class="lbl">Whole map</span>'; wb.classList.toggle('primary', !!st.gmWhole); }
   if (bc) Object.assign(line.style, { left: bc.x * w + 'px', top: bc.y * h + 'px', width: bc.w * w + 'px', height: bc.h * h + 'px' });
   rotImg($('#vmap', board), w, h, st.board.rotation);
-  const rb = $('#vrot', st.m); if (rb) { rb.hidden = st.preview || !st.mapUrl; rb.textContent = st.view3d ? '↻ Rotate map (everyone)' : '↻ Rotate'; }
+  const rb = $('#vrot', st.m); if (rb) { rb.hidden = st.preview || !st.mapUrl; rb.innerHTML = `↻ <span class="lbl">${st.view3d ? 'Rotate map (everyone)' : 'Rotate'}</span>`; }
   for (const c of [$('#vgrid', board), $('#vfog', board)]) { c.width = Math.round(w); c.height = Math.round(h); c.style.width = w + 'px'; c.style.height = h + 'px'; }
   drawGrid(); drawFog(); drawTokens();
   if (st.view3d) { $('#v3dwrap', st.m).style.top = $('#vscroll', st.m).offsetTop + 'px'; st.t3?.update(); }
@@ -944,7 +945,7 @@ function modelPicker(cx, cy, at) {
 // the table fills the screen like an app. Esc (or the button) brings everything back.
 function fullScreen(on) {
   document.body.classList.toggle('vtt-app', on);
-  const b = $('#vfs'); if (b) { b.setAttribute('aria-pressed', on); b.classList.toggle('primary', on); b.textContent = on ? '⛶ Exit full screen' : '⛶ Full screen'; }
+  const b = $('#vfs'); if (b) { b.setAttribute('aria-pressed', on); b.classList.toggle('primary', on); b.innerHTML = `⛶ <span class="lbl">${on ? 'Exit full screen' : 'Full screen'}</span>`; }
   const el = document.documentElement, fsEl = document.fullscreenElement || document.webkitFullscreenElement;
   if (on && !fsEl) (el.requestFullscreen || el.webkitRequestFullscreen)?.call(el)?.catch?.(() => {});
   if (!on && fsEl) (document.exitFullscreen || document.webkitExitFullscreen)?.call(document)?.catch?.(() => {});
@@ -1136,6 +1137,7 @@ async function panel(tab) {
     if (tab === 'enc') return encPanel(el);
     if (tab === 'scene' && !$('.vscene', el)) { // (like the notes, never redrawn while open: outcomes are typed here)
       const box = Object.assign(document.createElement('div'), { className: 'vscene', innerHTML: '<div class="loading"></div>' }); el.replaceChildren(box);
+      const goal = Object.assign(document.createElement('div'), { className: 'tip prose', id: 'vgoal', hidden: true }); el.prepend(goal); objectives();
       const { scenePanel } = await import('./adventure.js');
       return await scenePanel(box, null, { launch: (...a) => st.fight ? st.fight.launch(...a) : toast('The table is still loading. Try again in a moment.', { err: true }) });
     }
@@ -1468,6 +1470,9 @@ async function handoutsPanel(el) {
   $$('[data-show]', el).forEach(b => act(b, async () => { await q(sb.rpc('vtt_spotlight', { p_campaign: S.camp.id, p_handout: b.dataset.show })); toast('Showing it to the table.'); showHandout(b.dataset.show); await reload(['state']); handoutsPanel(el); }));
   act($('#hstop', el), async () => { await q(sb.rpc('vtt_spotlight', { p_campaign: S.camp.id, p_handout: null })); closeView(); await reload(['state']); handoutsPanel(el); });
 }
+
+// What the running session is meant to reach, above the scene.
+function objectives() { const g = $('#vgoal', st.m), t = st.session?.objectives; if (g) { g.hidden = !t; g.innerHTML = t ? `<b>This session:</b> ${esc(t)}` : ''; } }
 
 async function partyPanel(el) {
   const { drawMini } = await import('./live.js'), box = document.createElement('div');

@@ -112,7 +112,7 @@ async function tracker(m, id) {
     });
   };
   draw();
-  // The fight may also be run from the tabletop or in session mode: follow it here.
+  // The fight may also be run from the tabletop: follow it here.
   const busy = () => $('#dlg').open || document.activeElement?.matches('input,textarea,select');
   let t; const again = () => { clearTimeout(t); t = setTimeout(async () => { if (!m.isConnected || busy()) return; try { await f.load(); draw(); } catch (x) { fail(x); } }, 500); };
   on('encounters', p => {
