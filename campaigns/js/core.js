@@ -10,6 +10,9 @@ export const sb = window.supabase.createClient(CFG.url, CFG.key, {
     storageKey: 'sb-' + new URL(CFG.url).hostname.split('.')[0] + '-auth-token' }
 });
 export const SB_URL = CFG.url;
+// GIPHY's key for GIF search in chat. It is a browser key, sent with every search by design.
+// Empty = no GIPHY search (uploads and campaign GIFs still work).
+export const GIPHY_KEY = CFG.giphy ?? '';
 
 export const S = { user: null, profile: null, camps: [], camp: null, me: null, party: [], channels: [], unread: { channels: {}, dms: {}, mentions: 0 }, rt: null };
 
@@ -112,6 +115,8 @@ export const artUrl = path => path?.startsWith('http') ? path : `${SB_URL}/stora
 const signed = new Map();
 export async function fileUrl(path) {
   if (!path) return '';
+  // 'giphy:<id>' is a GIF from GIPHY search, shown straight from GIPHY.
+  if (path.startsWith('giphy:')) return /^giphy:[A-Za-z0-9]{1,64}$/.test(path) ? `https://media.giphy.com/media/${path.slice(6)}/giphy.gif` : '';
   const hit = signed.get(path);
   if (hit && hit.exp > Date.now()) return hit.url;
   // 'lib:<doc>/img/<file>' points at a book image in the reference library.
