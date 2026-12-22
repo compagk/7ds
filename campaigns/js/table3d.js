@@ -128,7 +128,7 @@ export async function open3d(wrap, ctx) {
     })());
     return models.get(m.path);
   }
-  // The board's grid, drawn on the flat tops of scenery (decks, roofs, floors, table tops) so
+  // The board's grid, drawn on the tops of scenery (decks, roofs, floors, treetops) so
   // squares can be counted up there too. Lines are in world space, lined up with the map's grid.
   const gridU = { uGridOn: { value: 0 }, uGridS: { value: 4 }, uGridO: { value: new T.Vector2() } };
   const gridded = new WeakMap();
@@ -140,9 +140,9 @@ export async function open3d(wrap, ctx) {
       Object.assign(sh.uniforms, gridU);
       sh.vertexShader = 'varying vec3 vGW;\nvarying vec3 vGN;\n' + sh.vertexShader.replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\nvGW = (modelMatrix * vec4(transformed, 1.0)).xyz;\nvGN = normalize(mat3(modelMatrix) * objectNormal);');
       sh.fragmentShader = 'uniform float uGridOn;\nuniform float uGridS;\nuniform vec2 uGridO;\nvarying vec3 vGW;\nvarying vec3 vGN;\n' + sh.fragmentShader.replace('#include <dithering_fragment>', `#include <dithering_fragment>
-        if (uGridOn > 0.5 && normalize(vGN).y > 0.95) {
-          vec2 gc = (vGW.xz - uGridO) / uGridS, gd = abs(fract(gc - 0.5) - 0.5) / max(fwidth(gc), vec2(1e-4));
-          gl_FragColor.rgb *= 1.0 - 0.45 * (1.0 - min(min(gd.x, gd.y), 1.0));
+        if (uGridOn > 0.5 && normalize(vGN).y > 0.6) {
+          vec2 gc = (vGW.xz - uGridO) / uGridS, gd = abs(fract(gc - 0.5) - 0.5) / max(1.5 * fwidth(gc), vec2(1e-4));
+          gl_FragColor.rgb *= 1.0 - 0.6 * (1.0 - min(min(gd.x, gd.y), 1.0));
         }`);
     };
     g.customProgramCacheKey = () => 'grid-top';
@@ -203,7 +203,7 @@ export async function open3d(wrap, ctx) {
     const props = ctx.props(), seenP = new Set();
     for (const p of props) {
       seenP.add(p.id);
-      const sig = [p.model_id, p.size, p.hidden, cellW].join('|');
+      const sig = [p.model_id, p.size, p.hidden, p.grid !== false, cellW].join('|');
       let o = propObjs.get(p.id);
       if (!o || o.userData.sig !== sig) {
         if (o) propsG.remove(o);
@@ -213,7 +213,7 @@ export async function open3d(wrap, ctx) {
         const pad = new T.Mesh(new T.CylinderGeometry(across / 2, across / 2, 0.08, 40), new T.MeshBasicMaterial({ color: 0xe0b24f, transparent: true, opacity: 0, depthWrite: false }));
         pad.position.y = 0.06; pad.userData.pad = true; o.add(pad);
         placeModel(p.model_id, across, p.hidden ? 0.45 : 1).then(m => { if (m && propObjs.get(p.id) === o) { m.userData.body = true;
-          m.traverse(c => { if (c.isMesh) c.material = Array.isArray(c.material) ? c.material.map(withGrid) : withGrid(c.material); }); o.add(m); if (o.userData.solid) syncPieces(); redraw(); } });
+          if (p.grid !== false) m.traverse(c => { if (c.isMesh) c.material = Array.isArray(c.material) ? c.material.map(withGrid) : withGrid(c.material); }); o.add(m); if (o.userData.solid) syncPieces(); redraw(); } });
       }
       const [x, z] = toWorld(p.x, p.y);
       o.position.set(x, p.lift * cellW, z); o.rotation.y = -p.turn * Math.PI / 180; o.userData.solid = !!p.solid;

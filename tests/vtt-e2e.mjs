@@ -516,6 +516,15 @@ await step('changing the grid keeps scenery the same size on the map', async () 
   const s1 = +psql(`select size from vtt_props where id = '${pid}'`);
   if (Math.abs(s1 - Math.min(200, s0 * 2)) > 0.02) throw new Error(`size ${s0} became ${s1} after doubling the grid`);
   await gm.waitForTimeout(600); await shot(gm, 'vtt-24-gm-grid-on-top');
+  // The DM turns the grid off and on for one piece from the right-click menu.
+  for (const [item, want] of [['Hide the grid on top', 'f'], ['Show the grid on top', 't']]) {
+    const at = await (await gm.waitForFunction(i => document.querySelector('#v3dwrap').__t3?.screenOf('prop', i), pid)).jsonValue();
+    await gm.mouse.click(at.x, at.y + 6, { button: 'right' }); await gm.waitForSelector('#vctx');
+    await gm.click(`#vctx [role=menuitem]:text("${item}")`);
+    for (let i = 0; i < 40 && psql(`select grid from vtt_props where id = '${pid}'`) !== want; i++) await gm.waitForTimeout(150);
+    if (psql(`select grid from vtt_props where id = '${pid}'`) !== want) throw new Error(item + ' did not save');
+    await gm.waitForTimeout(400);
+  }
   await gm.fill('#bgrid', String(g0)); await gm.press('#bgrid', 'Tab');
   for (let i = 0; i < 40 && +psql(`select size from vtt_props where id = '${pid}'`) === s1; i++) await gm.waitForTimeout(150);
   if (Math.abs(+psql(`select size from vtt_props where id = '${pid}'`) - s0) > 0.02) throw new Error('size did not come back');

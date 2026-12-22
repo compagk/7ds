@@ -454,9 +454,10 @@ function mapMenu(cx, cy, target) {
         { label: '➕ Bigger', keep: true, run: () => save({ size: Math.min(200, Math.round(p.size * 1.25 * 10) / 10) }) },
         { label: '➖ Smaller', keep: true, run: () => save({ size: Math.max(0.1, Math.round(p.size / 1.25 * 10) / 10) }) });
       items.push({ label: p.solid ? '⛰ Solid: on (tokens stand on it)' : '⛰ Make solid (tokens stand on it)', run: () => save({ solid: !p.solid }) },
+        { label: p.grid !== false ? '▦ Hide the grid on top' : '▦ Show the grid on top', run: () => save({ grid: p.grid === false }) },
         { label: p.hidden ? '👁 Show to players' : '🙈 Hide from players', run: () => save({ hidden: !p.hidden }) },
         { label: '⧉ Copy', run: async () => {
-          const row = { board_id: p.board_id, campaign_id: p.campaign_id, model_id: p.model_id, size: p.size, turn: p.turn, lift: p.lift, hidden: p.hidden, solid: !!p.solid, x: Math.min(1, p.x + 0.03), y: Math.min(1, p.y + 0.03) };
+          const row = { board_id: p.board_id, campaign_id: p.campaign_id, model_id: p.model_id, size: p.size, turn: p.turn, lift: p.lift, hidden: p.hidden, grid: p.grid !== false, solid: !!p.solid, x: Math.min(1, p.x + 0.03), y: Math.min(1, p.y + 0.03) };
           const c = await q(sb.from('vtt_props').insert(row).select().single()); st.selProp = c.id; await reload(); refreshPanel(); } },
         ...(p.locked ? [] : ['-']), ...(p.locked ? [] : [{ label: '🗑 Remove from the board', danger: true, run: async () => { await q(sb.from('vtt_props').delete().eq('id', p.id)); sync(); if (st.selProp === p.id) st.selProp = null; await reload(); refreshPanel(); } }]));
     }
@@ -881,6 +882,7 @@ function modelsPanel(el) {
       <label class="fld"><span>Turn: <b id="pturnv">${Math.round(sel.turn)}°</b></span><input type="range" id="pturn" min="0" max="345" step="15" value="${Math.round(sel.turn / 15) * 15 % 360}" ${sel.locked ? 'disabled' : ''}></label>
       <label class="fld"><span>Height above the ground (squares)</span><input type="number" id="plift" min="-50" max="200" step="0.5" value="${sel.lift}" ${sel.locked ? 'disabled' : ''}></label>
       <label class="check"><input type="checkbox" id="psolid" ${sel.solid ? 'checked' : ''}> ⛰ Solid (tokens stand on top of it, like a ship's deck)</label>
+      <label class="check"><input type="checkbox" id="pgrid" ${sel.grid !== false ? 'checked' : ''}> ▦ Grid on its top (when the board has a grid)</label>
       <label class="check"><input type="checkbox" id="phid" ${sel.hidden ? 'checked' : ''}> Hidden from players</label>
       <button class="small danger" id="pdel" style="width:100%" ${sel.locked ? 'disabled' : ''}>Remove from the board</button></div>` : ''}
     <p class="note">${st.view3d ? 'Drag scenery in the 3D view to move it. Click it to pick it.' : 'Turn on 🧊 3D (above the map) to see and drag scenery and models.'}</p>` : '<p class="muted">Pick a board to place scenery.</p>'}`;
@@ -926,6 +928,7 @@ function modelsPanel(el) {
   $('#phid', el).onchange = e => save({ hidden: e.target.checked }, true);
   $('#plock', el).onchange = e => save({ locked: e.target.checked }, true);
   $('#psolid', el).onchange = e => save({ solid: e.target.checked });
+  $('#pgrid', el).onchange = e => save({ grid: e.target.checked });
   act($('#pdel', el), async () => { await q(sb.from('vtt_props').delete().eq('id', sel.id)); sync(); st.selProp = null; await reload(); modelsPanel(el); });
 }
 
