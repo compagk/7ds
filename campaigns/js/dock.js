@@ -251,7 +251,9 @@ function swReg() {
   reg = navigator.serviceWorker.register('sw.js').catch(() => null);
   return reg;
 }
-if (alertsOn()) { swReg(); setTimeout(() => pushSync(false), 3000); }
+// Registered for everyone: besides alerts, it keeps the site's files in step after an update (sw.js).
+swReg();
+if (alertsOn()) setTimeout(() => pushSync(false), 3000);
 navigator.serviceWorker?.addEventListener('message', e => {
   const d = e.data || {}; if (d.type !== 'open-chat') return;
   const camp = /^#\/c\/([0-9a-f-]{36})/.exec(d.route || '')?.[1];
