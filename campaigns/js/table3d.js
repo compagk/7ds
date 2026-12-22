@@ -279,7 +279,7 @@ export async function open3d(wrap, ctx) {
     const onTop = drag.k === 'token' && ray.intersectObjects(solidBodies(), true)[0];
     if (onTop) hit.copy(onTop.point); else if (!ray.ray.intersectPlane(plane, hit)) return;
     const [x, y] = toMap(hit.x, hit.z);
-    if (drag.k === 'token') ctx.dragToken(drag.item, x, y); else { drag.item.x = x; drag.item.y = y; syncPieces(); }
+    if (drag.k === 'token') ctx.dragToken(drag.item, x, y); else { const at = ctx.snapProp ? ctx.snapProp(drag.item, x, y) : { x, y }; drag.item.x = at.x; drag.item.y = at.y; syncPieces(); }
   });
   const up = () => {
     if (!drag) return; const d = drag; drag = null; controls.enabled = true;
