@@ -3,15 +3,30 @@
 // people who may read it, plus a shared key. This function only encrypts and delivers; it reads
 // nothing else. Addresses the push service says are gone (404/410) are removed.
 //
-// Secrets (Edge Function secrets): PUSH_HOOK_SECRET (same value as Vault 'push_hook_secret'),
-// VAPID_PUBLIC_KEY (raw P-256 point, base64url; also in campaigns/js/dock.js), VAPID_PRIVATE_KEY
-// (the private scalar d, base64url), VAPID_SUBJECT (https: or mailto: contact for push services).
-// SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY are provided by Supabase.
-// Deploy with JWT verification off: the shared key is the check.
+// Keys live in the database's Vault and are read once through public.push_config() (service role
+// only): push_hook_secret (the shared key the trigger sends), push_vapid_public (raw P-256 point,
+// base64url; also in campaigns/js/dock.js), push_vapid_private (the private scalar d, base64url) and
+// push_vapid_subject (https: or mailto: contact for push services). SUPABASE_URL and
+// SUPABASE_SERVICE_ROLE_KEY are provided by Supabase. (For local tests the same names in upper
+// case can come from the environment instead.) Deploy with JWT verification off: the shared key is the check.
 
 type Sub = { endpoint: string; p256dh: string; auth: string };
 type Msg = { title: string; body: string; tag: string; route: string; kind: string; id: string };
 
+let conf: Record<string, string> | null = null;
+async function config(): Promise<Record<string, string>> {
+  if (conf) return conf;
+  const local = env('PUSH_HOOK_SECRET');
+  if (local) return conf = { push_hook_secret: local, push_vapid_public: env('VAPID_PUBLIC_KEY'), push_vapid_private: env('VAPID_PRIVATE_KEY'), push_vapid_subject: env('VAPID_SUBJECT') };
+  const r = await fetch(`${env('SUPABASE_URL')}/rest/v1/rpc/push_config`, { method: 'POST', body: '{}',
+    headers: { 'Content-Type': 'application/json', ...svc() } });
+  if (!r.ok) throw new Error('push_config ' + r.status);
+  const c = await r.json();
+  if (c?.push_hook_secret && c.push_vapid_private) conf = c; // (kept only once it is set up)
+  return c || {};
+}
+// The service key goes in apikey; a JWT-style key also goes in Authorization (new sb_secret_ keys must not).
+const svc = (): Record<string, string> => { const k = env('SUPABASE_SERVICE_ROLE_KEY'); return k.startsWith('sb_') ? { apikey: k } : { apikey: k, Authorization: 'Bearer ' + k }; };
 const env = (k: string): string => ((globalThis as any).Deno ? (globalThis as any).Deno.env.get(k) : (globalThis as any).process?.env?.[k]) || '';
 const te = new TextEncoder();
 const b64u = (b: Uint8Array): string => btoa(String.fromCharCode(...b)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
@@ -41,13 +56,13 @@ export async function encrypt(sub: Sub, text: string): Promise<Uint8Array> {
 
 let signer: CryptoKey | null = null;
 async function vapid(endpoint: string): Promise<string> {
-  const pub = unb64u(env('VAPID_PUBLIC_KEY'));
-  if (!signer) signer = await crypto.subtle.importKey('jwk', { kty: 'EC', crv: 'P-256', d: env('VAPID_PRIVATE_KEY'), x: b64u(pub.slice(1, 33)), y: b64u(pub.slice(33, 65)), ext: true },
+  const c = await config(), pub = unb64u(c.push_vapid_public);
+  if (!signer) signer = await crypto.subtle.importKey('jwk', { kty: 'EC', crv: 'P-256', d: c.push_vapid_private, x: b64u(pub.slice(1, 33)), y: b64u(pub.slice(33, 65)), ext: true },
     { name: 'ECDSA', namedCurve: 'P-256' }, false, ['sign']);
   const part = (o: unknown) => b64u(te.encode(JSON.stringify(o)));
-  const unsigned = part({ typ: 'JWT', alg: 'ES256' }) + '.' + part({ aud: new URL(endpoint).origin, exp: Math.floor(Date.now() / 1000) + 12 * 3600, sub: env('VAPID_SUBJECT') });
+  const unsigned = part({ typ: 'JWT', alg: 'ES256' }) + '.' + part({ aud: new URL(endpoint).origin, exp: Math.floor(Date.now() / 1000) + 12 * 3600, sub: c.push_vapid_subject });
   const sig = new Uint8Array(await crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, signer, te.encode(unsigned)));
-  return `vapid t=${unsigned}.${b64u(sig)}, k=${env('VAPID_PUBLIC_KEY')}`;
+  return `vapid t=${unsigned}.${b64u(sig)}, k=${c.push_vapid_public}`;
 }
 
 async function deliver(sub: Sub, text: string, urgent: boolean): Promise<number> {
@@ -60,7 +75,8 @@ async function deliver(sub: Sub, text: string, urgent: boolean): Promise<number>
 }
 
 export async function handler(req: Request): Promise<Response> {
-  const key = env('PUSH_HOOK_SECRET');
+  let key = '';
+  try { key = (await config()).push_hook_secret || ''; } catch { conf = null; return new Response('not set up', { status: 503 }); }
   if (req.method !== 'POST' || !key || req.headers.get('x-push-key') !== key) return new Response('no', { status: 401 });
   let data: { subs?: Sub[]; msg?: Msg };
   try { data = await req.json(); } catch { return new Response('bad json', { status: 400 }); }
@@ -72,7 +88,7 @@ export async function handler(req: Request): Promise<Response> {
   if (gone.length && env('SUPABASE_URL') && env('SUPABASE_SERVICE_ROLE_KEY')) {
     const list = gone.map(e => '"' + e.replace(/"/g, '') + '"').join(',');
     await fetch(`${env('SUPABASE_URL')}/rest/v1/push_subs?endpoint=in.(${encodeURIComponent(list)})`, { method: 'DELETE',
-      headers: { apikey: env('SUPABASE_SERVICE_ROLE_KEY'), Authorization: 'Bearer ' + env('SUPABASE_SERVICE_ROLE_KEY') } }).catch(() => {});
+      headers: svc() }).catch(() => {});
   }
   return Response.json({ sent: codes.filter(c => c >= 200 && c < 300).length, gone: gone.length, failed: codes.filter(c => !(c >= 200 && c < 300) && c !== 404 && c !== 410).length });
 }

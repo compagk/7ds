@@ -78,6 +78,15 @@ exception when others then
 end $$;
 revoke all on function public.push_fanout() from public, anon, authenticated;
 
+-- The push function's keys, from Vault (service role only).
+create or replace function public.push_config() returns jsonb
+language sql stable security definer set search_path = '' as $$
+  select coalesce(jsonb_object_agg(name, decrypted_secret), '{}'::jsonb) from vault.decrypted_secrets
+   where name in ('push_hook_secret', 'push_vapid_public', 'push_vapid_private', 'push_vapid_subject');
+$$;
+revoke all on function public.push_config() from public, anon, authenticated;
+grant execute on function public.push_config() to service_role;
+
 drop trigger if exists push_messages on public.messages;
 create trigger push_messages after insert on public.messages for each row execute function public.push_fanout();
 drop trigger if exists push_dm_messages on public.dm_messages;

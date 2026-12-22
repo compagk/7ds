@@ -177,8 +177,8 @@ export async function setAlerts(on) {
 // Push: alerts that reach this device even when the site is closed (and on phones, which pause
 // pages in the background). The browser gives an address; the server sends each new message there
 // for the people who may read it. iPhones allow it only for the site added to the Home Screen.
-// VAPID_PUBLIC is the server's public key (the private half is a server secret); empty = no push yet.
-const VAPID_PUBLIC = '';
+// VAPID_PUBLIC is the server's public key (the private half is kept in the database's Vault).
+const VAPID_PUBLIC = 'BPXGvtF82txH_7RqJtXr2H4vjG39L9RpLb8WlbeY3oDmfiGeakAD_m-mWhctN-t4y_-YntWX-GMNas-lJb9BeLo';
 const vapid = () => window.SEVENDS_CONFIG?.vapid ?? VAPID_PUBLIC;
 const PUSHED = '7ds-push-on';
 export const pushPossible = () => !!vapid() && 'serviceWorker' in navigator && 'PushManager' in window;
