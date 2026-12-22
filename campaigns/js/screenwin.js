@@ -10,23 +10,27 @@ const winName = () => '7ds-screen-' + S.camp.id;
 export const inScreenWindow = () => window.name === winName();
 
 // Opens the GM screen in its own window, or brings the open one to the front as it is. With a
-// second monitor the browser may ask once to "manage windows"; allowed, the window opens there.
+// second monitor the browser may ask once to "manage windows on all your displays"; when that is
+// allowed the window goes to the other monitor. It never waits for the answer: until then it is an
+// ordinary window that can be dragged over.
 export async function openScreen() {
   const hash = route('screen'), url = location.origin + location.pathname + hash;
   if (inScreenWindow()) { location.hash = hash; return; }
-  const at = await otherMonitor() || { width: Math.min(1500, screen.availWidth), height: Math.min(1000, screen.availHeight) };
+  const may = screen.isExtended && window.getScreenDetails && await navigator.permissions.query({ name: 'window-management' }).then(p => p.state, () => 'denied');
+  const known = may === 'granted' ? await otherMonitor() : null;
+  const at = known || { width: Math.min(1500, screen.availWidth), height: Math.min(1000, screen.availHeight) };
   const w = window.open('', winName(), 'popup,' + Object.entries(at).map(([k, v]) => `${k}=${Math.round(v)}`).join(','));
   if (!w) { toast(`Your browser blocked the new window. <a href="${esc(hash)}" target="_blank" rel="noopener">Open the GM screen in a tab</a>`, { err: true, ms: 15000 }); return; }
   let there = false; try { there = w.location.hash === hash; } catch { /* it went to another site */ }
   if (!there) w.location.href = url;
   w.focus();
+  if (may === 'prompt' && !there) otherMonitor().then(o => { if (o && !w.closed) { w.moveTo(o.left, o.top); w.resizeTo(o.width, o.height); } });
 }
 async function otherMonitor() {
-  if (!screen.isExtended || !window.getScreenDetails) return null;
   try {
     const d = await window.getScreenDetails(), o = d.screens.find(s => s !== d.currentScreen);
     return o ? { left: o.availLeft, top: o.availTop, width: o.availWidth, height: o.availHeight } : null;
-  } catch { return null; } // not allowed: an ordinary window, which can be dragged over
+  } catch { return null; } // not allowed
 }
 
 // What a card refers to: two cards with the same key show the same thing.

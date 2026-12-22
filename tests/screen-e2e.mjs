@@ -25,6 +25,9 @@ const gm = await account('Keeper'), mara = await account('Mara');
 const cid = ok(await gm.sb.rpc('create_campaign', { p_name: 'Screen test', p_description: '', p_settings: { starting_level: 3, max_level: 20, allow_import: true, godshards: true } }));
 const inv = ok(await gm.sb.from('campaign_invites').insert({ campaign_id: cid, label: '' }).select().single());
 ok(await mara.sb.rpc('join_campaign', { p_code: inv.code }));
+const sheet = { id: 'c1', name: 'Mara Quill', people: 'Human', level: 3, abilities: { STR: 10, DEX: 16, CON: 14, INT: 10, WIS: 12, CHA: 8 }, saves: ['DEX'], skills: { Perception: 1, Insight: 1 }, armor: 'leather', hp: 20, temp: 0, resolve: 2, conditions: [], disciplines: [{ name: 'Blade Mastery', ability: 'DEX', rank: 1, known: ['Edge Inspection'] }], weapons: [{ name: 'Dagger', ability: 'DEX', die: '1d4', type: 'piercing', bonus: 0 }], gear: [], coins: {} };
+ok(await mara.sb.from('characters').upsert({ owner: mara.id, id: 'c1', name: sheet.name, data: sheet }));
+ok(await mara.sb.rpc('select_character', { p_campaign: cid, p_char: 'c1' }));
 const npc = ok(await gm.sb.from('codex').insert({ campaign_id: cid, kind: 'npc', name: 'Old Pike', summary: 'Mends nets.' }).select().single());
 ok(await gm.sb.from('monsters').insert({ campaign_id: cid, name: 'Dock rat', data: { ac: 11, hp: 4, cr: '0', text: 'Bite +2.' } }));
 const node = async (kind, title, parent_id, content = {}) => ok(await gm.sb.from('adventure_nodes').insert({ campaign_id: cid, kind, title, parent_id, sort: 0, content }).select().single());
@@ -70,9 +73,15 @@ await step('cards are added from the drawer: campaign entries, creatures, one pa
   assert.match(W.url(), /\/screen$/);
   await until('saved', async () => (await layout())?.pages[0].cards.some(c => c.part === 'Bowline'));
 });
+await step('party and character cards show the sheet\'s numbers, and follow damage given at the table', async () => {
+  await W.waitForSelector('.k-party:has-text("AC 14"):has-text("20/28"):has-text("Perception 13")');
+  await W.fill('.gs-drawer input[type=search]', 'quill'); await W.click('[aria-label="Add Mara Quill"]'); await card(W, 'Mara Quill').locator('text=Dagger +5, 1d4+3 piercing').waitFor();
+  ok(await gm.sb.rpc('gm_update_character', { p_campaign: cid, p_user: mara.id, p_patch: { hp: 9 }, p_reason: '' }));
+  await W.waitForSelector('.k-party:has-text("9/28")'); await W.waitForSelector('.k-char:has-text("9/28")'); await card(W, 'Mara Quill').locator('.gs-x').click();
+});
 await step('a card is removed, and Undo brings it back to the same place', async () => {
   const before = await names(W); await card(W, 'Dock rat').locator('.gs-x').click(); assert.ok(!(await names(W)).includes('Dock rat'));
-  await W.click('[data-undo]'); await card(W, 'Dock rat').locator('text=Bite +2.').waitFor(); assert.deepEqual(await names(W), before);
+  await W.locator('[data-undo]').last().click(); await card(W, 'Dock rat').locator('text=Bite +2.').waitFor(); assert.deepEqual(await names(W), before);
   await W.click('[data-close]');
 });
 await step('cards are dragged to a new place and resized, and stay that way after a reload', async () => {
@@ -102,9 +111,9 @@ await step('pages: a new one, a card dragged onto its tab, renaming and deleting
 await step('the DM\'s own note and picture; the note stays in step with the one at the table', async () => {
   await W.click('[data-add]'); await W.click('[data-write]'); await W.fill('#gsnf input', 'Prices'); await W.click('#gsnf .primary');
   await W.fill('.gs-note', 'Rope 1 Crown'); await card(W, 'Prices').locator('text=Saved').waitFor();
-  await G.click('[data-tab=notes]'); await G.waitForSelector('#vpanel textarea'); assert.equal(await G.inputValue('#vpanel textarea'), 'Rope 1 Crown');
-  await G.fill('#vpanel textarea', 'Rope 2 Crowns'); await W.waitForFunction(() => document.querySelector('.gs-note').value === 'Rope 2 Crowns');
-  await W.fill('.gs-note', 'Rope 3 Crowns'); await G.waitForFunction(() => document.querySelector('#vpanel textarea').value === 'Rope 3 Crowns');
+  await G.click('[data-tab=notes]'); await G.waitForSelector('.vtt-side[data-list=notes] textarea'); assert.equal(await G.inputValue('.vtt-side[data-list=notes] textarea'), 'Rope 1 Crown');
+  await G.fill('.vtt-side[data-list=notes] textarea', 'Rope 2 Crowns'); await W.waitForFunction(() => document.querySelector('.gs-note').value === 'Rope 2 Crowns');
+  await W.fill('.gs-note', 'Rope 3 Crowns'); await G.waitForFunction(() => document.querySelector('.vtt-side[data-list=notes] textarea').value === 'Rope 3 Crowns');
   await W.setInputFiles('.gs-drawer input[type=file]', new URL('../assets/art/map.jpg', import.meta.url).pathname); await W.waitForFunction(() => document.querySelector('.gs-img')?.naturalWidth > 0);
   const h = ok(await mara.sb.from('handouts').select('id').eq('campaign_id', cid)); assert.equal(h.length, 0, 'players do not see it'); await W.click('[data-close]');
 });

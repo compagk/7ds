@@ -363,13 +363,14 @@ async function sceneCard(el, ctx) {
 
 async function bookCard(el, ctx) {
   const { doc, sec, part, n = 0, t } = ctx.card, s = await bookPage(doc, sec);
+  let at = s.page;
   if (part) {
     const x = headings(s.box).find(y => y.t === part && y.n === n) || headings(s.box).find(y => y.t === part);
-    if (x) { const keep = under(x.h); keep.shift(); s.box.replaceChildren(...keep); } // (else the book was reworded: the whole page is shown)
+    if (x) { at = x.h.closest('[data-page]')?.dataset.page || at; const keep = under(x.h); keep.shift(); s.box.replaceChildren(...keep); } // (else the book was reworded: the whole page is shown)
   }
   if (t) ctx.title(t);
   scores(s.box); el.replaceChildren(s.box);
-  if (s.page != null) { ctx.tools.innerHTML = `<button type="button" class="small ghost" title="Read the whole page">p. ${esc(s.page)}</button>`; $('button', ctx.tools).onclick = () => peek(doc, sec, part || '').catch(fail); }
+  if (at != null) { ctx.tools.innerHTML = `<button type="button" class="small ghost" title="Read the whole page">p. ${esc(at)}</button>`; $('button', ctx.tools).onclick = () => peek(doc, sec, part || '').catch(fail); }
   await enhanceBook(s.box, doc, S.camp.id);
 }
 
