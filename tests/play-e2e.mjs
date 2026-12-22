@@ -30,6 +30,7 @@ async function open(who, opts = {}) {
   const c = await browser.newContext({ viewport: { width: 1360, height: 860 }, ...opts }); await c.addInitScript(cfg => { window.SEVENDS_CONFIG = cfg; }, CFG);
   const p = await c.newPage(); pages.push(p);
   p.on('pageerror', e => errors.push(`[${who.email}] ${e.message}`));
+  p.lists = []; p.on('request', r => { const t = /\/rest\/v1\/(vtt_\w+)/.exec(r.url()); if (t && r.method() === 'GET') p.lists.push(t[1]); });
   p.downloads = []; p.on('request', r => { if (/\/object\/sign\/files\/.*token=/.test(r.url())) p.downloads.push(r.url()); });
   await p.goto(BASE + '/campaigns/'); await p.fill('#authform input[name=email]', who.email); await p.fill('#authform input[name=password]', PASS); await p.click('#authform button[type=submit]'); await p.waitForSelector('.ctile');
   return p;
@@ -91,6 +92,44 @@ await step('a live update does not swallow a click or forget a chosen file in th
   await G.click('[data-tab=models]'); await G.waitForSelector('#mup'); await G.setInputFiles('#mup input[type=file]', { name: 'Pier.glb', mimeType: '', buffer: Buffer.from('x') });
   ok(await gm.sb.from('vtt_boards').update({ name: 'Harbor' }).eq('id', board.id)); await G.waitForFunction(() => /^Harbor$/.test(document.querySelector('#vtitle').textContent.trim())); await G.waitForTimeout(600);
   assert.equal(await G.$eval('#mup input[type=file]', i => i.files.length), 1);
+});
+await step('each change at the table reaches players and a second DM window without loading everything again', async () => {
+  const G2 = await open(gm), all = [T, G, G2], glb = `${cid}/gm/pier-${run}.glb`;
+  const model = ok(await gm.sb.from('vtt_models').insert({ campaign_id: cid, name: 'Building - Pier', path: glb, bytes: 10 }).select().single());
+  for (const p of [G, G2, T]) { await go(p, 'home'); await go(p, 'table'); await p.waitForSelector('#vtitle:has-text("Harbor")'); }
+  await G2.click('[data-tab=tokens]'); await G.waitForTimeout(3500); // connected, and the after-connection check is done
+  const quiet = async (label, fn, seen, may = []) => {
+    for (const p of all) p.lists.length = 0;
+    await fn(); for (const p of all) await seen(p); await G.waitForTimeout(500);
+    for (const p of all) assert.deepEqual(p.lists.filter(x => !may.includes(x)), [], label);
+  };
+  const tok = (p, label, n = 1) => p.waitForFunction(([l, n]) => document.querySelectorAll(`.vtok[aria-label="${l}"]`).length === n, [label, n], { timeout: 8000 });
+  let t, prop;
+  await quiet('add a token', async () => { t = ok(await gm.sb.from('vtt_tokens').insert({ board_id: board.id, campaign_id: cid, label: 'Gull', kind: 'npc', x: 0.2, y: 0.2 }).select().single()); }, p => tok(p, 'Gull'));
+  await G2.waitForSelector('#vpanel [data-t]:has-text("Gull")');
+  await quiet('move a token', async () => { ok(await gm.sb.from('vtt_tokens').update({ x: 0.8 }).eq('id', t.id)); }, p => p.waitForFunction(() => { const b = document.querySelector('.vtok[aria-label="Gull"]').getBoundingClientRect(), v = document.querySelector('#vin').getBoundingClientRect(); return Math.abs((b.left + b.width / 2 - v.left) / v.width - 0.8) < 0.02; }));
+  await quiet('rename a board', async () => { ok(await gm.sb.from('vtt_boards').update({ name: 'Old harbor' }).eq('id', board.id)); }, p => p.waitForSelector('#vtitle:has-text("Old harbor")'), ['vtt_boards']);
+  await quiet('fog', async () => { ok(await gm.sb.from('vtt_boards').update({ fog: true, reveals: [{ x: 0, y: 0, w: 0.5, h: 1 }] }).eq('id', board.id)); },
+    p => p.waitForFunction(() => { const c = document.querySelector('#vfog'), a = x => c.getContext('2d').getImageData(c.width * x, c.height / 2, 1, 1).data[3]; return a(0.25) === 0 && a(0.75) > 0; }), ['vtt_boards']);
+  // Scenery brings its model only to a browser that doesn't know it yet, once.
+  for (const p of all) p.lists.length = 0;
+  prop = ok(await gm.sb.from('vtt_props').insert({ board_id: board.id, campaign_id: cid, model_id: model.id }).select().single()); await G.waitForTimeout(1200);
+  assert.deepEqual([T.lists, G.lists, G2.lists], [['vtt_models'], [], []]);
+  await quiet('move scenery', async () => { ok(await gm.sb.from('vtt_props').update({ x: 0.3 }).eq('id', prop.id)); }, async () => {});
+  // Hiding and removing in one DM window reaches everyone, the other DM window too.
+  await G.click('[data-tab=tokens]'); await G.click(`[data-vis="${t.id}"]`); await tok(T, 'Gull', 0); await G2.waitForSelector('.vtok.hid[aria-label="Gull"]');
+  await G.click(`[data-vis="${t.id}"]`); await tok(T, 'Gull');
+  await G.click('.vtok[aria-label="Gull"]', { button: 'right' }); await G.click('#vctx button:has-text("Remove token")'); await G.click('#dlg button[value=yes]'); for (const p of all) await tok(p, 'Gull', 0);
+  // Two quick fog strokes: neither is lost to the echo of the first.
+  await G.evaluate(() => { document.querySelector('[data-tool=reveal]').click(); document.querySelector('[data-shape=box]').click(); });
+  const v = await G.locator('#vin').boundingBox(), drag = async (a, b) => { await G.mouse.move(v.x + v.width * a, v.y + v.height * 0.2); await G.mouse.down(); await G.mouse.move(v.x + v.width * b, v.y + v.height * 0.4, { steps: 4 }); await G.mouse.up(); };
+  await drag(0.6, 0.65); await drag(0.7, 0.75); await drag(0.8, 0.85); await G.waitForTimeout(1200);
+  assert.equal(ok(await gm.sb.from('vtt_boards').select('reveals').eq('id', board.id).single()).reveals.length, 4);
+});
+await step('changes made while a player was offline show up when they are back', async () => {
+  await T.context().setOffline(true); await T.waitForTimeout(500);
+  ok(await gm.sb.from('vtt_tokens').insert({ board_id: board.id, campaign_id: cid, label: 'Storm crow', kind: 'npc' }));
+  await T.context().setOffline(false); await T.waitForSelector('.vtok[aria-label="Storm crow"]', { timeout: 60000, state: 'attached' });
 });
 await step('the folded chat button is small on phones', async () => { const b = await T.locator('.cwin-list').boundingBox(); assert.ok(b.width < 120, 'width ' + b.width); });
 assert.deepEqual(errors, []); await browser.close(); console.log('all ok');
