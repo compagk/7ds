@@ -13,7 +13,7 @@ export function toolsPanel(el, tabs, opts = {}) {
   el.innerHTML = `${tabs.length > 1 ? `<nav class="tabs vtt-rtabs" role="tablist">${tabs.map(t => `<a href="#" role="tab" data-tt="${t}">${NAMES[t]}</a>`).join('')}</nav>` : ''}
     ${tabs.map(t => `<div class="tool-pane" data-tp="${t}" hidden></div>`).join('')}`;
   const show = t => {
-    localStorage.setItem(k, t);
+    if (tabs.length > 1) localStorage.setItem(k, t);
     $$('[data-tt]', el).forEach(a => { a.classList.toggle('on', a.dataset.tt === t); a.setAttribute('aria-selected', a.dataset.tt === t); });
     $$('[data-tp]', el).forEach(p => { p.hidden = p.dataset.tp !== t; });
     const p = $(`[data-tp="${t}"]`, el);

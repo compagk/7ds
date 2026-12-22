@@ -58,6 +58,8 @@ async function signUp(p, name, url = BASE + '/campaigns/') {
   await p.fill('#authform input[name=password]', 'correct-horse-9');
   await p.click('#authform button[type=submit]');
 }
+// Opens one of the DM's lists beside the map; pressing its button again would close it.
+const tab = async (p, name) => { if (!await p.locator(`.vtt-tabs [data-tab=${name}].on`).count()) await p.click(`[data-tab=${name}]`); };
 const tokPos = (p, label) => p.evaluate(l => { const b = document.querySelector(`.vtok[aria-label="${l}"]`); if (!b) return null; const r = b.getBoundingClientRect(), v = document.querySelector('#vboard').getBoundingClientRect(); return { x: (r.left + r.width / 2 - v.left) / v.width, y: (r.top + r.height / 2 - v.top) / v.height }; }, label);
 
 const gm = await ctx('gm');
@@ -108,7 +110,7 @@ await step('the DM makes a board from a book player map and puts it on the table
   if (opts.some((p, i) => i && p < opts[i - 1])) throw new Error('book maps not in book order: ' + opts.join(','));
   await gm.click('#bcancel');
   await gm.click('#ont'); await gm.waitForSelector('text=On the table: players see this');
-  await gm.click('[data-tab=tokens]'); await gm.click('#tparty'); await gm.waitForSelector('.vtok[aria-label="Mara"]');
+  await tab(gm, 'tokens'); await gm.click('#tparty'); await gm.waitForSelector('.vtok[aria-label="Mara"]');
   await gm.click('#tnew'); await gm.fill('#tf input[name=label]', 'Sea wolf'); await gm.click('#tf button.primary'); await gm.waitForSelector('.vtok.hid[aria-label="Sea wolf"]');
 });
 await step('players see the board under fog, their tokens, and not the hidden one', async () => {
@@ -167,7 +169,7 @@ await step("a player can't move someone else's token", async () => {
   if (Math.abs(after.x - before.x) > 0.01 || Math.abs(after.y - before.y) > 0.01) throw new Error('token moved');
 });
 await step('the DM shows the hidden token, then hides it again', async () => {
-  await gm.click('[data-tab=tokens]'); await gm.locator('[data-vis]').last().click();
+  await tab(gm, 'tokens'); await gm.locator('[data-vis]').last().click();
   await mara.waitForSelector('.vtok[aria-label="Sea wolf"]', { timeout: 8000 });
   await gm.locator('[data-vis]').last().click();
   await mara.waitForSelector('.vtok[aria-label="Sea wolf"]', { state: 'detached', timeout: 8000 });
@@ -199,10 +201,10 @@ await step('a roll shows 3D dice for the roller and the rest of the table', asyn
   await mara.check('#d3d');
   // The dice column lists the table's recent rolls, live.
   await mara.waitForSelector('.vtt-chat .tool-feed >> text=2d6+1d20');
-  await gm.click('[data-tt=dice]'); await gm.waitForSelector('.vtt-chat .tool-feed >> text=2d6+1d20');
+  await gm.click('[data-dmore]'); await gm.waitForSelector('.vdice .tool-feed >> text=2d6+1d20'); await gm.click('[data-dmore]');
 });
 await step('the DM shows a handout and it pops up for players', async () => {
-  await gm.click('[data-tab=handouts]'); await gm.fill('#hfind', '');
+  await tab(gm, 'handouts'); await gm.fill('#hfind', '');
   if (await gm.locator('.vfold').count()) { const f = gm.locator('.vfold:not([open])').first(); if (await f.count()) await f.locator('summary').click(); }
   const btn = gm.locator('[data-show]:visible').first(); await btn.click(); await gm.waitForSelector('text=Showing');
   for (const p of players) { await p.waitForSelector('#vview img', { timeout: 8000 }); await p.waitForFunction(() => { const i = document.querySelector('#vview img'); return i && i.complete && i.naturalWidth > 0; }, null, { timeout: 15000 }); }
@@ -288,7 +290,7 @@ await step('the DM crops the board and players see only that part of the map', a
   await gm.click('#vwhole'); await gm.waitForSelector('#vcropline:not([hidden])');
   if (parseFloat(await mara.evaluate(() => document.querySelector('#vin').style.left)) > -10) throw new Error("DM's whole-map switch changed the players' view");
   await gm.click('#vwhole'); await gm.waitForSelector('#vcropline', { state: 'hidden' });
-  await gm.click('[data-tab=boards]'); await gm.click('#cropclear');
+  await tab(gm, 'boards'); await gm.click('#cropclear');
   await mara.waitForFunction(() => Math.abs(parseFloat(document.querySelector('#vin').style.left)) < 1, null, { timeout: 8000 });
 });
 await step('the DM rotates the board and fog, tokens and players turn with it', async () => {
@@ -320,7 +322,7 @@ await step('the DM rotates the board and fog, tokens and players turn with it', 
   if (Math.abs(t2.x - t0.x) > 0.04 || Math.abs(t2.y - t0.y) > 0.04) throw new Error('four turns did not bring the token back');
 });
 await step('the DM uploads a 3D model; players can only load it once it is in play', async () => {
-  await gm.click('[data-tab=models]');
+  await tab(gm, 'models');
   await gm.setInputFiles('#mup input[type=file]', { name: 'tower.glb', mimeType: 'application/octet-stream', buffer: glbBox(3) });
   await gm.fill('#mup input[name=name]', 'Tower'); await gm.click('#mup button');
   await gm.waitForSelector('[data-place]');
@@ -340,7 +342,7 @@ await step('the DM uploads a 3D model; players can only load it once it is in pl
   const ins = await sb.from('vtt_props').insert({ board_id: psql(`select board_id from vtt_state where campaign_id = '${cid}'`), campaign_id: cid, model_id: psql(`select id from vtt_models where campaign_id = '${cid}'`) });
   if (!ins.error) throw new Error('player could place scenery');
   // give Mara's token the model too
-  await gm.click('[data-tab=tokens]'); await gm.click('[data-t]:text("Mara")');
+  await tab(gm, 'tokens'); await gm.click('[data-t]:text("Mara")');
   await gm.selectOption('#tf select[name=model]', { label: 'Tower' }); await gm.click('#tf button.primary');
   await gm.waitForFunction(() => !document.querySelector('#dlg[open]'));
 });
@@ -348,13 +350,13 @@ await step('the DM uploads several models at once; bad files are listed and the 
   const count = () => +psql(`select count(*) from vtt_models where campaign_id = '${cid}'`);
   const glb = (name, h) => ({ name, mimeType: 'application/octet-stream', buffer: glbBox(h) });
   const before = count(), batch = [glb('Pier.glb', 1), glb('Crab.GLB', 2), { name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('hello') }, { name: 'Broken.glb', mimeType: '', buffer: Buffer.from('not a model') }, glb('Rock.glb', 4)];
-  await gm.click('[data-tab=models]'); if (!await gm.$eval('#mupbox', d => d.open)) await gm.click('#mupbox > summary'); await gm.setInputFiles('#mup input[type=file]', batch);
+  await tab(gm, 'models'); if (!await gm.$eval('#mupbox', d => d.open)) await gm.click('#mupbox > summary'); await gm.setInputFiles('#mup input[type=file]', batch);
   if (await gm.isVisible('#mup input[name=name]')) throw new Error('name box should be hidden for several files');
   await gm.click('#mup button:text("Upload 5 models")');
   // Switching tabs while it runs must not stop the upload or paint over the other tab.
-  await gm.click('[data-tab=tokens]'); await gm.waitForSelector('.toast:has-text("3 models added")'); await gm.waitForTimeout(500);
+  await tab(gm, 'tokens'); await gm.waitForSelector('.toast:has-text("3 models added")'); await gm.waitForTimeout(500);
   if (await gm.locator('#mup').count()) throw new Error('the upload painted over another tab');
-  await gm.click('[data-tab=models]');
+  await tab(gm, 'models');
   const skipped = await gm.textContent('#mskips');
   if (!/notes\.txt: Only \.glb/.test(skipped) || !/Broken\.glb: That file is not a \.glb/.test(skipped)) throw new Error('skipped files not explained: ' + skipped);
   if (count() !== before + 3) throw new Error('expected 3 new models');
@@ -378,11 +380,11 @@ await step('models sort into folders by name, and the DM can move one by renamin
   if (folders.join('|') !== '📁 Creature 1|📁 Harbor 1|📁 Nature 1|📁 Scenery 2') throw new Error('wrong folders: ' + folders.join('|'));
   if (await gm.textContent('[data-fold="models:Creature"] .main') !== 'Crab 0.0 MB') throw new Error('the folder name should not repeat in the row');
   // Close one; it stays closed after the panel redraws.
-  await gm.click('[data-fold="models:Scenery"] > summary'); await gm.click('[data-tab=tokens]'); await gm.click('[data-tab=models]');
+  await gm.click('[data-fold="models:Scenery"] > summary'); await tab(gm, 'tokens'); await tab(gm, 'models');
   if (await gm.$eval('[data-fold="models:Scenery"]', d => d.open)) throw new Error('a closed folder opened again');
   if (await gm.isVisible('#mfind')) throw new Error('search box shown for a short list');
   // "Your models" folds away like "Add 3D models", and stays folded.
-  await gm.click('[data-fold="sec:models"] > summary'); await gm.click('[data-tab=tokens]'); await gm.click('[data-tab=models]');
+  await gm.click('[data-fold="sec:models"] > summary'); await tab(gm, 'tokens'); await tab(gm, 'models');
   if (await gm.isVisible('[data-mren]')) throw new Error('the models list did not fold away');
   await shot(gm, 'vtt-19a-gm-models-folded');
   await gm.click('[data-fold="sec:models"] > summary'); await gm.waitForSelector('[data-mren]');
@@ -592,7 +594,7 @@ await step('changing the grid keeps scenery the same size on the map', async () 
   const bid = psql(`select board_id from vtt_props where id = '${pid}'`);
   const g0 = +psql(`select grid from vtt_boards where id = '${bid}'`), s0 = +psql(`select size from vtt_props where id = '${pid}'`);
   await gm.click('#v3d'); await gm.waitForFunction(id => document.querySelector('#v3dwrap').__t3?.screenOf('prop', id), pid, { timeout: 15000 });
-  await gm.click('[data-tab=boards]');
+  await tab(gm, 'boards');
   const g1 = (g0 || 25) * 2;
   await gm.fill('#bgrid', String(g1)); await gm.press('#bgrid', 'Tab');
   for (let i = 0; i < 40 && +psql(`select size from vtt_props where id = '${pid}'`) === s0; i++) await gm.waitForTimeout(150);
@@ -615,7 +617,7 @@ await step('changing the grid keeps scenery the same size on the map', async () 
 });
 await step('the DM links scenery to a blank board and follows the link; players go along', async () => {
   // A blank board with no picture, for a room built from 3D models.
-  await gm.click('[data-tab=boards]'); await gm.click('#nb'); await gm.waitForSelector('#bf');
+  await tab(gm, 'boards'); await gm.click('#nb'); await gm.waitForSelector('#bf');
   await gm.fill('#bf input[name=name]', 'Below deck'); await gm.check('#bf input[name=src][value=blank]'); await gm.click('#bf button.primary');
   await gm.waitForFunction(() => !document.querySelector('#dlg[open]'));
   const below = psql(`select id from vtt_boards where campaign_id = '${cid}' and name = 'Below deck'`);
@@ -656,7 +658,7 @@ await step('the DM links scenery to a blank board and follows the link; players 
   await gm.click('#v3d'); await gm.waitForSelector('#v3dwrap', { state: 'hidden' });
   psql(`update vtt_tokens set board_id = '${harbor}' where board_id = '${below}'`);
   psql(`update vtt_state set board_id = '${harbor}' where campaign_id = '${cid}'`);
-  await gm.click('[data-tab=boards]'); await gm.click(`[data-b="${harbor}"]`); await gm.waitForTimeout(300);
+  await tab(gm, 'boards'); await gm.click(`[data-b="${harbor}"]`); await gm.waitForTimeout(300);
   await gm.evaluate(() => {}); await mara.waitForTimeout(300);
 });
 await step('docked chat: messenger bar along the bottom, pop-ups, unread counts, windows fold and follow you; private stays private', async () => {
@@ -755,7 +757,7 @@ await step('live pointers: the table sees where a player points, and their chara
   pages.splice(pages.indexOf(g2), 1); pages.splice(pages.indexOf(m2), 1);
 });
 await step('taking the board off the table clears it for players', async () => {
-  await gm.click('[data-tab=boards]'); await gm.click('#offt');
+  await tab(gm, 'boards'); await gm.click('#offt');
   await mara.waitForSelector('text=Waiting for the Dungeon Master', { timeout: 8000 });
 });
 await browser.close();
