@@ -127,7 +127,11 @@ async function setProgress(n, patch) {
   cache.prog.set(n.id, saved); return saved;
 }
 
-function wireNode(m, n, go = id => { location.hash = route('adventure', id); }, rerender = () => guidePage(m, n.id)) {
+// What the buttons that start a fight do in the guide and in session mode: make it and open its page.
+// The tabletop passes its own, which starts the fight without leaving the map.
+async function openFight(name, opts, made) { const enc = await createEncounter(name, opts); await made?.(); location.hash = route('encounters', enc.id); }
+
+function wireNode(m, n, go = id => { location.hash = route('adventure', id); }, rerender = () => guidePage(m, n.id), launch = openFight) {
   const c = n.content || {};
   const bt = $('#booktext', m);
   if (bt) bt.addEventListener('toggle', () => { if (bt.open && !bt.dataset.done) { bt.dataset.done = 1; enhanceBook(bt, c.source || 'adventure-book', S.camp.id).catch(fail); } });
@@ -138,9 +142,7 @@ function wireNode(m, n, go = id => { location.hash = route('adventure', id); }, 
   $$('[data-pdf]', m).forEach(b => act(b, async () => openBookPage(b.dataset.doc || 'adventure-book', +b.dataset.pdf)));
   $$('[data-launch]', m).forEach(b => act(b, async () => {
     const e = c.encounters[+b.dataset.launch];
-    const enc = await createEncounter(e.name, { pcs: true, foes: e.foes || [], node: n.id, notes: e.text || '', rewards: e.rewards || {} });
-    await setProgress(n, { status: 'in_progress' });
-    location.hash = route('encounters', enc.id);
+    await launch(e.name, { pcs: true, foes: e.foes || [], node: n.id, notes: e.text || '', rewards: e.rewards || {} }, () => setProgress(n, { status: 'in_progress' }));
   }));
   $$('[data-choose]', m).forEach(b => act(b, async () => {
     const x = c.decisions[+b.dataset.choose]; const p = cache.prog.get(n.id) || {};
@@ -173,7 +175,7 @@ function wireNode(m, n, go = id => { location.hash = route('adventure', id); }, 
     toast('Shared with the party in the journal.');
   });
   act($('#tocodex', m), () => codexDialog('npc', null, () => toast('Saved to NPCs & places.')));
-  act($('#custenc', m), async () => { const enc = await createEncounter(n.title, { pcs: true, node: n.id }); location.hash = route('encounters', enc.id); });
+  act($('#custenc', m), () => launch(n.title, { pcs: true, node: n.id }));
   act($('#mkhand', m), () => handoutDialog(null, () => toast('Handout saved.'), { title: n.title }));
 }
 
@@ -235,8 +237,8 @@ function nodeDialog(n, kind, done, parent) {
   act($('#ndel', d), async () => { if (!await confirmBox(`Delete ${esc(n.title)} and everything inside it?`, 'Delete', true)) return; await q(sb.from('adventure_nodes').delete().eq('id', n.id)); closeDialog(); location.hash = route('adventure', n.parent_id || ''); });
 }
 
-// Compact scene panel for Start Session mode.
-export async function scenePanel(el, id) {
+// Compact scene panel for Start Session mode and the tabletop.
+export async function scenePanel(el, id, { launch } = {}) {
   await loadTree();
   if (!cache.nodes.length) { el.innerHTML = `<p class="muted">No adventure loaded. <a href="${route('adventure')}">Open the Adventure Guide</a>.</p>`; return; }
   const seq = scenesInOrder();
@@ -244,8 +246,8 @@ export async function scenePanel(el, id) {
   id = id || cache.nodes[0].id;
   const node = await q(sb.from('adventure_nodes').select('*').eq('id', id).single());
   el.innerHTML = `${seq.length ? '' : `<p class="note">This adventure has no scenes yet. <a href="${route('adventure', id)}" target="_blank" rel="noopener">Add some in the Adventure Guide</a>.</p>`}<div class="row"><select id="scenepick" aria-label="Jump to scene" style="flex:1">${seq.map(s => `<option value="${s.id}" ${s.id === id ? 'selected' : ''}>${ICON[cache.prog.get(s.id)?.status || 'open']} ${esc(pathOf(s.id).slice(1, -1).map(x => x.title).join(' › '))} › ${esc(s.title)}</option>`).join('')}</select><a class="btn small" href="${route('adventure', id)}" target="_blank" rel="noopener">Open full</a></div><div id="node">${await nodeHtml(node)}</div>`;
-  const go = nid => { S.camp.current_node = nid; sb.from('campaigns').update({ current_node: nid }).eq('id', S.camp.id).then(() => {}); scenePanel(el, nid); };
-  wireNode(el, node, go, () => scenePanel(el, id));
+  const go = nid => { S.camp.current_node = nid; sb.from('campaigns').update({ current_node: nid }).eq('id', S.camp.id).then(() => {}); return scenePanel(el, nid, { launch }).then(() => el.scrollIntoView({ block: 'nearest' }), fail); };
+  wireNode(el, node, go, () => scenePanel(el, id, { launch }).catch(fail), launch);
   $('#scenepick', el).onchange = e => go(e.target.value);
   $$('a[href*="/adventure/"]', el).forEach(a => { if (a.target === '_blank') return; a.onclick = e => { e.preventDefault(); go(a.getAttribute('href').split('/').pop()); }; });
 }

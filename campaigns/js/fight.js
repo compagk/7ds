@@ -205,6 +205,22 @@ export async function fightTable({ strip, card, api }) {
       $('#nff', d).onsubmit = async e => { e.preventDefault(); const b = $('.primary', e.target); b.disabled = true; try { const enc = await createEncounter(e.target.name.value.trim()); closeDialog(); await start(enc.id); } catch (x) { b.disabled = false; fail(x); } };
     });
   }
+  // A fight from a scene: the DM first checks who is in it, what players will call them and who starts hidden.
+  function launch(name, opts, made) {
+    if (f) { toast('A fight is already running. End it first.', { err: true }); return; }
+    const foes = opts.foes || [];
+    const d = dialog(`<form id="lff"><h2>⚔️ ${esc(name)}</h2><p class="note">Starting rolls initiative and shows players the turn order. Foes go on the map hidden, until you show them.</p>
+      ${foes.length ? `<div class="lf-foes">${foes.map((x, i) => `<div class="lf-foe"><div><b>${esc(x.name)}</b>${x.count > 1 ? ` ×${+x.count}` : ''}<span class="note"> AC ${esc(x.ac ?? '–')} · HP ${esc(x.hp ?? '–')}</span></div><label class="fld"><span>Players see</span><input name="pub${i}" maxlength="110" value="${esc(x.public_name || '')}" placeholder="${esc(x.name)}"></label><label class="check"><input type="checkbox" name="hid${i}" ${x.hidden ? 'checked' : ''}> Not in the turn order yet</label></div>`).join('')}</div>` : '<p>Only the party for now. Add creatures from the Fight list.</p>'}
+      <div class="row end"><button type="button" onclick="this.closest('dialog').close()">Cancel</button><button value="keep">Prepare for later</button><button class="primary" value="go">Start the fight</button></div></form>`);
+    $('#lff', d).onsubmit = async e => {
+      e.preventDefault(); const form = e.target, go = e.submitter?.value !== 'keep', bs = $$('button', form); bs.forEach(b => { b.disabled = true; });
+      try {
+        const enc = await createEncounter(name, { ...opts, foes: foes.map((x, i) => ({ ...x, public_name: form['pub' + i].value.trim() || null, hidden: form['hid' + i].checked })) });
+        await made?.(); closeDialog();
+        if (go) await start(enc.id); else { toast(`${esc(name)} is ready in the Fight list.`); api.panel(); }
+      } catch (x) { bs.forEach(b => { b.disabled = false; }); fail(x); }
+    };
+  }
   async function place(tell) {
     const have = new Set(pairs().values()), add = f.cs.filter(c => c.kind !== 'pc' && !have.has(c));
     if (add.length) await api.place(add);
@@ -219,7 +235,7 @@ export async function fightTable({ strip, card, api }) {
 
   await load();
   return {
-    drawer, start, redraw: () => { if (f) { drawStrip(); drawCard(); } },
+    drawer, start, launch, redraw: () => { if (f) { drawStrip(); drawCard(); } },
     actingToken: () => { const c = acting(); return c ? tokenOf(c)?.id : null; },
     // A tap on a token: resolves to true when it belongs to someone in the fight, who then shows in the card.
     tap(tokenId) { const c = f && pairs().get(tokenId); if (!c) return false; pick(c.id); return true; },
