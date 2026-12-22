@@ -1,5 +1,5 @@
 // Campaign shell: navigation, overview, character choice, crew and invitations, settings.
-import { sb, S, $, $$, esc, q, toast, fail, dialog, closeDialog, act, ago, when, artUrl, uploadArt, clearHandlers, connectRealtime, on, ART, avatar, isGM, route, confirmBox, peopleArt, notify, nameOf, PEOPLES, go } from './core.js';
+import { sb, S, $, $$, esc, q, toast, fail, dialog, closeDialog, act, ago, when, artUrl, uploadArt, clearHandlers, connectRealtime, on, ART, avatar, isGM, route, confirmBox, peopleArt, nameOf, PEOPLES, go } from './core.js';
 import { setChrome, fillSwitcher } from './main.js';
 import { mountDock, dockBadge, popMessage, showing } from './dock.js';
 
@@ -83,7 +83,6 @@ function hookGlobal() {
     if (!showing(`[data-chview="${m.channel_id}"]`)) {
       S.unread.channels[m.channel_id] = (S.unread.channels[m.channel_id] || 0) + 1;
       if (S.channels.find(c => c.id === m.channel_id)?.key !== 'dice') popMessage(m);
-      if ((m.mentions || []).includes(S.user.id)) notify(`${nameOf(m.author)} mentioned you`, m.body);
     }
     renderNav(currentPage);
   });
@@ -92,7 +91,6 @@ function hookGlobal() {
     if (!showing(`[data-dmview="${p.new.thread_id}"]`)) {
       S.unread.dms[p.new.thread_id] = (S.unread.dms[p.new.thread_id] || 0) + 1;
       popMessage(p.new, { dm: true });
-      notify(`Private message from ${nameOf(p.new.author)}`, p.new.body);
     }
     renderNav(currentPage);
   });

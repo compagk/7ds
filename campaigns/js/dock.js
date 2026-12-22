@@ -5,7 +5,7 @@
 // up for a few seconds; clicking one opens its window.
 // Everything is read through the same queries and live feed as the chat pages, so it shows
 // exactly what this person may read (private messages only to their members, GM-only rolls to the GM).
-import { S, $, $$, esc, nameOf, fail } from './core.js';
+import { S, $, $$, esc, nameOf, fail, toast } from './core.js';
 
 const st = { page: '', wins: [], list: false, threads: [], drafts: {} };
 const phone = () => matchMedia('(max-width: 600px)').matches;
@@ -109,8 +109,10 @@ function drawList(body) {
   const ch = S.channels.map(c => `<button type="button" class="cdock-item" data-dock="open:ch:${c.id}"><span># ${esc(c.name)}</span>${badge(S.unread.channels?.[c.id])}</button>`).join('');
   const dm = st.threads.map(t => `<button type="button" class="cdock-item" data-dock="open:dm:${t.id}"><span>${esc(t.label)}</span>${badge(S.unread.dms?.[t.id])}</button>`).join('');
   body.innerHTML = `<h4>Channels</h4>${ch}<h4>Private</h4>${dm || '<p class="note">No private conversations yet.</p>'}<button type="button" class="small primary" data-dock="new">✉️ New private message</button>
-    <label class="check cdock-sound"><input type="checkbox" id="cdocksound" ${soundOn() ? 'checked' : ''}> 🔔 Play a sound for new messages</label>`;
+    <label class="check cdock-sound"><input type="checkbox" id="cdocksound" ${soundOn() ? 'checked' : ''}> 🔔 Play a sound for new messages</label>
+    ${alertsPossible() ? `<label class="check cdock-sound"><input type="checkbox" id="cdockalert" ${alertsOn() ? 'checked' : ''}> 🖥 Alert me when I'm in another app</label>` : ''}`;
   $('#cdocksound', body).onchange = e => { localStorage.setItem(SOUND, e.target.checked ? 'on' : 'off'); if (e.target.checked) chime(); };
+  const al = $('#cdockalert', body); if (al) al.onchange = async e => { e.target.checked = await setAlerts(e.target.checked); };
 }
 
 async function drawPane(w, body) {
@@ -141,7 +143,7 @@ export function showing(sel) { return [...document.querySelectorAll(sel)].some(x
 
 export function popMessage(m, { dm = false } = {}) {
   // Already on screen: no pop-up, but still a chime if the person is in another window or app.
-  if (showing(dm ? `[data-dmview="${m.thread_id}"]` : `[data-chview="${m.channel_id}"]`)) { if (soundOn() && !document.hasFocus()) chime(); return false; }
+  if (showing(dm ? `[data-dmview="${m.thread_id}"]` : `[data-chview="${m.channel_id}"]`)) { if (!document.hasFocus()) { if (soundOn()) chime(); desktopAlert(m, dm); } return false; }
   let box = $('#cpops');
   if (!box) { box = Object.assign(document.createElement('div'), { id: 'cpops', className: 'cpops' }); document.body.append(box); }
   const ch = !dm && S.channels.find(c => c.id === m.channel_id);
@@ -155,6 +157,46 @@ export function popMessage(m, { dm = false } = {}) {
 }
 
 // ---------------------------------------------------------------- getting attention
+// Alerts from the computer itself (the corner pop-ups of macOS and Windows, or the phone's
+// notification shade on Android) for people who turn them on. They show while this site is open
+// somewhere in the browser and the person is looking at another tab, window or app. Clicking one
+// brings the site back with that conversation open.
+const ALERTS = '7ds-chat-alerts';
+export const alertsPossible = () => 'Notification' in window;
+// People who allowed notifications before this switch existed keep getting them.
+export const alertsOn = () => alertsPossible() && Notification.permission === 'granted' && localStorage.getItem(ALERTS) !== 'off';
+export async function setAlerts(on) {
+  if (!alertsPossible()) return false;
+  if (!on) { localStorage.setItem(ALERTS, 'off'); return false; }
+  const r = Notification.permission === 'granted' ? 'granted' : await Notification.requestPermission();
+  if (r !== 'granted') { toast(r === 'denied' ? 'Notifications are blocked for this site. Allow them in the browser\'s site settings (the icon left of the address), then try again.' : 'Notifications were not turned on.', { err: r === 'denied' }); return false; }
+  localStorage.setItem(ALERTS, 'on'); swReg(); return true;
+}
+// Android's Chrome shows notifications only through a service worker; it also handles the click.
+let reg = null;
+function swReg() {
+  if (reg || !('serviceWorker' in navigator)) return reg;
+  reg = navigator.serviceWorker.register('sw.js').catch(() => null);
+  return reg;
+}
+if (alertsOn()) swReg();
+navigator.serviceWorker?.addEventListener('message', e => { const d = e.data || {}; if (d.type === 'open-chat') openDock(d.dm ? { thread: d.id } : { channel: d.id }); });
+async function desktopAlert(m, dm) {
+  if (!alertsOn() || (document.visibilityState === 'visible' && document.hasFocus())) return;
+  const ch = !dm && S.channels.find(c => c.id === m.channel_id);
+  const who = m.as_name || nameOf(m.author), mention = !dm && (m.mentions || []).includes(S.user.id);
+  const title = dm ? `✉️ ${who} (private)` : mention ? `${who} mentioned you in #${ch?.name || 'chat'}` : `${who} in #${ch?.name || 'chat'}`;
+  const id = dm ? m.thread_id : m.channel_id;
+  const opts = { body: `${S.camp?.name ? S.camp.name + ': ' : ''}${String(m.body || '').slice(0, 160)}`, icon: new URL('../assets/art/compass.jpg', location.href).href,
+    tag: `7ds-${id}`, renotify: true, data: { url: location.href, id, dm } };
+  try {
+    const n = new Notification(title, opts);
+    n.onclick = () => { window.focus(); n.close(); openDock(dm ? { thread: id } : { channel: id }); };
+  } catch (e) { // (Android: only through the service worker)
+    try { const r = await swReg(); await (r || await navigator.serviceWorker.ready).showNotification(title, opts); } catch (e2) { }
+  }
+}
+
 // While the site's browser tab is in the background, a new message makes the tab blink (its title
 // and a red dot on its icon) until the person comes back. A short chime plays too, for people who
 // turned the sound on in the Chats list (off unless they do; it is remembered in this browser).
@@ -172,7 +214,8 @@ function dotIcon() {
 }
 function attention(m, dm) {
   if (soundOn()) chime();
-  if (document.visibilityState === 'visible') return;
+  desktopAlert(m, dm);
+  if (document.visibilityState === 'visible' && document.hasFocus()) return;
   blink.n++;
   if (blink.timer) return;
   blink.title = document.title; blink.icon = iconLink()?.href || '';
