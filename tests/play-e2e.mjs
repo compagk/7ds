@@ -98,7 +98,7 @@ await step('the DM starts a fight from the table; whoever is acting is lit, foes
   await G.waitForSelector('.vtok.hid[aria-label="Sailor"]'); await G.waitForSelector('.vtok.hid[aria-label="Spy"]'); assert.equal(await T.locator('.vtok[aria-label="Sailor"]').count(), 0);
   await G.click('[data-foes]'); await T.waitForSelector('.vtok[aria-label="Sailor"]', { state: 'attached' }); assert.equal(await T.locator('.vtok[aria-label="Spy"]').count(), 0);
 });
-const foe = name => gm.sb.from('combatants').select('*').eq('name', name).single().then(ok), card = text => G.waitForSelector(`#vcard .fc-head:has-text("${text}")`);
+const foe = name => gm.sb.from('combatants').select('*').eq('name', name).single().then(ok), card2 = (p, text) => p.waitForSelector(`#vcard .fc-head:has-text("${text}")`), card = text => card2(G, text);
 await step('Next turn, damage, conditions and limited abilities work from the card beside the map', async () => {
   await G.click('#vfight [data-next]'); await card('Cutthroat'); await bar(T, "Sailor's turn"); await G.waitForSelector('.vtok.lit[aria-label="Sailor"]');
   await G.fill('#vcard [data-amt]', '4'); await G.click('#vcard [data-hit]'); await G.waitForSelector('#vcard .fc-hp:has-text("6/10")'); assert.equal((await foe('Cutthroat')).hp, 6);
@@ -127,6 +127,21 @@ await step('revealing a creature shows its token and keeps the turn; hiding does
 await step('a token outside the fight still opens its settings', async () => {
   const o = ok(await gm.sb.from('vtt_tokens').insert({ board_id: board.id, campaign_id: cid, label: 'Barrel', kind: 'marker', x: 0.3, y: 0.7 }).select().single());
   await G.click('.vtok[aria-label="Barrel"]'); await G.waitForSelector('#tf'); await G.click('#tcancel'); ok(await gm.sb.from('vtt_tokens').delete().eq('id', o.id));
+});
+await step('on a tablet and a phone the DM taps through a turn: nothing is covered or off the screen', async () => {
+  for (const [w, h, rows] of [[1180, 820, 70], [820, 1180, 70], [390, 844, 70]]) {
+    const P = await open(gm, { viewport: { width: w, height: h }, isMobile: true, hasTouch: true }); await go(P, 'table'); await card2(P, 'Cutthroat');
+    if (await P.locator('#vcard.folded').count()) await P.tap('#vcard [data-fold]');
+    await P.waitForTimeout(400); const bad = await P.evaluate(() => {
+      const hit = s => { const e = document.querySelector(s), b = e.getBoundingClientRect(), t = document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2); return e.contains(t) && b.height >= 43 ? [] : [s + ' ' + Math.round(b.height)]; };
+      return [...['#vfight [data-next]', '#vcard [data-hit]', '#vcard [data-heal]', '#vcard [data-cond]', '#vcard [data-hide]', '#vdice [data-dmini]', '[data-tab=scene]', '[data-tab=enc]'].flatMap(hit), ...(document.documentElement.scrollWidth > innerWidth ? ['page too wide'] : [])]; });
+    assert.deepEqual(bad, [], w + ' wide'); assert.ok((await P.locator('.vtt-bar').boundingBox()).height <= rows, 'the bar stays on one line at ' + w);
+    await P.fill('#vcard [data-amt]', '1'); const hp = (await foe('Cutthroat')).hp; await P.tap('#vcard [data-hit]'); await P.waitForSelector(`#vcard .fc-hp:has-text("${hp - 1}/10")`);
+    await P.tap('[data-tab=enc]'); await P.waitForSelector('.fd-list li:has-text("Cutthroat")'); await P.waitForTimeout(300);
+    if (w > 900) assert.ok((await P.locator('.vtt-bar').boundingBox()).height <= rows, 'and with a list open');
+    await P.tap('#vpanelx'); await P.waitForFunction(() => !document.querySelector('.panel-open')); await P.screenshot({ path: `${SHOTS}/play-gm-${w}.png` });
+    pages.splice(pages.indexOf(P), 1); await P.context().close();
+  }
 });
 await step('initiative and removal in the Fight list, and the end of the fight, reach everyone', async () => {
   await tab(G, 'enc'); await G.fill('.fd-list li:has-text("Cutthroat") [data-ini]', '18'); await G.keyboard.press('Enter'); await G.waitForSelector('.fs-c:first-child:has-text("Cutthroat")'); await bar(T, "Sailor's turn");

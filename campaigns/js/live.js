@@ -1,60 +1,63 @@
-// Start Session mode: adventure, encounters, party, dice and chat on one screen. End Session saves and publishes a recap.
+// The session, run from the tabletop: starting one tells the players, ending one saves and publishes a recap.
 import { sb, S, $, $$, esc, q, toast, fail, act, dialog, closeDialog, on, route, CONDITIONS } from './core.js';
-import { scenePanel } from './adventure.js';
 import { loadSheets, adjust, rewardDialog } from './party.js';
 import { hpMax, hp, ac } from './rules.js';
-import { toolsPanel } from './tools.js';
 import { sessionDialog } from './records.js';
-import { setChrome } from './main.js';
 
-export async function livePage(m, sessionId) {
-  const sessions = await q(sb.from('campaign_sessions').select('*').eq('campaign_id', S.camp.id).order('starts_at', { ascending: true, nullsFirst: false }));
-  let s = sessions.find(x => x.id === sessionId) || sessions.find(x => x.status === 'live');
-  if (!s) {
-    setChrome({ nav: true, campName: S.camp.name }); m.classList.remove('full');
-    const next = sessions.filter(x => x.status === 'scheduled');
-    m.innerHTML = `<div class="pagehead"><div><h1>⚓ Start a session</h1><p>Session mode puts the Adventure Guide, encounters, the party, dice and your notes on one screen, and saves your place for next time.</p></div></div>
-      <section class="card">${next.length ? `<h2>Which session is this?</h2><ul class="list">${next.map(x => `<li><div class="main"><div class="t">${x.number ? 'Session ' + x.number + ': ' : ''}${esc(x.title || 'Untitled')}</div><div class="note">${x.starts_at ? new Date(x.starts_at).toLocaleString() : 'No date'}</div></div><button class="primary small" data-go="${x.id}">Start</button></li>`).join('')}</ul>` : '<p class="muted">No session is scheduled.</p>'}
-      <button id="quick" style="margin-top:10px">Start an unscheduled session now</button></section>`;
-    const start = async id => {
-      const row = await q(sb.from('campaign_sessions').update({ status: 'live', started_at: new Date().toISOString() }).eq('id', id).select().single());
-      const ann = S.channels.find(c => c.key === 'announcements');
-      if (ann) await q(sb.from('messages').insert({ campaign_id: S.camp.id, channel_id: ann.id, body: `⚓ ${row.number ? 'Session ' + row.number : 'The session'}${row.title ? ': ' + row.title : ''} has started. Grab your dice!` }));
-      location.hash = route('live', id);
-    };
-    $$('[data-go]', m).forEach(b => act(b, () => start(b.dataset.go)));
-    act($('#quick', m), async () => { const n = Math.max(0, ...sessions.map(x => +x.number || 0)) + 1; const row = await q(sb.from('campaign_sessions').insert({ campaign_id: S.camp.id, number: n, title: '', starts_at: new Date().toISOString(), status: 'scheduled' }).select().single()); await start(row.id); });
-    return;
+const titled = s => `${s.number ? 'Session ' + s.number : 'Session'}${s.title ? ': ' + s.title : ''}`;
+
+// The old Session page. Its links (a session's "Start this session" too) lead to the table.
+export async function livePage(m, id) {
+  const here = location.hash;
+  if (id) {
+    const s = await q(sb.from('campaign_sessions').select('*').eq('id', id).maybeSingle());
+    if (s?.status === 'scheduled') await startSession(s);
+    if (location.hash !== here) return; // gone elsewhere meanwhile
   }
-  if (s.status !== 'live') { s = await q(sb.from('campaign_sessions').update({ status: 'live', started_at: s.started_at || new Date().toISOString() }).eq('id', s.id).select().single()); }
-  setChrome({ nav: false, campName: S.camp.name + ' · live', full: true });
-  m.classList.add('full');
-  m.innerHTML = `<div class="live">
-    <section aria-label="Adventure"><div class="row" style="margin-bottom:8px"><h2 style="margin:0">⚓ ${s.number ? 'Session ' + s.number : 'Live session'}${s.title ? ': ' + esc(s.title) : ''}</h2><span class="spacer"></span><a class="btn small" href="${route('home')}">Leave session mode</a><button class="small primary" id="endsess">End session</button></div>
-     ${s.objectives ? `<div class="tip prose"><b>Objectives:</b> ${esc(s.objectives)}</div>` : ''}<div id="scene"><div class="loading"></div></div></section>
-    <section aria-label="Combat and party"><div id="enc"></div><h2>Party</h2><div id="mini"></div></section>
-    <section class="toolcol" aria-label="Dice and notes"><div id="ltools" class="vtt-toolbox"></div></section></div>`;
-  // Chat is in the docked bar along the bottom; this column holds the dice and GM notes.
-  toolsPanel($('#ltools', m), ['dice', 'notes'], { asName: () => '' });
-  await Promise.all([scenePanel($('#scene', m)), drawEnc($('#enc', m)), drawMini($('#mini', m))]);
-  let t1, t2;
-  on('encounters', () => { clearTimeout(t1); t1 = setTimeout(() => drawEnc($('#enc', m)), 300); });
-  on('combatants', () => { clearTimeout(t1); t1 = setTimeout(() => drawEnc($('#enc', m)), 300); });
-  on('characters', () => { clearTimeout(t2); t2 = setTimeout(() => { if (!document.activeElement?.closest('#mini')) drawMini($('#mini', m)); }, 400); });
-  act($('#endsess', m), () => endSession(s));
+  location.replace(route('table'));
 }
 
-export async function drawEnc(el) {
-  const encs = await q(sb.from('encounters').select('*').eq('campaign_id', S.camp.id).in('status', ['active', 'prepared']).order('created_at', { ascending: false }));
-  const active = encs.find(e => e.status === 'active');
-  if (!active) { el.innerHTML = `<h2>Encounters</h2>${encs.length ? `<ul class="list">${encs.slice(0, 5).map(e => `<li><span class="main">${esc(e.name)}</span><a class="btn small" href="${route('encounters', e.id)}" target="_blank" rel="noopener">Open</a></li>`).join('')}</ul>` : '<p class="muted">No encounter running. Launch one from a scene.</p>'}`; return; }
-  const cs = await q(sb.from('combatants').select('*').eq('encounter_id', active.id).eq('hidden', false));
-  cs.sort((a, b) => (b.initiative ?? -99) - (a.initiative ?? -99) || b.init_bonus - a.init_bonus || a.sort - b.sort || a.created_at.localeCompare(b.created_at));
-  el.innerHTML = `<h2>⚔️ ${esc(active.name)} <small>Round ${active.round}</small></h2><ol class="init">${cs.map((c, i) => `<li class="${i === active.turn ? 'cur' : ''} ${c.defeated || (c.hp != null && c.hp <= 0) ? 'down' : ''}"><span class="ini">${c.initiative ?? '–'}</span><div><div class="nm">${esc(c.name)}</div><div class="sub">AC ${c.ac ?? '–'} · ${c.hp ?? '–'}/${c.hp_max ?? '–'} HP ${(c.conditions || []).map(x => `<span class="cond">${esc(x)}</span>`).join('')}</div></div><span></span></li>`).join('')}</ol>
-   <div class="row" style="margin-top:8px"><button class="primary small" id="lnext">Next turn ▶</button><a class="btn small" href="${route('encounters', active.id)}" target="_blank" rel="noopener">Full tracker</a></div>`;
-  act($('#lnext', el), async () => { let t = active.turn + 1, r = active.round; if (t >= cs.length) { t = 0; r++; } await q(sb.from('encounters').update({ turn: t, round: r }).eq('id', active.id)); drawEnc(el); });
+async function startSession(s) {
+  const row = await q(sb.from('campaign_sessions').update({ status: 'live', started_at: s.started_at || new Date().toISOString() }).eq('id', s.id).select().single());
+  const ann = S.channels.find(c => c.key === 'announcements');
+  if (ann) await q(sb.from('messages').insert({ campaign_id: S.camp.id, channel_id: ann.id, body: `⚓ ${row.number ? 'Session ' + row.number : 'The session'}${row.title ? ': ' + row.title : ''} has started. Grab your dice!` }));
+  toast('The session has started. Players have been told.');
+  return row;
 }
 
+// The session button in the table's bar: "Start session", or the running session, which ends it.
+// changed(session) is called with the running session (or null) whenever that changes.
+export async function sessionButton(b, changed) {
+  if (!b) return; // left the table meanwhile
+  let live = null, seq = 0;
+  const draw = async () => {
+    const n = ++seq, rows = await q(sb.from('campaign_sessions').select('*').eq('campaign_id', S.camp.id).eq('status', 'live').order('started_at', { ascending: false, nullsFirst: false }).limit(1));
+    if (n !== seq || !b.isConnected) return;
+    live = rows[0] || null; b.hidden = false; b.classList.toggle('primary', !live);
+    b.textContent = live ? `⚓ End ${live.number ? 'session ' + live.number : 'the session'}` : '⚓ Start session';
+    b.title = live ? `${titled(live)} is running. End it and write the recap.` : 'Tell the players and start keeping track for the recap';
+    changed(live);
+  };
+  act(b, async () => { if (live) await endSession(live, draw); else await startDialog(draw); });
+  on('campaign_sessions', () => draw().catch(fail));
+  await draw();
+}
+
+async function startDialog(done) {
+  const all = await q(sb.from('campaign_sessions').select('*').eq('campaign_id', S.camp.id).order('starts_at', { ascending: true, nullsFirst: false }));
+  const next = all.filter(x => x.status === 'scheduled');
+  const d = dialog(`<h2>⚓ Start a session</h2><p class="note">Players get a message in Announcements. Scenes, decisions and fights are gathered for the recap until you end the session.</p>
+    ${next.length ? `<ul class="list">${next.map(x => `<li><div class="main"><div class="t">${esc(titled(x))}</div><div class="note">${x.starts_at ? esc(new Date(x.starts_at).toLocaleString()) : 'No date'}</div></div><button class="primary small" data-go="${x.id}">Start</button></li>`).join('')}</ul>` : '<p class="muted">No session is scheduled.</p>'}
+    <div class="row end"><button type="button" onclick="this.closest('dialog').close()">Cancel</button><button id="quick" class="${next.length ? '' : 'primary'}">Start an unscheduled session now</button></div>`);
+  $$('[data-go]', d).forEach(b => act(b, async () => { await startSession(next.find(x => x.id === b.dataset.go)); closeDialog(); await done(); }));
+  act($('#quick', d), async () => {
+    const n = Math.max(0, ...all.map(x => +x.number || 0)) + 1;
+    await startSession(await q(sb.from('campaign_sessions').insert({ campaign_id: S.camp.id, number: n, title: '', starts_at: new Date().toISOString(), status: 'scheduled' }).select().single()));
+    closeDialog(); await done();
+  });
+}
+
+// The party beside the map: hit points, conditions and rewards.
 export async function drawMini(el) {
   const players = S.party.filter(p => p.role === 'player' && p.status === 'active');
   const sheets = await loadSheets(players);
@@ -73,7 +76,7 @@ export async function drawMini(el) {
   act($('#lreward', el), () => rewardDialog(players.filter(p => sheets.get(p.user_id))));
 }
 
-async function endSession(s) {
+async function endSession(s, done) {
   // Draft a recap from what was recorded in the Adventure Guide during this session.
   const since = s.started_at || new Date(Date.now() - 6 * 3600e3).toISOString();
   const [prog, nodes, encs] = await Promise.all([
@@ -95,8 +98,8 @@ async function endSession(s) {
     try {
       await q(sb.from('campaign_sessions').update({ status: 'ended', ended_at: new Date().toISOString(), recap: v.recap }).eq('id', s.id));
       if (v.pub && v.recap.trim()) await q(sb.rpc('publish_recap', { p_session: s.id }));
-      closeDialog(); toast('Session saved. Fair winds!');
-      if (v.next) { location.hash = route('sessions'); setTimeout(() => sessionDialog(null, [s], () => {}), 300); } else location.hash = route('home');
+      closeDialog(); toast('Session saved. Fair winds!'); done?.();
+      if (v.next) setTimeout(() => sessionDialog(null, [s], () => {}), 300);
     } catch (x) { fail(x); }
   };
 }

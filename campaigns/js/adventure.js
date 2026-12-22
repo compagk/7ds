@@ -127,7 +127,7 @@ async function setProgress(n, patch) {
   cache.prog.set(n.id, saved); return saved;
 }
 
-// What the buttons that start a fight do in the guide and in session mode: make it and open its page.
+// What the buttons that start a fight do in the guide: make it and open its page.
 // The tabletop passes its own, which starts the fight without leaving the map.
 async function openFight(name, opts, made) { const enc = await createEncounter(name, opts); await made?.(); location.hash = route('encounters', enc.id); }
 
@@ -237,7 +237,7 @@ function nodeDialog(n, kind, done, parent) {
   act($('#ndel', d), async () => { if (!await confirmBox(`Delete ${esc(n.title)} and everything inside it?`, 'Delete', true)) return; await q(sb.from('adventure_nodes').delete().eq('id', n.id)); closeDialog(); location.hash = route('adventure', n.parent_id || ''); });
 }
 
-// Compact scene panel for Start Session mode and the tabletop.
+// Compact scene panel for the tabletop.
 export async function scenePanel(el, id, { launch } = {}) {
   await loadTree();
   if (!cache.nodes.length) { el.innerHTML = `<p class="muted">No adventure loaded. <a href="${route('adventure')}">Open the Adventure Guide</a>.</p>`; return; }

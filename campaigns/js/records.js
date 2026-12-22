@@ -238,12 +238,14 @@ function ics(s) {
 }
 function downloadIcs(s) { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([ics(s)], { type: 'text/calendar' })); a.download = (s.title || 'session').replace(/[^\w]+/g, '-') + '.ics'; a.click(); }
 
+let sessionsLive = []; // stops the listeners of the page drawn before
 export async function sessionsPage(m, focus) {
-  const gm = isGM();
+  const gm = isGM(), here = location.hash;
   const [sessions, rsvps] = await Promise.all([
     q(sb.from('campaign_sessions').select('*').eq('campaign_id', S.camp.id).order('starts_at', { ascending: false, nullsFirst: true })),
     q(sb.from('session_rsvps').select('*').eq('campaign_id', S.camp.id))
   ]);
+  if (location.hash !== here) return; // another page was opened meanwhile
   const upcoming = sessions.filter(s => s.status === 'scheduled' || s.status === 'live').reverse();
   const past = sessions.filter(s => s.status === 'ended' || s.status === 'cancelled');
   const mine = s => rsvps.find(r => r.session_id === s.id && r.user_id === S.user.id)?.status;
@@ -254,7 +256,7 @@ export async function sessionsPage(m, focus) {
     ${s.recap && (s.recap_published || gm) ? `<details class="x" ${s.id === focus ? 'open' : ''}><summary>Recap ${!s.recap_published ? '<span class="tag gm">Not published</span>' : ''}</summary><div class="prose">${fmt(s.recap)}</div></details>` : ''}
     ${s.status === 'scheduled' || s.status === 'live' ? `<div class="row" style="margin-top:6px">${rs(s)}</div>${!gm ? `<div class="row" style="margin-top:8px"><span class="note">Can you come?</span>${[['yes', 'Yes'], ['maybe', 'Maybe'], ['no', 'No']].map(([k, l]) => `<button class="small ${mine(s) === k ? 'primary' : ''}" data-rsvp="${k}" data-s="${s.id}">${l}</button>`).join('')}</div>` : ''}` : ''}
     <div class="row" style="margin-top:8px">${s.starts_at && s.status === 'scheduled' ? `<button class="small" data-ics="${s.id}">📅 Add to my calendar (with reminders)</button>` : ''}
-    ${gm ? `<button class="small" data-se="${s.id}">Edit</button>${s.status === 'scheduled' ? `<a class="btn small primary" href="${route('live', s.id)}">⚓ Start this session</a>` : ''}${s.status === 'live' ? `<a class="btn small primary" href="${route('live', s.id)}">Return to the live session</a>` : ''}${s.recap && !s.recap_published ? `<button class="small" data-pub="${s.id}">Publish recap</button>` : ''}` : ''}</div></article>`;
+    ${gm ? `<button class="small" data-se="${s.id}">Edit</button>${s.status === 'scheduled' ? `<a class="btn small primary" href="${route('live', s.id)}">⚓ Start this session</a>` : ''}${s.status === 'live' ? `<a class="btn small primary" href="${route('table')}">Return to the live session</a>` : ''}${s.recap && !s.recap_published ? `<button class="small" data-pub="${s.id}">Publish recap</button>` : ''}` : ''}</div></article>`;
   const now = new Date(); const y = now.getFullYear(), mo = now.getMonth();
   const first = new Date(y, mo, 1), startDay = (first.getDay() + 6) % 7, days = new Date(y, mo + 1, 0).getDate();
   const cells = []; for (let i = 0; i < 42; i++) { const d = new Date(y, mo, 1 - startDay + i); cells.push(d); }
@@ -266,7 +268,8 @@ export async function sessionsPage(m, focus) {
   if (focus) $('#s-' + focus, m)?.scrollIntoView({ behavior: 'smooth' });
   $$('[data-rsvp]', m).forEach(b => act(b, async () => { await q(sb.from('session_rsvps').upsert({ session_id: b.dataset.s, campaign_id: S.camp.id, user_id: S.user.id, status: b.dataset.rsvp, updated_at: new Date().toISOString() })); toast('Thanks, your DM can see your reply.'); sessionsPage(m, focus); }));
   $$('[data-ics]', m).forEach(b => b.onclick = () => downloadIcs(sessions.find(s => s.id === b.dataset.ics)));
-  on('session_rsvps', () => { if (!$('#dlg').open) sessionsPage(m, focus); }); on('campaign_sessions', () => { if (!$('#dlg').open) sessionsPage(m, focus); });
+  const again = () => { if (!$('#dlg').open) sessionsPage(m, focus).catch(fail); };
+  sessionsLive.forEach(off => off()); sessionsLive = [on('session_rsvps', again), on('campaign_sessions', again)];
   if (!gm) return;
   act($('#ns', m), () => sessionDialog(null, sessions, () => sessionsPage(m)));
   $$('[data-se]', m).forEach(b => act(b, () => sessionDialog(sessions.find(s => s.id === b.dataset.se), sessions, () => sessionsPage(m, b.dataset.se))));

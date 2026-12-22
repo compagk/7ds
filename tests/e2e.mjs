@@ -110,9 +110,11 @@ await step('adventure guide: write a scene and launch from it', async () => {
   await gm.goto(`${BASE}/campaigns/#/c/${cid}/adventure`); await gm.waitForSelector('#addroot'); await shot(gm, '15-guide-empty');
   await gm.click('#addroot'); await gm.fill('#ndf input[name=title]', 'Test voyage'); await gm.click('#ndf button.primary'); await gm.waitForSelector('#addkid');
 });
-await step('sessions and start session mode', async () => {
-  await gm.goto(`${BASE}/campaigns/#/c/${cid}/live`); await gm.click('#quick'); await gm.waitForSelector('.live'); await gm.waitForTimeout(1500); await shot(gm, '16-live');
-  await gm.click('#endsess'); await gm.fill('#esf textarea', 'We met at the festival and fought raiders on the reef.'); await gm.click('#esf button.primary'); await gm.waitForURL(/\/home$/);
+await step('sessions start and end at the table, with a recap', async () => {
+  // An old link to the session page leads to the table, where sessions now start and end.
+  await gm.goto(`${BASE}/campaigns/#/c/${cid}/live`); await gm.waitForURL(/\/table$/); await gm.click('#vsession:has-text("Start session")'); await gm.click('#quick'); await gm.waitForSelector('#vsession:has-text("End session 1")');
+  await p1.goto(`${BASE}/campaigns/#/c/${cid}/chat`); await p1.waitForSelector('text=Session 1 has started'); await shot(gm, '16-live');
+  await gm.click('#vsession'); await gm.fill('#esf textarea', 'We met at the festival and fought raiders on the reef.'); await gm.click('#esf button.primary'); await gm.waitForSelector('#vsession:has-text("Start session")');
   await p1.goto(`${BASE}/campaigns/#/c/${cid}/calendar`); await p1.waitForSelector('summary:has-text("Recap")'); await p1.click('summary:has-text("Recap")'); await p1.waitForSelector('text=fought raiders'); await shot(p1, '17-calendar');
 });
 await step('dashboards', async () => { await gm.goto(BASE + '/campaigns/#/'); await gm.waitForSelector('.ctile'); await shot(gm, '18-gm-dashboard'); await p1.goto(BASE + '/campaigns/#/'); await p1.waitForSelector('.ctile'); await shot(p1, '19-player-dashboard'); });

@@ -237,11 +237,6 @@ details.x>div{padding:0 12px 12px}
 .sec{margin:14px 0}
 .sec>h3{display:flex;gap:8px;align-items:center;border-bottom:1px solid var(--line);padding-bottom:4px}
 /* live session */
-.live{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr) 360px;gap:12px;height:calc(100vh - 60px);padding:12px}
-.live>section{background:var(--paper);border:1px solid var(--line);border-radius:12px;overflow:auto;min-height:0;padding:12px}
-.live>section.toolcol{padding:0;display:flex;flex-direction:column;overflow:hidden}
-@media(max-width:1200px){.live{grid-template-columns:1fr 1fr;height:auto}.live>section{max-height:none}.live>section.toolcol{grid-column:1/-1;height:auto}}
-@media(max-width:760px){.live{grid-template-columns:1fr}}
 /* library */
 .lib{display:grid;grid-template-columns:280px 1fr 240px;gap:16px;align-items:start}
 @media(max-width:1200px){.lib{grid-template-columns:260px 1fr}.lib .qref{display:none}}
@@ -307,6 +302,10 @@ details.x>div{padding:0 12px 12px}
 .vtt.gm .vtt-scroll{padding-left:74px}
 .vtt.gm .v3d-ui{left:74px}
 .vtt.gm .vtt-map:has(.fcard:not([hidden]):not(.folded)) .vtt-scroll{padding-bottom:190px}
+/* when the bar is short of room its buttons keep only their pictures (each has a title) */
+.vtt.gm .vtt-stage{container-type:inline-size}
+@container (max-width:1330px){.vtt-bar .lbl{display:none}}
+@container (min-width:600px) and (max-width:900px){.vtt-bar .lbl2{display:none}.vtt-bar{gap:4px}.vtt-bar button{padding:4px 7px}}
 /* turn order along the top */
 .fstrip{display:flex;align-items:center;gap:8px;padding:6px 8px;border-bottom:1px solid var(--line);background:var(--paper2)}
 .fstrip[hidden],.fcard[hidden]{display:none}
@@ -343,6 +342,8 @@ details.x>div{padding:0 12px 12px}
 .fd-list .fd-ini{width:46px;min-height:34px;padding:2px;text-align:center;flex:none}
 .fd-n{flex:1;min-width:0;background:none;border:0;padding:2px;text-align:left;min-height:34px;display:flex;flex-direction:column;align-items:flex-start;line-height:1.25}
 .fd-b{margin-top:10px}
+/* messages show under the turn order, clear of the creature card */
+body:has(.vtt.gm) #toasts{right:auto;bottom:auto;left:50%;top:190px;transform:translateX(-50%);align-items:center;pointer-events:none}
 /* the scene in the drawer */
 .vscene .card{padding:10px 0;border:0;box-shadow:none;background:none}.vscene .card h2{font-size:20px}.vscene .cards{grid-template-columns:1fr}
 .vscene #scenepick{min-width:0;width:auto}
@@ -455,16 +456,26 @@ body.vtt-app .vtt{height:100vh}
   .vtt-tabs button{flex:1 0 50px;width:auto;min-height:44px;box-shadow:none}
   .vtt.gm .vtt-scroll{padding-left:8px}.vtt.gm .v3d-ui{left:8px}
   .vdice{top:62px;right:8px}
-  .fcard,.fcard.folded{width:calc(100% - 16px)}
+  .fcard,.fcard.folded{width:calc(100% - 16px);bottom:54px}
   .fstrip{flex-wrap:wrap}.fs-list{order:2;flex:1 0 100%}.fs-round b{display:inline;font-size:16px}.fstrip [data-next]{margin-left:auto}
   .vtt.gm .vtt-side{position:fixed;left:0;right:0;bottom:0;height:min(62dvh,600px);max-height:none;z-index:58;transform:translateY(105%);transition:transform .2s;border-radius:14px 14px 0 0;box-shadow:0 -8px 30px #0007;visibility:hidden}
   .vtt.gm.panel-open .vtt-side{transform:none;visibility:visible}
+  .vtt.gm.wide .vtt-side{height:72dvh}
 }
 @media(pointer:coarse){
+  .vtt.gm .vtt-bar button,.vtt.gm .fstrip button,.fc-row button,.fc-row input,.fc-row select,.fcard .fc-t,.vd-head button,.fd-list button,.fd-list .fd-ini,#vpanel button.small{min-height:44px}
+  .vtt.gm .vtt-bar button{min-width:44px}
+  .fc-text{line-height:2.1}.sbroll{padding:5px 9px}
   .vctx [role=menuitem]{padding:11px 12px}
   .vctx{max-height:85dvh;overflow:auto}
 }
 @media(max-width:600px){
+  /* the DM's map needs the room more than the site's header; ‹ Leave table leads back to it */
+  body:has(.vtt.gm) #bar{display:none}
+  .vtt.gm .vtt-stage{height:calc(100dvh - 12px)}
+  .fstrip{gap:6px;padding:4px 6px}.fs-round{order:0}.fstrip [data-foes]{font-size:13px}
+  .fcard,.fcard.folded{bottom:60px}
+  body:has(.vtt.gm) #toasts{top:170px;width:92vw}
 }
 
 /* Docked chat along the bottom (messenger style) */

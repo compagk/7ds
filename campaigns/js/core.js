@@ -190,7 +190,7 @@ export async function uploadArt(file, prefix) {
 const handlers = new Map();
 export function on(table, fn) { if (!handlers.has(table)) handlers.set(table, new Set()); handlers.get(table).add(fn); return () => handlers.get(table)?.delete(fn); }
 export function clearHandlers() { handlers.clear(); }
-function emit(table, payload) { handlers.get(table)?.forEach(f => { try { f(payload); } catch (e) { console.warn(e); } }); handlers.get('*')?.forEach(f => f(table, payload)); }
+function emit(table, payload) { if (!S.camp) return; /* a late event after leaving the campaign */ handlers.get(table)?.forEach(f => { try { f(payload); } catch (e) { console.warn(e); } }); handlers.get('*')?.forEach(f => f(table, payload)); }
 const CAMP_TABLES = ['messages', 'message_reactions', 'dm_messages', 'dice_rolls', 'encounter_public', 'combatant_public', 'campaign_members', 'campaign_sessions',
   'session_rsvps', 'handouts', 'codex', 'journal_entries', 'campaign_activity', 'encounters', 'combatants'];
 export function connectRealtime(cid) {

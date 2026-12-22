@@ -1,12 +1,11 @@
-// Play tools for the column beside the tabletop and in session mode (chat lives in the docked bar).
+// Play tools for the tabletop (chat lives in the docked bar).
 //   dice:  the roller, one-tap rolls from the player's sheet, and the campaign's recent rolls
-//   turn:  the active fight's turn order with Next turn (DM)
 //   notes: a GM note to jot in while playing, saved as you type (DM; gm_notes is GM-only on the server)
 import { sb, S, $, $$, esc, q, fail, on, isGM, route } from './core.js';
 import { rollerPanel, wireRoller, rollCard, myCharacter, quickRolls } from './dice.js';
 
-const NAMES = { dice: '🎲 Dice', turn: '⚔️ Turn order', notes: '📝 Notes' };
-const DRAW = { dice, turn, notes };
+const NAMES = { dice: '🎲 Dice', notes: '📝 Notes' };
+const DRAW = { dice, notes };
 
 export function toolsPanel(el, tabs, opts = {}) {
   const k = '7ds-tools-tab', saved = localStorage.getItem(k);
@@ -35,13 +34,6 @@ async function dice(p, { asName } = {}) {
   draw();
   wireRoller(p, { ...(asName ? { asName } : {}), onRolled: add });
   on('dice_rolls', e => { if (e.eventType === 'INSERT') add(e.new); });
-}
-
-async function turn(p) {
-  const { drawEnc } = await import('./live.js');
-  await drawEnc(p);
-  let t; const again = () => { clearTimeout(t); t = setTimeout(() => drawEnc(p), 300); };
-  on('encounters', again); on('combatants', again);
 }
 
 async function notes(p) {
