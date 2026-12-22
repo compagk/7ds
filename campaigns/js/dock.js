@@ -201,7 +201,7 @@ function chimeFile() {
   const rate = 22050, len = Math.floor(rate * 0.55), data = new Int16Array(len);
   for (const [f, at] of [[880, 0], [1320, 0.13]]) {
     const a = Math.floor(at * rate);
-    for (let i = a; i < len; i++) { const t = (i - a) / rate, env = Math.min(1, t / 0.015) * Math.exp(-t * 9); data[i] += Math.sin(2 * Math.PI * f * t) * env * 9000; }
+    for (let i = a; i < len; i++) { const t = (i - a) / rate, env = Math.min(1, t / 0.015) * Math.exp(-t * 9); data[i] += Math.max(-32000, Math.min(32000, Math.sin(2 * Math.PI * f * t) * env * 17000)); }
   }
   const buf = new ArrayBuffer(44 + len * 2), v = new DataView(buf), w = (o, str) => [...str].forEach((c, k) => v.setUint8(o + k, c.charCodeAt(0)));
   w(0, 'RIFF'); v.setUint32(4, 36 + len * 2, true); w(8, 'WAVEfmt '); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);

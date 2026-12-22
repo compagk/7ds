@@ -136,7 +136,7 @@ class MessageView {
     else if (p.eventType === 'DELETE') { this.reacts = this.reacts.filter(r => !(r.message_id === p.old.message_id && r.user_id === p.old.user_id && r.emoji === p.old.emoji)); if (!p.old.message_id) return this.refreshReacts(); }
     this.draw();
   }
-  async refreshReacts() { this.reacts = await this.reactions(this.msgs.map(m => m.id)); this.draw(); }
+  async refreshReacts() { if (!this.reactions) return; this.reacts = await this.reactions(this.msgs.map(m => m.id)); this.draw(); }
   draw(toBottom) {
     const names = S.party.flatMap(p => [p.display_name, p.char_name]).filter(Boolean);
     let prev = null, html = this.done ? '<p class="note" style="text-align:center">This is the start of the conversation.</p>' : '<p class="note" style="text-align:center">Scroll up for older messages</p>';
@@ -158,7 +158,7 @@ class MessageView {
         ${m.handout_id ? `<a class="btn small" href="${route('handouts', m.handout_id)}">Open handout</a>` : ''}
         ${m.attachment_path ? (/\.pdf$/i.test(m.attachment_path) ? `<a class="btn small" data-file="${esc(m.attachment_path)}" target="_blank" rel="noopener">📄 Open PDF</a>` : `<img class="att" data-file="${esc(m.attachment_path)}" alt="Shared picture">`) : ''}
         ${groups ? `<div class="reacts">${groups}</div>` : ''}</div>
-        <div class="tools">${EMOJI.slice(0, 4).map(e => `<button data-react="${e}" data-id="${m.id}" aria-label="React ${e}">${e}</button>`).join('')}<button data-more="${m.id}" aria-label="More reactions">＋</button><button data-reply="${m.id}" aria-label="Reply">↪</button>
+        <div class="tools">${this.reactions ? EMOJI.slice(0, 4).map(e => `<button data-react="${e}" data-id="${m.id}" aria-label="React ${e}">${e}</button>`).join('') + `<button data-more="${m.id}" aria-label="More reactions">＋</button>` : ''}<button data-reply="${m.id}" aria-label="Reply">↪</button>
         ${this.canPin ? `<button data-pin="${m.id}" aria-label="${m.pinned ? 'Unpin' : 'Pin'}">📌</button>` : ''}${m.author === S.user.id && !m.roll_id ? `<button data-edit="${m.id}" aria-label="Edit">✎</button>` : ''}${(m.author === S.user.id && !m.roll_id) || isGM() ? `<button data-del="${m.id}" aria-label="Delete">🗑</button>` : ''}</div></div>`;
       prev = m;
     }
@@ -225,7 +225,8 @@ export async function dmPage(m, threadId, { compact = false, onThread } = {}) {
   if (compact) $('#dmsel', m).onchange = e => { onThread?.(e.target.value || null); dmPage(m, e.target.value || null, { compact, onThread }); };
   if (!th) return;
   const view = new MessageView($('#msgs', m), {
-    table: 'dm_messages', canPin: false,
+    // Reactions are stored for channel messages only, so private messages don't offer them.
+    table: 'dm_messages', canPin: false, reactions: null,
     load: before => q(sb.from('dm_messages').select('*').eq('thread_id', th.id).order('created_at', { ascending: false }).lt('created_at', before || '9999-01-01').limit(50))
   });
   wireComposer(m, async (body, extra) => {
