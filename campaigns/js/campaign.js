@@ -2,7 +2,7 @@
 import { sb, S, $, $$, esc, q, toast, fail, dialog, closeDialog, act, ago, when, artUrl, uploadArt, clearHandlers, connectRealtime, on, ART, avatar, isGM, route, confirmBox, peopleArt, nameOf, PEOPLES, go } from './core.js';
 import { setChrome, fillSwitcher } from './main.js';
 import { mountDock, removeDock, dockBadge, popMessage, showing } from './dock.js';
-import { openScreen } from './screenwin.js';
+import { openScreen, GM_ASSISTANT, hasAssistant } from './screenwin.js';
 
 let loadedFor = null;
 
@@ -37,9 +37,6 @@ export async function load(cid, force) {
   clearHandlers();
   connectRealtime(cid);
 }
-// The GM assistant is the site owner's own private Claude page (it opens only for his Claude account),
-// so its link shows only to a platform administrator while running a campaign as DM.
-const GM_ASSISTANT = 'https://claude.ai/artifact/CFaZQ8va2rrY7Tkjr4FoLc';
 let adminFor = null;
 async function loadAdmin() { if (adminFor === S.user.id) return; S.admin = !!(await q(sb.rpc('is_admin')).catch(() => false)); adminFor = S.user.id; }
 export async function loadParty() { S.party = await q(sb.rpc('party', { p_campaign: S.camp.id })); S.me = { ...S.me, ...(S.party.find(p => p.user_id === S.user.id) || {}) }; }
@@ -56,7 +53,7 @@ export function renderNav(page) {
   const art = S.camp.art_url ? artUrl(S.camp.art_url) : ART('map');
   nav.innerHTML = `<div class="art" style="background-image:url(${esc(art)})">${esc(S.camp.name)}</div>
    <p class="role">${isGM() ? '<span class="tag gm">Dungeon Master</span>' : `<span class="tag">Player</span> ${S.me.char_name ? '· ' + esc(S.me.char_name) : ''}`}</p>
-   ${groups.map(([g, items]) => `<h4>${g}</h4>${items.map(([k, ic, label]) => `<a href="${route(k)}" class="${k === page ? 'on' : ''}" ${k === page ? 'aria-current="page"' : ''}><span class="ic" aria-hidden="true">${ic}</span>${label}${badge(k)}</a>`).join('')}${g === 'Command deck' && isGM() && S.admin ? `<a href="${GM_ASSISTANT}" target="_blank" rel="noopener" id="gmassist" title="Your private Claude page for running the game (opens in a new tab)"><span class="ic" aria-hidden="true">🧙</span>GM assistant ↗</a>` : ''}`).join('')}
+   ${groups.map(([g, items]) => `<h4>${g}</h4>${items.map(([k, ic, label]) => `<a href="${route(k)}" class="${k === page ? 'on' : ''}" ${k === page ? 'aria-current="page"' : ''}><span class="ic" aria-hidden="true">${ic}</span>${label}${badge(k)}</a>`).join('')}${g === 'Command deck' && hasAssistant() ? `<a href="${GM_ASSISTANT}" target="_blank" rel="noopener" id="gmassist" title="Your private Claude page for running the game (opens in a new tab)"><span class="ic" aria-hidden="true">🧙</span>GM assistant ↗</a>` : ''}`).join('')}
    <h4>Elsewhere</h4><a href="#/"><span class="ic" aria-hidden="true">⛵</span>All campaigns</a>`;
   const gs = $(`a[href="${route('screen')}"]`, nav);
   if (gs) { gs.title = 'Your own reference screen, in a window you can put on another monitor'; gs.onclick = e => { if (e.ctrlKey || e.metaKey || e.shiftKey) return; e.preventDefault(); openScreen().catch(fail); }; }

@@ -183,6 +183,14 @@ await step('the fight card follows the fight, with the stat block of whoever is 
   await W.click('.k-fight [data-c]:has-text("Thug")'); await W.waitForSelector('.k-fight .prose:has-text("Club +3.")');
   ok(await gm.sb.from('encounters').update({ status: 'ended' }).eq('id', e.id)); await W.waitForSelector('.k-fight:has-text("No fight right now")');
 });
+await step('the GM assistant button is there for an administrator only, and opens its own window', async () => {
+  assert.equal(await W.locator('[data-assist]').count(), 0);
+  execFileSync('psql', [DB, '-qc', `insert into public.platform_admins (user_id) values ('${gm.id}') on conflict do nothing`]);
+  await W.context().route('https://claude.ai/**', r => r.fulfill({ contentType: 'text/html', body: '<title>Assistant</title>' }));
+  await W.reload(); const [A] = await Promise.all([W.waitForEvent('popup'), W.click('[data-assist]')]); await A.waitForURL(/^https:\/\/claude\.ai\/artifact\//);
+  const n = W.context().pages().length; await W.click('[data-assist]'); await W.waitForTimeout(400); assert.equal(W.context().pages().length, n, 'the open one is used again'); await A.close();
+  await G.reload(); await go(G, 'home'); await G.waitForSelector('#gmassist', { state: 'attached' });
+});
 await step('a player cannot read the saved screen', async () => { assert.equal(ok(await mara.sb.from('gm_notes').select('id').eq('campaign_id', cid)).length, 0); });
 await W.setViewportSize({ width: 390, height: 800 }).catch(() => {});
 await step('no page errors', async () => { assert.deepEqual(errors, []); });
