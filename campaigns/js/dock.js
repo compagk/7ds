@@ -50,10 +50,13 @@ function onClick(e) {
   const [act, kind, id] = b.dataset.dock.split(':');
   if (act === 'list') { st.list = !st.list; if (st.list && phone()) st.wins.forEach(w => { w.min = true; }); save(); render(); }
   else if (act === 'open') openWin(kind, id);
+  else if (act === 'del') { const t = st.threads.find(x => x.id === id); import('./chat.js').then(c => c.deleteDm(id, t?.label)).then(ok => { if (ok) dropDm(id); }).catch(fail); }
   else if (act === 'new') import('./chat.js').then(c => c.newDm(async t => { st.threads = await c.dmThreads(); openWin('dm', t); })).catch(fail);
   else if (act === 'min') { const w = st.wins.find(x => wkey(x) === kind + ':' + id); if (w) { w.min = !w.min; if (!w.min && phone()) fold(w); save(); render(); } }
   else if (act === 'close') { st.wins = st.wins.filter(x => wkey(x) !== kind + ':' + id); save(); render(); }
 }
+// A private conversation this person deleted: off the list, and its window closes.
+function dropDm(id) { st.threads = st.threads.filter(t => t.id !== id); st.wins = st.wins.filter(w => !(w.kind === 'dm' && w.id === id)); save(); render(); }
 // On a phone one thing is open at a time, as a sheet along the bottom.
 function fold(keep) { st.wins.forEach(w => { if (w !== keep) w.min = true; }); st.list = false; }
 
@@ -105,13 +108,33 @@ function render(fresh = false) {
   dockBadge();
 }
 
+// The Chats list: conversations with new messages first (then the usual order), channels in a
+// drop-down that remembers whether it was left open, private conversations always shown, and the
+// chat settings behind a small Settings button in a window of their own.
+const CH_OPEN = '7ds-dock-channels';
+const unreadFirst = (list, counts) => list.map((x, i) => [x, i]).sort((a, b) => (!!counts?.[b[0].id] - !!counts?.[a[0].id]) || a[1] - b[1]).map(x => x[0]);
+const listOrder = () => [...unreadFirst(S.channels, S.unread.channels), ...unreadFirst(st.threads, S.unread.dms)].map(x => x.id).join(',');
 function drawList(body) {
-  const ch = S.channels.map(c => `<button type="button" class="cdock-item" data-dock="open:ch:${c.id}"><span># ${esc(c.name)}</span>${badge(S.unread.channels?.[c.id])}</button>`).join('');
-  const dm = st.threads.map(t => `<button type="button" class="cdock-item" data-dock="open:dm:${t.id}"><span>${esc(t.label)}</span>${badge(S.unread.dms?.[t.id])}</button>`).join('');
-  body.innerHTML = `<h4>Channels</h4>${ch}<h4>Private</h4>${dm || '<p class="note">No private conversations yet.</p>'}<button type="button" class="small primary" data-dock="new">✉️ New private message</button>
-    <label class="check cdock-sound"><input type="checkbox" id="cdocksound" ${soundOn() ? 'checked' : ''}> 🔔 Play a sound for new messages</label>
-    ${alertsPossible() ? `<label class="check cdock-sound"><input type="checkbox" id="cdockalert" ${alertsOn() ? 'checked' : ''}> 🖥 Alert me when I'm in another app</label>` : ''}
-    ${alertsHelp()}`;
+  const item = (kind, x, label) => `<button type="button" class="cdock-item" data-dock="open:${kind}:${x.id}"><span>${label}</span>${badge((kind === 'ch' ? S.unread.channels : S.unread.dms)?.[x.id])}</button>`;
+  const ch = unreadFirst(S.channels, S.unread.channels).map(c => item('ch', c, '# ' + esc(c.name))).join('');
+  const dm = unreadFirst(st.threads, S.unread.dms).map(t => `<div class="cdock-dm">${item('dm', t, esc(t.label))}${S.dmDelete ? `<button type="button" class="cdock-del" data-dock="del:dm:${t.id}" title="Delete this conversation for me" aria-label="Delete ${esc(t.label)} for me">🗑</button>` : ''}</div>`).join('');
+  const chNew = Object.values(S.unread.channels || {}).reduce((a, b) => a + b, 0);
+  body.dataset.order = listOrder();
+  body.innerHTML = `<div class="cdock-tools"><button type="button" class="small ghost" id="cdockset" aria-expanded="${st.setOpen ? 'true' : 'false'}" aria-controls="cdocksetbox" title="Chat settings">⚙️ Settings</button></div>
+    <div class="cdock-set" id="cdocksetbox" role="dialog" aria-label="Chat settings" ${st.setOpen ? '' : 'hidden'}>
+      <div class="cdock-set-h"><b>Chat settings</b><button type="button" class="small ghost" id="cdocksetx" aria-label="Close the settings">✕</button></div>
+      <label class="check cdock-sound"><input type="checkbox" id="cdocksound" ${soundOn() ? 'checked' : ''}> 🔔 Play a sound for new messages</label>
+      ${alertsPossible() ? `<label class="check cdock-sound"><input type="checkbox" id="cdockalert" ${alertsOn() ? 'checked' : ''}> 🖥 Alert me when I'm in another app</label>` : ''}
+      ${alertsHelp()}
+    </div>
+    <details class="cdock-chans" ${localStorage.getItem(CH_OPEN) === '0' ? '' : 'open'}><summary><h4>Channels</h4>${badge(chNew)}</summary>${ch}</details>
+    <h4>Private</h4>${dm || '<p class="note">No private conversations yet.</p>'}<button type="button" class="small primary" data-dock="new">✉️ New private message</button>`;
+  $('.cdock-chans', body).addEventListener('toggle', e => localStorage.setItem(CH_OPEN, e.target.open ? '1' : '0'));
+  const setBox = $('#cdocksetbox', body), setBtn = $('#cdockset', body);
+  const showSet = on => { st.setOpen = on; setBox.hidden = !on; setBtn.setAttribute('aria-expanded', on ? 'true' : 'false'); if (on) setBox.querySelector('input')?.focus(); };
+  setBtn.onclick = () => showSet(setBox.hidden);
+  $('#cdocksetx', body).onclick = () => { showSet(false); setBtn.focus(); };
+  setBox.onkeydown = e => { if (e.key === 'Escape') { e.stopPropagation(); showSet(false); setBtn.focus(); } };
   $('#cdocksound', body).onchange = e => { localStorage.setItem(SOUND, e.target.checked ? 'on' : 'off'); if (e.target.checked) chime(); };
   const al = $('#cdockalert', body); if (al) al.onchange = async e => { e.target.checked = await setAlerts(e.target.checked); };
 }
@@ -134,6 +157,10 @@ export function dockBadge() {
   set($('.cwin-list .cwin-head .cdock-n', row), total());
   for (const w of st.wins) set($(`.cwin[data-w="${wkey(w)}"] .cwin-head .cdock-n`, row), unread(w));
   for (const b of $$('.cdock-item', row)) { const [, kind, id] = b.dataset.dock.split(':'); set($('.cdock-n', b), (kind === 'ch' ? S.unread.channels : S.unread.dms)?.[id] || 0); }
+  // New messages move their conversation to the top of the open Chats list.
+  const lb = $('.cwin-list:not(.min) .cwin-body', row);
+  if (lb && lb.dataset.order && lb.dataset.order !== listOrder() && !lb.contains(document.activeElement)) drawList(lb);
+  set($('.cdock-chans > summary .cdock-n', row), Object.values(S.unread.channels || {}).reduce((a, b) => a + b, 0));
   // A private conversation someone else started: learn its name for the list and window titles.
   const missing = Object.keys(S.unread.dms || {}).some(id => !st.threads.some(t => t.id === id));
   if (missing && !st.loading) { st.loading = true; import('./chat.js').then(c => c.dmThreads()).then(t => { st.threads = t; st.loading = false; render(); }).catch(() => { st.loading = false; }); }

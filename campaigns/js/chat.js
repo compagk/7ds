@@ -203,20 +203,35 @@ class MessageView {
 
 // --------------------------------------------------------------- private messages
 // The private conversations this person is in, with a readable name for each (used by the docked chat).
-export async function dmThreads() {
+// Conversations someone deleted for themselves stay off their list until someone writes in them again.
+async function loadThreads() {
   const [threads, members] = await Promise.all([
     q(sb.from('dm_threads').select('*').eq('campaign_id', S.camp.id).order('last_message_at', { ascending: false })),
     q(sb.from('dm_members').select('*'))
   ]);
+  const gone = new Set(members.filter(x => x.user_id === S.user.id && x.hidden).map(x => x.thread_id));
+  // Deleting needs the database update that adds dm_members.hidden; until then the buttons stay away.
+  if (members.length) S.dmDelete = 'hidden' in members[0];
+  return [threads.filter(t => !gone.has(t.id)), members];
+}
+
+// Delete a private conversation for this person only; the others keep theirs.
+export async function deleteDm(id, label) {
+  if (!await confirmBox(`Delete your copy of <b>${esc(label || 'this conversation')}</b>? It disappears from your list and you won't see its messages again. The other people in it keep theirs. If someone writes in it later, it comes back with only the new messages.`, 'Delete for me', true)) return false;
+  await q(sb.rpc('dm_delete', { p_thread: id }));
+  if (S.unread.dms?.[id]) { delete S.unread.dms[id]; refreshNav(); }
+  toast('Conversation deleted for you.');
+  return true;
+}
+
+export async function dmThreads() {
+  const [threads, members] = await loadThreads();
   const who = t => members.filter(x => x.thread_id === t.id && x.user_id !== S.user.id).map(x => person(x.user_id));
   return threads.map(t => ({ ...t, label: t.title || who(t).map(p => p.char_name || p.display_name).join(', ') || 'Just you' }));
 }
 
 export async function dmPage(m, threadId, { compact = false, onThread } = {}) {
-  const [threads, members] = await Promise.all([
-    q(sb.from('dm_threads').select('*').eq('campaign_id', S.camp.id).order('last_message_at', { ascending: false })),
-    q(sb.from('dm_members').select('*'))
-  ]);
+  const [threads, members] = await loadThreads();
   const who = t => members.filter(x => x.thread_id === t.id && x.user_id !== S.user.id).map(x => person(x.user_id));
   const label = t => t.title || who(t).map(p => p.char_name ? `${p.char_name} (${p.display_name})` : p.display_name).join(', ') || 'Just you';
   const th = threads.find(t => t.id === threadId);
@@ -225,11 +240,14 @@ export async function dmPage(m, threadId, { compact = false, onThread } = {}) {
     : `<div class="chat" ${th ? `data-dmview="${th.id}"` : ''}><div class="chans" role="navigation" aria-label="Conversations"><h4>Private conversations</h4>
     <button class="small primary" id="newdm" style="margin:0 4px 8px">✉️ New message</button>
     ${threads.map(t => `<a href="${route('messages', t.id)}" class="${t.id === threadId ? 'on' : ''}">${esc(label(t))}${S.unread.dms?.[t.id] && t.id !== threadId ? `<span class="badge">${S.unread.dms[t.id]}</span>` : ''}</a>`).join('') || '<p class="note" style="padding:0 8px">No conversations yet.</p>'}</div>
-   <div class="pane">${th ? `<div class="head"><h3>${esc(label(th))}</h3><span class="note">Only the people in this conversation can read it.</span></div><div class="msgs" id="msgs"><div class="loading"></div></div>${composer('Private message…')}`
+   <div class="pane">${th ? `<div class="head"><h3>${esc(label(th))}</h3><span class="note">Only the people in this conversation can read it.</span>${S.dmDelete ? '<span class="spacer"></span><button class="small ghost" id="deldm" title="Delete this conversation for me">🗑 Delete for me</button>' : ''}</div><div class="msgs" id="msgs"><div class="loading"></div></div>${composer('Private message…')}`
      : `<div class="empty" style="margin:20px">Pick a conversation, or start a new one. Private messages never appear in campaign channels${isGM() ? '' : ', and the Dungeon Master cannot read conversations they are not part of'}.</div>`}</div></div>`;
   act($('#newdm', m), () => newDm(compact ? t => { onThread?.(t); dmPage(m, t, { compact, onThread }); } : null));
   if (compact) $('#dmsel', m).onchange = e => { onThread?.(e.target.value || null); dmPage(m, e.target.value || null, { compact, onThread }); };
   if (!th) return;
+  act($('#deldm', m), async () => {
+    if (await deleteDm(th.id, label(th))) location.hash = route('messages');
+  });
   const view = new MessageView($('#msgs', m), {
     // Reactions are stored for channel messages only, so private messages don't offer them.
     table: 'dm_messages', canPin: false, reactions: null,

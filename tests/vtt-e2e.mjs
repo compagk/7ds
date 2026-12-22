@@ -713,10 +713,11 @@ await step('docked chat: messenger bar along the bottom, pop-ups, unread counts,
   await mara.waitForFunction(() => document.querySelector('link[rel~=icon]').href.startsWith('data:image/png'), null, { timeout: 4000 });
   await mara.evaluate(() => { Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'visible' }); document.dispatchEvent(new Event('visibilitychange')); });
   if (await mara.title() !== title0) throw new Error('tab title did not go back: ' + await mara.title());
-  // The chime is off until each person turns it on.
-  await mara.click('#cdockbtn'); if (await mara.isChecked('#cdocksound')) throw new Error('sound should start off');
+  // The chime is off until each person turns it on; it lives in the Chats list's settings window.
+  await mara.click('#cdockbtn'); if (await mara.isVisible('#cdocksound')) throw new Error('settings window should start closed');
+  await mara.click('#cdockset'); if (await mara.isChecked('#cdocksound')) throw new Error('sound should start off');
   await mara.check('#cdocksound'); if (await mara.evaluate(() => localStorage.getItem('7ds-chat-sound')) !== 'on') throw new Error('sound setting not kept');
-  await mara.uncheck('#cdocksound'); await mara.click('#cdockbtn');
+  await mara.uncheck('#cdocksound'); await mara.click('#cdocksetx'); await mara.click('#cdockbtn');
   await mara.click(`${dw} .cwin-x`); await mara.click(`${gw} .cwin-x`);
   if (await mara.locator('#cdock .cwin:not(.cwin-list)').count()) throw new Error('windows did not close');
   await mara.evaluate(t => { location.hash = t; }, table); await mara.waitForSelector('.vtok[aria-label="Mara"]', { state: 'attached' });

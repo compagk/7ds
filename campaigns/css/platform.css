@@ -485,3 +485,21 @@ body.vtt-app .vtt{height:100vh}
 .cdock-help{font-size:13px;margin:2px 10px 8px;color:var(--mute)}
 .cdock-help summary{cursor:pointer;color:var(--ink,inherit);font-weight:600}
 .cdock-help ul{margin:6px 0 0;padding-left:18px;display:grid;gap:4px}
+
+/* Chats list: settings window, channels drop-down */
+.cwin-list .cwin-body{position:relative}
+.cdock-tools{display:flex;justify-content:flex-end;margin:-2px 0 2px}
+.cdock-tools .small{min-height:30px;padding:2px 8px;font-size:13px}
+.cdock-set{position:absolute;left:6px;right:6px;top:36px;z-index:5;background:var(--paper);border:1px solid var(--line);border-radius:10px;box-shadow:0 8px 24px rgba(0,0,0,.25);padding:8px;max-height:calc(100% - 44px);overflow:auto}
+.cdock-set-h{display:flex;align-items:center;justify-content:space-between;margin:0 2px 6px}
+.cdock-set .cdock-sound{margin:4px 0}
+.cdock-set .cdock-help{margin:4px 2px}
+.cdock-chans>summary{list-style:none;display:flex;align-items:center;gap:6px;cursor:pointer;border-radius:6px}
+.cdock-chans>summary::-webkit-details-marker{display:none}
+.cdock-chans>summary h4{margin:8px 4px 2px;flex:1}
+.cdock-chans>summary::after{content:"▸";color:var(--brass);padding-right:8px;transition:transform .15s}
+.cdock-chans[open]>summary::after{transform:rotate(90deg)}
+.cdock-dm{display:flex;align-items:center;gap:2px}
+.cdock-dm .cdock-item{flex:1;min-width:0}
+.cdock-del{background:none;border:0;border-radius:6px;min-width:34px;min-height:34px;opacity:.45;font-size:14px}
+.cdock-del:hover,.cdock-del:focus-visible{opacity:1;background:var(--brassbg)}

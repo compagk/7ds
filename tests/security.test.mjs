@@ -248,6 +248,17 @@ test('private messages stay between participants', async () => {
   assert.equal(ok(await U.p2.sb.from('messages').select('id').ilike('body', '%idol%')).length, 0);
   const un = ok(await U.gmA.sb.rpc('unread', { p_campaign: A }));
   assert.equal(un.dms[t], 1);
+  // deleting a conversation hides it for that person only, and only they can do it
+  denied(await U.p2.sb.rpc('dm_delete', { p_thread: t }));
+  ok(await U.p1.sb.rpc('dm_delete', { p_thread: t }));
+  assert.equal(ok(await U.p1.sb.from('dm_messages').select('id').eq('thread_id', t)).length, 0);
+  assert.equal(ok(await U.gmA.sb.from('dm_messages').select('id').eq('thread_id', t)).length, 1);
+  assert.equal(ok(await U.p1.sb.from('dm_members').select('hidden').eq('thread_id', t).eq('user_id', U.p1.id))[0].hidden, true);
+  denied(await U.p1.sb.from('dm_members').update({ cleared_at: '1970-01-01' }).eq('thread_id', t).eq('user_id', U.p1.id));
+  assert.equal(ok(await U.p1.sb.from('dm_messages').select('id').eq('thread_id', t)).length, 0);
+  ok(await U.gmA.sb.from('dm_messages').insert({ thread_id: t, campaign_id: A, body: 'about that idol' }));
+  assert.deepEqual(ok(await U.p1.sb.from('dm_messages').select('body').eq('thread_id', t)).map(m => m.body), ['about that idol']);
+  assert.equal(ok(await U.p1.sb.from('dm_members').select('hidden').eq('thread_id', t).eq('user_id', U.p1.id))[0].hidden, false);
 });
 
 test('journal: players submit, DM publishes', async () => {
