@@ -261,8 +261,16 @@ function wireBoard() {
   const board = $('#vboard', st.m), inner = $('#vin', board);
   if (st.gm) { board.onpointermove = brushCursor; board.onpointerleave = () => { const c = $('#vbcur', board); if (c) c.hidden = true; }; }
   const pos = e => { const r = inner.getBoundingClientRect(); return { x: Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)), y: Math.max(0, Math.min(1, (e.clientY - r.top) / r.height)) }; };
+  board.oncontextmenu = e => {
+    if (!st.board) return;
+    e.preventDefault();
+    const tokEl = e.target.closest('[data-tok]'), p = e.clientX || e.clientY ? pos(e) : null;
+    if (tokEl) { const t = st.tokens.find(x => x.id === tokEl.dataset.tok); const r = tokEl.getBoundingClientRect();
+      return mapMenu(e.clientX || r.left + r.width / 2, e.clientY || r.top + r.height / 2, { kind: 'token', id: tokEl.dataset.tok, at: p || (t && { x: t.x, y: t.y }) }); }
+    if (p) mapMenu(e.clientX, e.clientY, { kind: 'map', at: p });
+  };
   board.onpointerdown = e => {
-    if (e.button !== 0) return;
+    if (e.button !== 0 || e.ctrlKey) return;
     const p = pos(e);
     if (st.tool === 'ping' || e.altKey) { ping(p); return; }
     if (st.preview) return; // previewing: look, don't edit
@@ -368,6 +376,7 @@ function ctx3d() {
       if (!st.gm) return;
       if (id && current() !== 'models') $('.vtt-tabs [data-tab=models]', st.m)?.click(); else if (current() === 'models') panel('models');
     },
+    contextMenu: (x, y, target) => mapMenu(x, y, target),
     async dropProp(p) { try { await q(sb.from('vtt_props').update({ x: p.x, y: p.y }).eq('id', p.id)); } catch (x) { fail(x); reload(); } },
   };
 }
@@ -387,6 +396,109 @@ async function toggle3d(on) {
   } else { st.t3?.close(); st.t3 = null; wrap.hidden = true; sc.style.visibility = ''; }
 }
 
+// ------------------------------------------------------------------ right-click menu
+// Right-click (or Ctrl-click) on the map, a token or a scenery piece. The DM gets every action;
+// players can ping, move their own token there and open their sheet. The server still checks
+// every change, so the menu only offers what each person may do anyway.
+function closeMenu() { $('#vctx')?.remove(); removeEventListener('pointerdown', menuAway, true); removeEventListener('keydown', menuKey, true); }
+function menuAway(e) { if (!e.target.closest('#vctx')) closeMenu(); }
+function menuKey(e) {
+  if (e.key === 'Escape') { e.preventDefault(); closeMenu(); return; }
+  if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+  const items = $$('#vctx [role=menuitem]').filter(b => b.offsetParent), i = items.indexOf(document.activeElement);
+  e.preventDefault(); items[(i + (e.key === 'ArrowDown' ? 1 : items.length - 1)) % items.length]?.focus();
+}
+function showMenu(cx, cy, title, items) {
+  closeMenu();
+  const m = Object.assign(document.createElement('div'), { id: 'vctx', className: 'vctx' });
+  m.setAttribute('role', 'menu'); m.setAttribute('aria-label', title);
+  m.innerHTML = `<div class="vctx-t">${esc(title)}</div>` + items.map((it, i) => it === '-' ? '<hr>' : `<button type="button" role="menuitem" data-i="${i}" class="${it.danger ? 'danger' : ''}">${esc(it.label)}</button>`).join('');
+  document.body.append(m);
+  place(m, cx, cy);
+  $$('[data-i]', m).forEach(b => b.onclick = async () => { const it = items[+b.dataset.i]; if (!it.keep) closeMenu(); try { await it.run(b); } catch (x) { fail(x); } });
+  addEventListener('pointerdown', menuAway, true); addEventListener('keydown', menuKey, true);
+  $('[role=menuitem]', m)?.focus();
+  return m;
+}
+function place(m, cx, cy) {
+  const r = m.getBoundingClientRect();
+  m.style.left = Math.max(4, Math.min(cx, innerWidth - r.width - 4)) + 'px'; m.style.top = Math.max(4, Math.min(cy, innerHeight - r.height - 4)) + 'px';
+}
+
+function mapMenu(cx, cy, target) {
+  if (!st.board || !target) return;
+  const gm = st.gm && !st.preview, at = target.at, items = [];
+  const pingHere = p => ({ label: '📍 Ping here', run: () => ping(p) });
+  if (target.kind === 'token') {
+    const t = st.tokens.find(x => x.id === target.id); if (!t) return;
+    items.push(pingHere({ x: t.x, y: t.y }));
+    if (gm) {
+      items.push({ label: '✏️ Edit token…', run: () => tokenDialog(t) },
+        { label: t.hidden ? '👁 Show to players' : '🙈 Hide from players', run: async () => { await q(sb.from('vtt_tokens').update({ hidden: !t.hidden }).eq('id', t.id)); sync(); await reload(); refreshPanel(); } },
+        { label: '⧉ Copy token', run: async () => {
+          const row = { board_id: t.board_id, campaign_id: t.campaign_id, label: t.label, kind: t.kind === 'pc' ? 'npc' : t.kind, color: t.color, size: t.size, hidden: t.hidden, model_id: t.model_id ?? null, member_user: null, x: Math.min(1, t.x + 0.03), y: Math.min(1, t.y + 0.03) };
+          await q(sb.from('vtt_tokens').insert(row, { defaultToNull: false })); await reload(); refreshPanel(); } },
+        '-', { label: '🗑 Remove token', danger: true, run: async () => { if (!await confirmBox(`Remove the token "${esc(t.label)}"?`, 'Remove', true)) return; await q(sb.from('vtt_tokens').delete().eq('id', t.id)); sync(); await reload(); refreshPanel(); } });
+    } else if (!st.preview && t.member_user === S.user.id) items.push({ label: '🧑 Open my sheet', run: () => rtab('sheet') });
+    return showMenu(cx, cy, t.label, items);
+  }
+  if (target.kind === 'prop') {
+    const p = st.props.find(x => x.id === target.id); if (!p) return;
+    const name = st.models.find(x => x.id === p.model_id)?.name || 'Scenery';
+    items.push(pingHere({ x: p.x, y: p.y }));
+    if (gm) {
+      const save = async row => { Object.assign(p, row); st.t3?.update('pieces'); await q(sb.from('vtt_props').update(row).eq('id', p.id)); if ('hidden' in row) sync(); if (current() === 'models') panel('models'); };
+      items.push({ label: '✏️ Edit size, turn and height…', run: () => ctx3d().selectProp(p.id) },
+        { label: '↻ Turn 45°', keep: true, run: () => save({ turn: (Math.round(p.turn) + 45) % 360 }) },
+        { label: '➕ Bigger', keep: true, run: () => save({ size: Math.min(200, Math.round(p.size * 1.25 * 10) / 10) }) },
+        { label: '➖ Smaller', keep: true, run: () => save({ size: Math.max(0.1, Math.round(p.size / 1.25 * 10) / 10) }) },
+        { label: p.hidden ? '👁 Show to players' : '🙈 Hide from players', run: () => save({ hidden: !p.hidden }) },
+        { label: '⧉ Copy', run: async () => {
+          const row = { board_id: p.board_id, campaign_id: p.campaign_id, model_id: p.model_id, size: p.size, turn: p.turn, lift: p.lift, hidden: p.hidden, x: Math.min(1, p.x + 0.03), y: Math.min(1, p.y + 0.03) };
+          const c = await q(sb.from('vtt_props').insert(row).select().single()); st.selProp = c.id; await reload(); refreshPanel(); } },
+        '-', { label: '🗑 Remove from the board', danger: true, run: async () => { await q(sb.from('vtt_props').delete().eq('id', p.id)); sync(); if (st.selProp === p.id) st.selProp = null; await reload(); refreshPanel(); } });
+    }
+    return showMenu(cx, cy, modelShort(name), items);
+  }
+  // A spot on the map.
+  if (!at) return;
+  items.push(pingHere(at));
+  if (gm) {
+    items.push({ label: '♟ Add a token here…', run: () => tokenDialog(null, { x: at.x, y: at.y }) });
+    if (st.models.length) items.push({ label: '🧊 Place a model here…', keep: true, run: () => modelPicker(cx, cy, at) });
+    if (st.board.fog) {
+      const r = Math.round(brushR() * 1e4) / 1e4, pt = [Math.round(at.x * 1e4) / 1e4, Math.round(at.y * 1e4) / 1e4];
+      items.push('-', { label: '☀ Reveal around here', run: () => saveFog({ p: pt, r }) }, { label: '☁ Hide around here', run: () => saveFog({ p: pt, r, c: true }) });
+    }
+  } else if (!st.preview) {
+    const mine = st.tokens.find(t => t.member_user === S.user.id && !t.hidden);
+    if (mine) items.push({ label: '🎯 Move my token here', run: () => { mine.x = at.x; mine.y = at.y; return saveMove(mine); } });
+  }
+  showMenu(cx, cy, 'This spot', items);
+}
+const modelShort = n => n.replace(/^.{1,40}? - (?=.)/, '');
+function refreshPanel() { if (st.gm) panel(current()); }
+
+// The DM's models, by folder, to place one where they right-clicked.
+function modelPicker(cx, cy, at) {
+  const m = showMenu(cx, cy, 'Place a model here', []);
+  m.classList.add('vctx-pick');
+  m.insertAdjacentHTML('beforeend', `<input type="search" placeholder="Find a model…" aria-label="Find a model">
+    ${folderList('pick', [...st.models].sort((a, b) => a.name.localeCompare(b.name)), x => modelFolder(x.name), x => `<li data-name="${esc(x.name.toLowerCase())}"><button type="button" role="menuitem" data-pm="${x.id}">${esc(modelShort(x.name))}</button></li>`)}`);
+  wireFolders(m, $('input', m));
+  place(m, cx, cy); $('input', m).focus();
+  $$('.vfold', m).forEach(d => d.addEventListener('toggle', () => place(m, cx, cy)));
+  $$('[data-pm]', m).forEach(b => b.onclick = async () => {
+    closeMenu();
+    try {
+      const x = st.models.find(y => y.id === b.dataset.pm), size = await naturalSize(x);
+      const p = await q(sb.from('vtt_props').insert({ board_id: st.board.id, campaign_id: S.camp.id, model_id: x.id, x: at.x, y: at.y, size }).select().single());
+      st.selProp = p.id; await reload(); refreshPanel();
+      toast(st.view3d ? `Placed ${modelShort(x.name)}.` : `Placed ${modelShort(x.name)}. Turn on 🧊 3D to see it.`);
+    } catch (x) { fail(x); }
+  });
+}
+
 function snap(t) {
   if (!st.board.grid) return t;
   const { w, h } = mapSize(), s = cell(), half = (t.size % 2 === 1) ? s / 2 : 0;
@@ -399,6 +511,7 @@ function ping(p) {
   showPing(payload); st.rt?.send({ type: 'broadcast', event: 'ping', payload });
 }
 function showPing({ x, y, name, color }) {
+  st?.t3?.ping(x, y, /^#[0-9a-f]{6}$/i.test(color) ? color : '#b7791f', String(name || '').slice(0, 40));
   const board = $('#vin', st?.m || document); if (!board || !st.board) return;
   const { w, h } = mapSize();
   const el = Object.assign(document.createElement('div'), { className: 'vping' });

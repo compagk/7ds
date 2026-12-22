@@ -202,14 +202,15 @@ export async function open3d(wrap, ctx) {
   }
 
   // ---------------------------------------------------------------- dragging pieces
+  // Only the DM handles scenery, so for players it never gets in the way of their token.
   const ray = new T.Raycaster(), plane = new T.Plane(new T.Vector3(0, 1, 0), 0), v2 = new T.Vector2(), hit = new T.Vector3();
   const pointer = e => { const r = renderer.domElement.getBoundingClientRect(); v2.set((e.clientX - r.left) / r.width * 2 - 1, -(e.clientY - r.top) / r.height * 2 + 1); ray.setFromCamera(v2, camera); };
   const owner = o => { while (o && !o.userData?.kind) o = o.parent; return o; };
   let drag = null;
   renderer.domElement.addEventListener('pointerdown', e => {
-    if (e.button !== 0) return;
+    if (e.button !== 0 || e.ctrlKey) return;
     pointer(e);
-    const hits = ray.intersectObjects([tokensG, propsG], true).filter(h => owner(h.object)?.visible);
+    const hits = ray.intersectObjects(ctx.canEditProps() ? [tokensG, propsG] : [tokensG], true).filter(h => owner(h.object)?.visible);
     const o = hits.length && owner(hits[0].object); if (!o) { if (ctx.canEditProps()) ctx.selectProp(null); return; }
     const k = o.userData.kind, item = k === 'token' ? ctx.tokens().find(t => t.id === o.userData.id) : ctx.props().find(p => p.id === o.userData.id);
     if (!item) return;
@@ -236,13 +237,53 @@ export async function open3d(wrap, ctx) {
   renderer.domElement.addEventListener('pointerup', up);
   renderer.domElement.addEventListener('pointercancel', up);
 
+  // ---------------------------------------------------------------- right-click
+  // What is under a spot of the screen: a token or scenery piece, or else the spot on the map.
+  function pick(cx, cy) {
+    pointer({ clientX: cx, clientY: cy });
+    const hits = ray.intersectObjects(ctx.canEditProps() ? [tokensG, propsG] : [tokensG], true).filter(h => owner(h.object)?.visible);
+    const o = hits.length && owner(hits[0].object);
+    let at = null;
+    if (ground.visible && ray.ray.intersectPlane(plane, hit) && Math.abs(hit.x) <= W / 2 && Math.abs(hit.z) <= D / 2) { const [x, y] = toMap(hit.x, hit.z); at = { x, y }; }
+    if (o) return { kind: o.userData.kind, id: o.userData.id, at };
+    return at ? { kind: 'map', at } : null;
+  }
+  // A right-click that doesn't move opens the menu; a right-drag still pans the camera.
+  let rdown = null;
+  renderer.domElement.addEventListener('pointerdown', e => { rdown = e.button === 2 || (e.button === 0 && e.ctrlKey) ? { x: e.clientX, y: e.clientY } : null; });
+  renderer.domElement.addEventListener('pointerup', e => {
+    const d = rdown; rdown = null;
+    if (!d || Math.hypot(e.clientX - d.x, e.clientY - d.y) > 5) return;
+    ctx.contextMenu?.(e.clientX, e.clientY, pick(e.clientX, e.clientY));
+  });
+
+  // ---------------------------------------------------------------- pings
+  const pings = [];
+  function ping(x, y, color = '#b7791f', name = '') {
+    if (!ctx.board()) return;
+    const [wx, wz] = toWorld(x, y), g = new T.Group();
+    const ring = new T.Mesh(new T.CylinderGeometry(1, 1, 0.25, 48, 1, true), new T.MeshBasicMaterial({ color, transparent: true, side: T.DoubleSide, depthTest: false }));
+    ring.renderOrder = 6; g.add(ring);
+    if (name) { const tg = label(name, '#ffffff'); tg.position.y = cellW * 1.4; tg.scale.set(cellW * 2.4, cellW * 0.6, 1); g.add(tg); }
+    g.position.set(wx, 0.2, wz); scene.add(g); pings.push({ g, ring, t0: performance.now() }); redraw();
+  }
+  function stepPings(now) {
+    for (let i = pings.length - 1; i >= 0; i--) {
+      const p = pings[i], age = now - p.t0;
+      if (age > 2600) { scene.remove(p.g); p.g.traverse(o => { o.geometry?.dispose?.(); o.material?.map?.dispose?.(); o.material?.dispose?.(); }); pings.splice(i, 1); continue; }
+      const k = (age % 1200) / 1200; p.ring.scale.set(cellW * (0.4 + k * 1.4), 1, cellW * (0.4 + k * 1.4)); p.ring.material.opacity = 1 - k;
+    }
+    if (pings.length) dirty = true;
+  }
+
   // ---------------------------------------------------------------- loop
   let raf = 0;
-  const loop = () => { raf = requestAnimationFrame(loop); if (!dirty) return; dirty = false; renderer.render(scene, camera); };
+  const loop = () => { raf = requestAnimationFrame(loop); if (pings.length) stepPings(performance.now()); if (!dirty) return; dirty = false; renderer.render(scene, camera); };
   resize(); loop();
 
   return {
     async update(what = 'all') { if (dead) return; if (what === 'fog') { drawFog(); syncPieces(); return; } if (what === 'pieces') { syncPieces(); return; } if (!ctx.board()) { ground.visible = fog.visible = false; mapKey = ''; syncPieces(); return; } ground.visible = true; await buildGround(); drawFog(); syncPieces(); },
+    ping, pick,
     // This person's camera (used by the browser tests).
     camPos: () => camera.position.toArray().map(v => Math.round(v * 100) / 100),
     // Where a piece is on screen (used by the browser tests).
