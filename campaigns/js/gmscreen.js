@@ -8,8 +8,9 @@ import { COLS, arrange, settle, group, placeAt, linkTo, takeOut, resizeTo, swap,
 import { loadDocs, loadToc, enhanceBook, dropTitle, QUICK } from './library.js';
 import { sceneView } from './adventure.js';
 import { loadSheets } from './party.js';
+import { GROUPS, summary } from './brewmodel.js';
 import { fightModel, activePlayers, isDown } from './fightmodel.js';
-import { hpMax, hp, ac, PB, M, passive, saveBonus, skillBonus, weaponAttack, rCap, dCap, ABIL, SKILLS, UNBOUND_RANKS, GODSHARD_RANKS, CONDITION_TEXT } from './rules.js';
+import { hpMax, hp, ac, PB, M, passive, saveBonus, skillBonus, weaponAttack, rCap, dCap, ABIL, SKILLS, UNBOUND_RANKS, GODSHARD_RANKS, CONDITION_TEXT, brewWeapons } from './rules.js';
 
 const ROW = 38, GAP = 8;        // height of one row, and the space between cards that is part of it
 const SIZE = '7ds-screen-text'; // text size, per browser: it depends on the monitor
@@ -350,6 +351,8 @@ const KINDS = {
   scenefoe: { icon: '🐙', title: 'Creature', max: 14, draw: async (el, { card }) => {
     const r = await q(sb.from('adventure_nodes').select('encounters:content->encounters').eq('id', card.ref).maybeSingle());
     const f = (r?.encounters || []).flatMap(x => x.foes || []).find(x => x.name === card.part); if (!f) return gone(el, 'creature'); el.innerHTML = statText(f); } },
+  brew: { icon: '🧪', title: 'Homebrew', max: 12, draw: async (el, { card }) => {
+    const r = await q(sb.from('homebrew').select('*').eq('id', card.ref).maybeSingle()); if (!r) return gone(el, 'homebrew'); el.innerHTML = `<div class="note">${esc(summary(r.kind, r.data))}</div><div class="prose">${esc(r.data.text || '')}</div>${r.data.secret ? `<div class="secret prose">${esc(r.data.secret)}</div>` : ''}`; } },
   codex: { icon: '🏝', title: 'Entry', max: 12, draw: codexCard },
   hand: { icon: '🖼', title: 'Handout', max: 14, draw: handCard },
   note: { icon: '📝', title: 'Note', max: 9, draw: noteCard },
@@ -383,7 +386,7 @@ async function charCard(el, ctx) {
       <div class="row"><span>AC <b>${ac(d)}</b></span><span>HP <b>${hp(d)}</b>/${hpMax(d)}</span><span>Resolve <b>${d.resolve ?? 0}/${rCap(d)}</b></span>${g?.bound ? `<span>Reserve <b>${d.reserve ?? 0}/${dCap(d)}</b></span>` : ''}</div>${bar(hp(d), hpMax(d))}${conds(d.conditions)}
       <div class="gs-abil">${ABIL.map(a => `<span><small>${a}</small><b>${sg(M(d, a))}</b><small>save ${sg(saveBonus(d, a))}</small></span>`).join('')}</div>
       <p><b>Skills:</b> ${SKILLS.map(s => `<span class="${d.skills?.[s[0]] ? 'gs-prof' : ''}">${s[0]} ${sg(skillBonus(d, s))}</span>`).join(', ')}</p>
-      ${(d.weapons || []).length ? `<p><b>Weapons:</b> ${d.weapons.map(w => { const x = weaponAttack(d, w); return `${esc(w.name)} ${sg(x.hit)}, ${esc(x.dmg)} ${esc(x.type)}`; }).join('; ')}</p>` : ''}
+      ${(d.weapons || []).length || brewWeapons(d).length ? `<p><b>Weapons:</b> ${[...(d.weapons || []), ...brewWeapons(d)].map(w => { const x = weaponAttack(d, w); return `${esc(w.name)} ${sg(x.hit)}, ${esc(x.dmg)} ${esc(x.type)}`; }).join('; ')}</p>` : ''}
       ${(d.disciplines || []).map(x => `<p><b>${esc(x.name)}</b> <span class="note">${UNBOUND_RANKS[+x.rank || 1] || ''}</span><br>${esc((x.known || []).join(', '))}</p>`).join('')}
       ${g?.bound ? `<p><b>Godshard:</b> ${esc(g.relic || 'Unnamed relic')}, ${esc(g.domain || '')} <span class="note">${GODSHARD_RANKS[+g.rank || 1]}</span><br>${esc((g.techs || []).join(', '))}</p>` : ''}
       ${(d.gear || []).length ? `<p><b>Gear:</b> ${esc(d.gear.map(x => x.item + (+x.qty > 1 ? ' ×' + x.qty : '')).join(', '))}</p>` : ''}
@@ -478,7 +481,7 @@ async function noteCard(el, ctx) {
 }
 
 // ---------------------------------------------------------------- the ➕ Add drawer
-const CATS = [['live', '⚡ Live'], ['books', '📚 Books'], ['foes', '🐙 Creatures'], ['codex', '🏝 People & places'], ['hand', '🖼 Handouts & maps'], ['char', '🧑 Characters'], ['scene', '📖 Scenes'], ['note', '📝 Notes']];
+const CATS = [['live', '⚡ Live'], ['books', '📚 Books'], ['foes', '🐙 Creatures'], ['brew', '🧪 Homebrew'], ['codex', '🏝 People & places'], ['hand', '🖼 Handouts & maps'], ['char', '🧑 Characters'], ['scene', '📖 Scenes'], ['note', '📝 Notes']];
 const CODEX = { quest: 'Quest', npc: 'NPC', faction: 'Faction', location: 'Location', event: 'Event', item: 'Item', lore: 'Lore' };
 const FOE_PAGES = ['Encounter support', 'Humanoid profiles']; // GM Reference Manual sections with full creature profiles
 
@@ -488,16 +491,18 @@ const fresh = card => ({ id: uid(), ...card });
 // Everything that can be added from this campaign, by name. Read when the drawer opens.
 async function buildIndex() {
   const cid = S.camp.id, from = (t, c) => sb.from(t).select(c).eq('campaign_id', cid);
-  const [codex, hand, notes, foes, nodes] = await Promise.all([
+  const [codex, hand, notes, foes, nodes, brew] = await Promise.all([
     q(from('codex', 'id,kind,name').order('kind').order('name')), q(from('handouts', 'id,title,kind,body').order('title')),
     q(from('gm_notes', 'id,title').eq('subject_type', 'campaign').order('updated_at', { ascending: false })), q(from('monsters', 'id,name').order('name')),
-    q(from('adventure_nodes', 'id,title,kind,encounters:content->encounters').in('kind', ['location', 'scene']).order('sort'))
+    q(from('adventure_nodes', 'id,title,kind,encounters:content->encounters').in('kind', ['location', 'scene']).order('sort')),
+    q(from('homebrew', 'id,name,kind').order('name'))
   ]);
   const seen = new Set(), sceneFoes = [];
   for (const n of nodes) for (const e of n.encounters || []) for (const f of e.foes || []) { const k = f.name + '|' + (f.text || ''); if (seen.has(k)) continue; seen.add(k); sceneFoes.push({ cat: 'foes', t: f.name, sub: n.title, card: { k: 'scenefoe', ref: n.id, part: f.name, t: f.name } }); }
   return [
     ...['party', 'fight', 'scene', 'conditions'].map(k => ({ cat: 'live', t: KINDS[k].title, sub: { party: 'hit points, AC, passives, saves', fight: 'turn order and stat blocks', scene: 'follows the scene you are playing', conditions: 'what each one does' }[k], card: { k } })),
     ...foes.map(x => ({ cat: 'foes', t: x.name, sub: 'Your bestiary', card: { k: 'foe', ref: x.id, t: x.name } })), ...sceneFoes, ...await bookFoes(),
+    ...brew.map(x => ({ cat: 'brew', t: x.name, sub: GROUPS[x.kind].one, card: { k: 'brew', ref: x.id, t: x.name } })),
     ...codex.map(x => ({ cat: 'codex', t: x.name, sub: CODEX[x.kind] || '', card: { k: 'codex', ref: x.id, t: x.name } })),
     ...hand.map(x => ({ cat: 'hand', t: x.title, sub: /^(.{1,40}?) · Adventure Book, page \d+/.exec(x.body || '')?.[1] || x.kind, card: { k: 'hand', ref: x.id, t: x.title } })),
     ...activePlayers().filter(p => p.char_id).map(p => ({ cat: 'char', t: p.char_name, sub: p.display_name, card: { k: 'char', ref: p.user_id, t: p.char_name } })),

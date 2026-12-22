@@ -12,6 +12,18 @@ export const SKILLS = [['Athletics', 'STR'], ['Acrobatics', 'DEX'], ['Sleight of
 export const GODSHARD_RANKS = ['', 'Awakening', 'Attunement', 'Embodiment', 'Ascendancy', 'Transcendence'];
 export const UNBOUND_RANKS = ['', 'Initiate', 'Adept', 'Expert', 'Grandmaster', 'Legend'];
 
+// Homebrew the DM put on the sheet, and what the player does with it (hbState: off = not worn, used, hp).
+export const brews = (c, kind) => (Array.isArray(c?.homebrew) ? c.homebrew : []).filter(b => b && (!kind || b.kind === kind));
+export const brewOn = (c, b) => !c.hbState?.[b.id]?.off;
+const brewSum = (c, k) => brews(c, 'item').reduce((a, b) => a + (brewOn(c, b) ? +b[k] || 0 : 0), 0);
+export const brewWeapons = c => brews(c, 'item').filter(b => b.die && brewOn(c, b)).map(b => ({ name: b.name, ability: b.ability || 'STR/DEX', die: b.die, type: b.dtype || '', props: b.props || '', bonus: +b.bonus || 0 }));
+// A long rest brings back everything that recharges, and companions' hit points.
+export function brewRest(c) {
+  const st = { ...(c.hbState || {}) };
+  for (const b of brews(c)) if (st[b.id]) { const x = { ...st[b.id] }; if (b.recharge !== 'never') delete x.used; delete x.hp; st[b.id] = x; }
+  return st;
+}
+
 const mod = s => Math.floor(((+s || 0) - 10) / 2);
 export const PB = l => l < 5 ? 2 : l < 9 ? 3 : l < 13 ? 4 : l < 17 ? 5 : 6;
 export const M = (c, a) => mod(c?.abilities?.[a]);
@@ -22,10 +34,10 @@ export function hpMax(c) {
 export function ac(c) {
   const a = ARMOR[c.armor] || ARMOR.none; const d = M(c, 'DEX'); let base = a[1] + Math.min(d, a[2]);
   if (c.armor === 'none' && c.people === 'Drakekin' && c.giftChoice === 'Protective Scales') base = 12 + d;
-  return base + (c.shield ? 2 : 0) + (+c.acBonus || 0);
+  return base + (c.shield ? 2 : 0) + (+c.acBonus || 0) + brewSum(c, 'ac');
 }
 export const hp = c => c.hp == null ? hpMax(c) : +c.hp;
-export const saveBonus = (c, a) => M(c, a) + ((c.saves || []).includes(a) ? PB(c.level) : 0);
+export const saveBonus = (c, a) => M(c, a) + ((c.saves || []).includes(a) ? PB(c.level) : 0) + brewSum(c, 'save');
 export const skillBonus = (c, s) => { const [n, a] = s; return M(c, a) + (c.skills?.[n] ? PB(c.level) * c.skills[n] : 0); };
 export const uRank = c => Math.max(0, ...(c.disciplines || []).map(d => +d.rank || 0));
 export const rCap = c => POOLCAP[uRank(c)];
