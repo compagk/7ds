@@ -70,6 +70,8 @@ export async function open3d(wrap, ctx) {
     D = W * (dh * crop.h) / (dw * crop.w);
     ground.scale.set(W, D, 1); fog.scale.set(W, D, 1);
     cellW = W / crop.w / (b.grid || 25);
+    gridU.uGridOn.value = b.grid ? 1 : 0; gridU.uGridS.value = cellW;
+    gridU.uGridO.value.set(-crop.x / crop.w * W - W / 2, -crop.y / crop.h * D - D / 2);
     if (img) {
       const k = Math.min(1, 4096 / Math.max(dw * crop.w, dh * crop.h));
       const cv = Object.assign(document.createElement('canvas'), { width: Math.max(1, Math.round(dw * crop.w * k)), height: Math.max(1, Math.round(dh * crop.h * k)) });
@@ -125,6 +127,26 @@ export async function open3d(wrap, ctx) {
       return gltf.scene;
     })());
     return models.get(m.path);
+  }
+  // The board's grid, drawn on the flat tops of scenery (decks, roofs, floors, table tops) so
+  // squares can be counted up there too. Lines are in world space, lined up with the map's grid.
+  const gridU = { uGridOn: { value: 0 }, uGridS: { value: 4 }, uGridO: { value: new T.Vector2() } };
+  const gridded = new WeakMap();
+  function withGrid(mt) {
+    if (!mt || !mt.isMeshStandardMaterial) return mt;
+    let g = gridded.get(mt); if (g) return g;
+    g = mt.clone();
+    g.onBeforeCompile = sh => {
+      Object.assign(sh.uniforms, gridU);
+      sh.vertexShader = 'varying vec3 vGW;\nvarying vec3 vGN;\n' + sh.vertexShader.replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\nvGW = (modelMatrix * vec4(transformed, 1.0)).xyz;\nvGN = normalize(mat3(modelMatrix) * objectNormal);');
+      sh.fragmentShader = 'uniform float uGridOn;\nuniform float uGridS;\nuniform vec2 uGridO;\nvarying vec3 vGW;\nvarying vec3 vGN;\n' + sh.fragmentShader.replace('#include <dithering_fragment>', `#include <dithering_fragment>
+        if (uGridOn > 0.5 && normalize(vGN).y > 0.95) {
+          vec2 gc = (vGW.xz - uGridO) / uGridS, gd = abs(fract(gc - 0.5) - 0.5) / max(fwidth(gc), vec2(1e-4));
+          gl_FragColor.rgb *= 1.0 - 0.45 * (1.0 - min(min(gd.x, gd.y), 1.0));
+        }`);
+    };
+    g.customProgramCacheKey = () => 'grid-top';
+    gridded.set(mt, g); return g;
   }
   // A copy of a model, scaled so its footprint is `across` world units wide, standing on y = 0.
   async function placeModel(id, across, see) {
@@ -190,7 +212,8 @@ export async function open3d(wrap, ctx) {
         // A clickable footprint so the DM can grab it before (or without) the model.
         const pad = new T.Mesh(new T.CylinderGeometry(across / 2, across / 2, 0.08, 40), new T.MeshBasicMaterial({ color: 0xe0b24f, transparent: true, opacity: 0, depthWrite: false }));
         pad.position.y = 0.06; pad.userData.pad = true; o.add(pad);
-        placeModel(p.model_id, across, p.hidden ? 0.45 : 1).then(m => { if (m && propObjs.get(p.id) === o) { m.userData.body = true; o.add(m); if (o.userData.solid) syncPieces(); redraw(); } });
+        placeModel(p.model_id, across, p.hidden ? 0.45 : 1).then(m => { if (m && propObjs.get(p.id) === o) { m.userData.body = true;
+          m.traverse(c => { if (c.isMesh) c.material = Array.isArray(c.material) ? c.material.map(withGrid) : withGrid(c.material); }); o.add(m); if (o.userData.solid) syncPieces(); redraw(); } });
       }
       const [x, z] = toWorld(p.x, p.y);
       o.position.set(x, p.lift * cellW, z); o.rotation.y = -p.turn * Math.PI / 180; o.userData.solid = !!p.solid;
