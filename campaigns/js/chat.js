@@ -106,14 +106,24 @@ function wireComposer(root, send, view) {
 
 // Renders a scrolling list of messages with replies, reactions, pins, edits and older-message loading.
 class MessageView {
-  constructor(el, o) { Object.assign(this, o); this.el = el; this.msgs = []; this.reacts = []; this.rolls = new Map(); this.done = false; }
+  // The list follows the conversation (stays at the newest message) until the reader scrolls up; then a
+  // "Jump to present" button shows, with a count of messages that arrived meanwhile.
+  constructor(el, o) { Object.assign(this, o); this.el = el; this.msgs = []; this.reacts = []; this.rolls = new Map(); this.done = false; this.follow = true; this.unseen = 0; }
   async init() {
     const rows = await this.load();
     this.msgs = rows.reverse(); this.done = rows.length < 50;
     await this.fetchExtras(this.msgs);
     this.draw(true);
-    this.el.addEventListener('scroll', () => { if (this.el.scrollTop < 40 && !this.done && !this.busy) this.older(); });
-    this.el.addEventListener('click', e => this.click(e));
+    this.el.addEventListener('scroll', () => {
+      if (this.el.scrollTop < 40 && !this.done && !this.busy) this.older();
+      if (this.auto) return; // our own scroll to the bottom
+      this.follow = this.el.scrollHeight - this.el.scrollTop - this.el.clientHeight < 60;
+      if (this.follow) this.unseen = 0;
+      this.jump();
+    }, { passive: true });
+    // Pictures and GIFs grow the list as they load; keep the newest message in view while following.
+    this.el.addEventListener('load', () => { if (this.follow) this.bottom(); }, true);
+    this.el.addEventListener('click', e => { if (e.target.closest('.jumpnow')) { this.follow = true; this.unseen = 0; this.bottom(true); this.jump(); return; } this.click(e); });
   }
   async fetchExtras(list) {
     if (this.reactions) { const r = await this.reactions(list.map(m => m.id)); this.reacts.push(...r); }
@@ -133,7 +143,18 @@ class MessageView {
     if (this.msgs.some(x => x.id === m.id)) return;
     const atBottom = this.el.scrollHeight - this.el.scrollTop - this.el.clientHeight < 120;
     await this.fetchExtras([m]);
-    this.msgs.push(m); this.draw(atBottom || m.author === S.user.id);
+    const mine = m.author === S.user.id;
+    if (mine) this.follow = true; else if (!this.follow && !atBottom) this.unseen++;
+    this.msgs.push(m); this.draw(atBottom || mine);
+  }
+  bottom(smooth) {
+    this.auto = true; this.el.scrollTo({ top: this.el.scrollHeight, behavior: smooth ? 'smooth' : 'auto' });
+    clearTimeout(this.autoT); this.autoT = setTimeout(() => { this.auto = false; }, smooth ? 600 : 80);
+  }
+  jump() {
+    const b = $('.jumpnow', this.el); if (!b) return;
+    b.hidden = this.follow;
+    b.textContent = this.unseen ? `↓ ${this.unseen} new message${this.unseen > 1 ? 's' : ''} · Jump to present` : '↓ Jump to present';
   }
   update(m) { const i = this.msgs.findIndex(x => x.id === m.id); if (i >= 0) { this.msgs[i] = m; this.draw(); } }
   remove(id) { this.msgs = this.msgs.filter(x => x.id !== id); this.draw(); }
@@ -169,10 +190,13 @@ class MessageView {
       prev = m;
     }
     if (!this.msgs.length) html += '<p class="muted" style="text-align:center">No messages yet. Say ahoy!</p>';
+    html += '<button type="button" class="jumpnow" hidden></button>';
     this.el.innerHTML = html;
     hydrateFiles(this.el);
     $$('img.att', this.el).forEach(i => i.onclick = () => window.open(i.src, '_blank', 'noopener'));
-    if (toBottom) this.el.scrollTop = this.el.scrollHeight;
+    if (toBottom) this.follow = true;
+    if (this.follow) { this.unseen = 0; this.bottom(); }
+    this.jump();
   }
   async click(e) {
     const t = e.target.closest('button'); if (!t) return;

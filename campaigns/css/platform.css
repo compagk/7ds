@@ -507,3 +507,5 @@ body.vtt-app .vtt{height:100vh}
 .cpg-find{width:100%}
 .cpg-gx{max-height:260px;overflow:auto}
 .cpg-mark{margin:0;font-size:11px;color:var(--mute);text-align:right}
+.jumpnow{position:sticky;bottom:6px;align-self:center;margin-top:6px;z-index:3;border-radius:999px;padding:6px 14px;font-size:13px;background:var(--sea);color:#fff;border:0;box-shadow:0 4px 14px rgba(0,0,0,.3);cursor:pointer}
+.jumpnow[hidden]{display:none}
