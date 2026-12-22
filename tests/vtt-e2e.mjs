@@ -601,13 +601,23 @@ await step('the DM links scenery to a blank board and follows the link; players 
   if (psql(`select coalesce(link_board::text, '') from vtt_props where id = '${pid}'`) !== below) throw new Error('a link pointed into another campaign');
   // Double-click follows it: the blank board goes on the table and players' screens follow.
   s = await at(); await gm.mouse.dblclick(s.x, s.y + 6);
+  // First the DM picks who comes along: the party is ticked, others are not.
+  await gm.waitForSelector('#cf');
+  const ticks = await gm.$$eval('#cf [data-carry=token]', c => c.map(x => [x.parentElement.textContent.trim().split(/\s+/)[0], x.checked]));
+  if (!ticks.some(([n, on]) => n === 'Mara' && on) || !ticks.some(([n, on]) => n === 'Nico' && on) || ticks.some(([n, on]) => n !== 'Mara' && n !== 'Nico' && on)) throw new Error('wrong defaults: ' + JSON.stringify(ticks));
+  await gm.click('#cf button.primary');
   for (let i = 0; i < 40 && psql(`select board_id from vtt_state where campaign_id = '${cid}'`) !== below; i++) await gm.waitForTimeout(150);
   if (psql(`select board_id from vtt_state where campaign_id = '${cid}'`) !== below) throw new Error('double-click did not move the table');
   await mara.waitForFunction(() => document.querySelector('#vtitle')?.textContent === 'Below deck', null, { timeout: 10000 });
   await gm.waitForFunction(() => document.querySelector('#vtitle')?.textContent === 'Below deck');
+  const moved = psql(`select count(*) from vtt_tokens where board_id = '${below}' and label in ('Mara', 'Nico')`);
+  if (moved !== '2') throw new Error('the party did not come along: ' + moved);
+  if (psql(`select count(*) from vtt_tokens where board_id = '${harbor}' and label in ('Mara', 'Nico')`) !== '0') throw new Error('the party is still on the old board');
+  await mara.waitForSelector('.vtok[aria-label="Mara"]', { state: 'attached', timeout: 10000 });
   await mara.waitForTimeout(500); await shot(mara, 'vtt-25-player-followed-link');
   // Back to the harbor for the rest of the tests.
   await gm.click('#v3d'); await gm.waitForSelector('#v3dwrap', { state: 'hidden' });
+  psql(`update vtt_tokens set board_id = '${harbor}' where board_id = '${below}'`);
   psql(`update vtt_state set board_id = '${harbor}' where campaign_id = '${cid}'`);
   await gm.click('[data-tab=boards]'); await gm.click(`[data-b="${harbor}"]`); await gm.waitForTimeout(300);
   await gm.evaluate(() => {}); await mara.waitForTimeout(300);
