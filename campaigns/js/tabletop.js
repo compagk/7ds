@@ -13,7 +13,7 @@ import { diceBox } from './dicebox.js';
 const COLORS = { pc: '#2b6cb0', npc: '#2f855a', monster: '#9b2c2c', marker: '#b7791f' };
 let st = null; // page state
 // The DM's buttons along the left of the map. Each opens its list in a drawer beside the map; pressing it again closes it.
-const TABS = [['party', '👥', 'Party'], ['enc', '⚔️', 'Fight'], ['boards', '🗺', 'Boards'], ['tokens', '♟', 'Tokens'], ['models', '🧊', 'Models'], ['handouts', '🖼', 'Handouts'], ['notes', '📝', 'Notes']];
+const TABS = [['scene', '📖', 'Scene'], ['party', '👥', 'Party'], ['enc', '⚔️', 'Fight'], ['boards', '🗺', 'Boards'], ['tokens', '♟', 'Tokens'], ['models', '🧊', 'Models'], ['handouts', '🖼', 'Handouts'], ['notes', '📝', 'Notes']];
 
 export async function tablePage(m) {
   const gm = isGM();
@@ -1121,7 +1121,7 @@ function livePanel() {
 function openTab(tab) {
   const m = st.m, t = TABS.find(x => x[0] === tab);
   $$('.vtt-tabs [data-tab]', m).forEach(b => { const on = b.dataset.tab === tab; b.classList.toggle('on', on); b.setAttribute('aria-expanded', on); });
-  m.querySelector('.vtt').classList.toggle('panel-open', !!t);
+  m.querySelector('.vtt').classList.toggle('panel-open', !!t); m.querySelector('.vtt').classList.toggle('wide', tab === 'scene');
   $('#vpaneltitle', m).textContent = t ? `${t[1]} ${t[2]}` : '';
   $('#vpanel', m).innerHTML = ''; if (t) panel(tab);
 }
@@ -1134,6 +1134,11 @@ async function panel(tab) {
     if (tab === 'models') return modelsPanel(el);
     if (tab === 'party') return partyPanel(el);
     if (tab === 'enc') return encPanel(el);
+    if (tab === 'scene' && !$('.vscene', el)) { // (like the notes, never redrawn while open: outcomes are typed here)
+      const box = Object.assign(document.createElement('div'), { className: 'vscene', innerHTML: '<div class="loading"></div>' }); el.replaceChildren(box);
+      const { scenePanel } = await import('./adventure.js');
+      return await scenePanel(box, null, { launch: (...a) => st.fight ? st.fight.launch(...a) : toast('The table is still loading. Try again in a moment.', { err: true }) });
+    }
     if (tab === 'notes' && !$('.vtt-toolbox', el)) { const box = Object.assign(document.createElement('div'), { className: 'vtt-toolbox' }); el.replaceChildren(box); return toolsPanel(box, ['notes']); } // (never redrawn while open: it is being typed in)
   } catch (x) { fail(x); }
 }
@@ -1188,6 +1193,7 @@ function wireFolders(el, find) {
 }
 
 function boardsPanel(el) {
+  if (current() !== 'boards') return; // another list was opened meanwhile
   const onTable = st.state.board_id;
   el.innerHTML = `<button class="primary small" id="nb" style="width:100%">➕ New board</button>
     ${st.boards.length > 8 ? '<input type="search" id="bfind" placeholder="Find a board…" aria-label="Find a board" style="margin-top:6px">' : ''}
@@ -1274,6 +1280,7 @@ async function boardDialog(b) {
 }
 
 function tokensPanel(el) {
+  if (current() !== 'tokens') return; // another list was opened meanwhile
   if (!st.board) { el.innerHTML = '<p class="muted">Create or pick a board first.</p>'; return; }
   const players = S.party.filter(p => p.role === 'player' && p.status === 'active');
   el.innerHTML = `<div class="row"><button class="small primary" id="tparty">👥 Add the party</button><button class="small" id="tnew">➕ Token</button></div>
@@ -1367,6 +1374,7 @@ async function naturalSize(m) {
 // The 3D tab's two long lists fold away like "Add 3D models"; each remembers whether it was left open.
 const secOpen = (key, dflt) => { const s = foldState(); return key in s ? !!s[key] : dflt; };
 function modelsPanel(el) {
+  if (current() !== 'models') return; // another list was opened meanwhile
   const name = id => st.models.find(x => x.id === id)?.name || 'Model';
   const sel = st.props.find(p => p.id === st.selProp);
   const up = st.uploading;
@@ -1448,7 +1456,9 @@ function modelsPanel(el) {
 }
 
 async function handoutsPanel(el) {
+  if (current() !== 'handouts') return; // another list was opened meanwhile
   const rows = bookSort(await q(sb.from('handouts').select('id,title,kind,audience,file_path,body').eq('campaign_id', S.camp.id).order('created_at')));
+  if (current() !== 'handouts') return;
   const showing = st.state.spotlight;
   el.innerHTML = `<input type="search" id="hfind" placeholder="Find a handout…" aria-label="Find a handout">
     ${showing ? '<button class="small" id="hstop" style="width:100%;margin-top:6px">Stop showing</button>' : ''}
