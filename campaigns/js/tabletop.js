@@ -500,11 +500,60 @@ function mapMenu(cx, cy, target) {
   showMenu(cx, cy, 'This spot', items);
 }
 // The DM moves the table to another board: it goes on the table for everyone and opens here.
+// Before the table moves, the DM picks which tokens (and scenery) come along, so the party
+// doesn't have to be set up again. They arrive next to the way back (a piece on the new board
+// that links to the old one), or in the middle of the map.
 async function goToBoard(id) {
   const b = st.boards.find(x => x.id === id); if (!b) return;
+  const from = st.state.board_id && st.state.board_id !== id ? st.state.board_id : (st.board && st.board.id !== id ? st.board.id : null);
+  const [toks, props] = from ? await Promise.all([
+    q(sb.from('vtt_tokens').select('*').eq('board_id', from).order('created_at')),
+    q(sb.from('vtt_props').select('*').eq('board_id', from).order('created_at'))]) : [[], []];
+  if (toks.length || props.length) {
+    const pick = await carryDialog(b, toks, props); if (!pick) return;
+    if (pick.tokens.length || pick.props.length) await carry(from, b, pick);
+  }
   await q(sb.from('vtt_state').upsert({ campaign_id: S.camp.id, board_id: id, updated_at: new Date().toISOString() }));
   st.editId = id; st.selProp = null; st.gmWhole = false; await reload(); refreshPanel();
   toast(`Now on the table: ${b.name}`);
+}
+function carryDialog(to, toks, props) {
+  const mname = p => modelShort(st.models.find(x => x.id === p.model_id)?.name || 'Scenery');
+  const row = (kind, id, label, on, note) => `<li><label class="check" style="margin:0"><input type="checkbox" data-carry="${kind}" value="${id}" ${on ? 'checked' : ''}> ${esc(label)} ${note || ''}</label></li>`;
+  return new Promise(done => {
+    const d = dialog(`<form id="cf"><h2>Going to ${esc(to.name)}</h2>
+      <p>Tick what comes along. It leaves this board and appears on ${esc(to.name)}${props.length || toks.length ? ', next to the way back if there is one' : ''}.</p>
+      ${toks.length ? `<div class="row"><b>Tokens</b><span class="spacer"></span><button type="button" class="small" data-all="token">All</button><button type="button" class="small" data-none="token">None</button></div>
+        <ul class="list vtt-list" style="max-height:34vh;overflow:auto">${toks.map(t => row('token', t.id, t.label, t.kind === 'pc', `<span class="note">${TOKEN_FOLDERS[t.kind] || ''}${t.hidden ? ' · hidden' : ''}</span>`)).join('')}</ul>` : ''}
+      ${props.length ? `<div class="row"><b>Scenery</b><span class="spacer"></span><button type="button" class="small" data-all="prop">All</button><button type="button" class="small" data-none="prop">None</button></div>
+        <ul class="list vtt-list" style="max-height:24vh;overflow:auto">${props.map(p => row('prop', p.id, mname(p), false, p.hidden ? '<span class="note">hidden</span>' : '')).join('')}</ul>` : ''}
+      <div class="row end"><button type="button" id="cfx">Cancel</button><button type="button" id="cfskip">Go without them</button><button class="primary">Bring them and go</button></div></form>`, { wide: true });
+    let settled = false; const finish = v => { if (settled) return; settled = true; closeDialog(); done(v); };
+    $$('[data-all]', d).forEach(b => b.onclick = () => $$(`[data-carry=${b.dataset.all}]`, d).forEach(c => c.checked = true));
+    $$('[data-none]', d).forEach(b => b.onclick = () => $$(`[data-carry=${b.dataset.none}]`, d).forEach(c => c.checked = false));
+    $('#cfx', d).onclick = () => finish(null);
+    $('#cfskip', d).onclick = () => finish({ tokens: [], props: [] });
+    $('#cf', d).onsubmit = e => { e.preventDefault(); const got = k => $$(`[data-carry=${k}]:checked`, d).map(c => c.value);
+      finish({ tokens: toks.filter(t => got('token').includes(t.id)), props: props.filter(p => got('prop').includes(p.id)) }); };
+    d.addEventListener('close', () => finish(null), { once: true });
+  });
+}
+async function carry(fromId, to, pick) {
+  const back = (await q(sb.from('vtt_props').select('x,y').eq('board_id', to.id).eq('link_board', fromId).limit(1)))[0];
+  const ax = back?.x ?? 0.5, ay = back?.y ?? 0.5, step = 1 / (to.grid || 25);
+  // Spots around the arrival point, nearest first (the arrival spot itself stays free for the door).
+  const spots = [];
+  for (let r = 1; spots.length < pick.tokens.length + pick.props.length && r < 40; r++)
+    for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) if (Math.max(Math.abs(dx), Math.abs(dy)) === r) spots.push([dx, dy]);
+  spots.sort((a, b) => Math.hypot(...a) - Math.hypot(...b));
+  const at = i => ({ x: Math.max(0, Math.min(1, ax + spots[i][0] * step)), y: Math.max(0, Math.min(1, ay + spots[i][1] * step)) });
+  let i = 0;
+  // A player's character can only be in one place: an older token of theirs on the new board goes.
+  const members = pick.tokens.map(t => t.member_user).filter(Boolean);
+  if (members.length) await q(sb.from('vtt_tokens').delete().eq('board_id', to.id).in('member_user', members));
+  for (const t of pick.tokens) await q(sb.from('vtt_tokens').update({ board_id: to.id, ...at(i++) }).eq('id', t.id));
+  for (const p of pick.props) await q(sb.from('vtt_props').update({ board_id: to.id, ...at(i++), ...(p.link_board === to.id ? { link_board: null } : {}) }).eq('id', p.id));
+  sync();
 }
 function linkPicker(cx, cy, p) {
   const others = st.boards.filter(b => b.id !== p.board_id);
@@ -782,7 +831,7 @@ function boardsPanel(el) {
   $$('[data-b]', el).forEach(a => a.onclick = async e => { e.preventDefault(); st.editId = a.dataset.b; st.gmWhole = false; await reload(); boardsPanel(el); });
   if (!st.board) return;
   const b = st.board;
-  act($('#ont', el), async () => { await q(sb.from('vtt_state').upsert({ campaign_id: S.camp.id, board_id: b.id, updated_at: new Date().toISOString() })); toast('Players now see this board.'); await reload(); boardsPanel(el); });
+  act($('#ont', el), () => goToBoard(b.id));
   act($('#offt', el), async () => { await q(sb.from('vtt_state').upsert({ campaign_id: S.camp.id, board_id: null, updated_at: new Date().toISOString() })); sync(); await reload(); boardsPanel(el); });
   // Scenery sizes and heights are counted in squares, so a new grid would grow or shrink every
   // piece and lift or sink it. Rescale them so they stay exactly where they are on the map.
