@@ -1,5 +1,6 @@
 // Boot, sign-in, routing, dashboard, joining, profile.
 import { sb, S, $, $$, esc, q, toast, fail, dialog, closeDialog, act, ago, when, artUrl, uploadArt, clearHandlers, connectRealtime, ART, avatar } from './core.js';
+import { alertsOn, setAlerts } from './dock.js';
 
 const PENDING = '7ds-pending-invite';
 const back = () => location.origin + location.pathname;
@@ -270,13 +271,13 @@ async function profilePage(m) {
    </section></div>
    <div><section class="card"><h2>Preferences</h2>
     <label class="fld"><span>Theme</span><select id="theme"><option value="">Match my device</option><option value="light">Parchment (light)</option><option value="dark">Deep sea (dark)</option></select></label>
-    <label class="check"><input type="checkbox" id="notif" ${('Notification' in window) && Notification.permission === 'granted' ? 'checked' : ''}> Show a desktop notification for mentions and private messages while this tab is in the background</label>
+    <label class="check"><input type="checkbox" id="notif" ${alertsOn() ? 'checked' : ''}> 🖥 Alert me about new chat and private messages when I'm in another app (also in the Chats list)</label>
    </section>
    <section class="card"><h2>Leave the harbor</h2><p>Signing out keeps everything saved to your account.</p><button id="out">Sign out</button></section>
    ${admin ? `<section class="card"><h2>Platform administration</h2><p>You are a platform administrator.</p><a class="btn" href="#/admin">Open administration</a></section>` : ''}</div></div>`;
   $('#theme').value = localStorage.getItem('7ds-theme') || '';
   $('#theme').onchange = e => { localStorage.setItem('7ds-theme', e.target.value); applyTheme(); };
-  $('#notif').onchange = async e => { if (e.target.checked && 'Notification' in window) { const r = await Notification.requestPermission(); e.target.checked = r === 'granted'; } };
+  $('#notif').onchange = async e => { e.target.checked = await setAlerts(e.target.checked); };
   $('#pf').onsubmit = async e => {
     e.preventDefault(); const v = Object.fromEntries(new FormData(e.target));
     try { if (!v.display_name.trim()) throw new Error('Your name cannot be empty.');
