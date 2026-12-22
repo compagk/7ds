@@ -73,6 +73,7 @@ function newChannel() {
 function composer(placeholder = 'Message… use @name to mention someone') {
   return `<form class="compose" id="compose" onsubmit="return false"><div class="replying" id="replying" hidden></div>
    <div class="line"><label class="btn icon" title="Attach a picture or PDF"><span aria-hidden="true">📎</span><span class="sr">Attach a file</span><input type="file" id="attach" accept="image/*,application/pdf" hidden></label>
+   <button type="button" class="btn icon" id="emobtn" data-pick-btn title="Emoji" aria-label="Add an emoji">😊</button><button type="button" class="btn icon gifbtn" id="gifbtn" data-pick-btn title="Send a GIF" aria-label="Send a GIF">GIF</button>
    <textarea id="body" rows="1" maxlength="4000" placeholder="${esc(placeholder)}" aria-label="Message"></textarea><button class="primary" id="send">Send</button></div>
    <div class="note" id="attname" hidden></div></form>`;
 }
@@ -85,6 +86,11 @@ function wireComposer(root, send, view) {
   body.onkeydown = e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); f.requestSubmit(); } };
   $('#attach', root).onchange = e => { file = e.target.files[0] || null; const n = $('#attname', root); n.hidden = !file; n.textContent = file ? 'Attaching ' + file.name : ''; };
   view.onReply = msg => { reply = msg.id; const r = $('#replying', root); r.hidden = false; r.innerHTML = `Replying to <b>${esc(msg.as_name || person(msg.author).display_name)}</b>: ${esc(msg.body.slice(0, 80))} <button type="button" class="small ghost" id="noreply">✕</button>`; $('#noreply', root).onclick = () => { reply = null; r.hidden = true; }; body.focus(); };
+  $('#emobtn', root).onclick = e => { const b = e.currentTarget; import('./pickers.js').then(p => p.emojiPicker(b, body)).catch(fail); };
+  $('#gifbtn', root).onclick = e => { const b = e.currentTarget; import('./pickers.js').then(p => p.gifPicker(b, {
+    upload: f => uploadFile(f, 'shared/' + S.user.id),
+    send: async path => { await send('', { reply, file: path }); reply = null; $('#replying', root).hidden = true; }
+  })).catch(fail); };
   f.onsubmit = async e => {
     e.preventDefault();
     const text = body.value.trim();

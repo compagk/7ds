@@ -464,3 +464,20 @@ body.vtt-app .vtt{height:100vh}
 .vfold.vsec>summary{font-size:1.02em}
 .vsec-in{padding:0 8px 8px}
 .vsec-in>input[type=search]{width:100%;margin-bottom:4px}
+/* Emoji and GIF pickers in the chat box */
+.compose{position:relative}
+.compose .gifbtn{font:700 11px/1 system-ui,sans-serif;letter-spacing:.04em}
+.cpick{position:absolute;left:8px;right:8px;bottom:calc(100% - 4px);z-index:40;background:var(--paper);border:1px solid var(--line);border-radius:12px;box-shadow:0 10px 30px rgba(0,0,0,.25);padding:8px;max-height:min(340px,55vh);display:flex;flex-direction:column;gap:6px}
+.cpick h5{margin:6px 2px 2px;font-size:12px;color:var(--mute);text-transform:uppercase;letter-spacing:.06em}
+.cpick-body{overflow:auto;min-height:0}
+.cpick-find{width:100%}
+.cpe-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(36px,1fr));gap:2px}
+.cpe{font-size:22px;line-height:1;padding:6px 0;border:0;background:none;border-radius:8px;cursor:pointer;min-height:36px}
+.cpe:hover,.cpe:focus-visible{background:var(--line)}
+.cpick-gif{overflow:auto}
+.cpg-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(96px,1fr));gap:6px}
+.cpg{padding:0;border:1px solid var(--line);border-radius:8px;overflow:hidden;background:#0002;cursor:pointer;aspect-ratio:1}
+.cpg img{width:100%;height:100%;object-fit:cover;display:block}
+.cpick-up{align-self:flex-start;position:relative}
+@media (max-width:600px){.compose .line .btn.icon{min-width:36px;padding-left:6px;padding-right:6px}}
+.cpick [hidden]{display:none!important}
