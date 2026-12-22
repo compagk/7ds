@@ -541,6 +541,7 @@ function ctx3d() {
     // Linked scenery shows where it leads (DM only) and a double-click follows the link.
     linkLabel: p => (st.gm && !st.preview && p.link_board && st.boards.find(b => b.id === p.link_board)?.name) || '',
     followLink(id) { const p = st.props.find(x => x.id === id); if (st.gm && !st.preview && p?.link_board) goToBoard(p.link_board).catch(fail); },
+    snapProp: (p, x, y) => snapProp(p, x, y),
     async dropProp(p) { try { await q(sb.from('vtt_props').update({ x: p.x, y: p.y }).eq('id', p.id)); } catch (x) { fail(x); reload(); } },
   };
 }
@@ -621,14 +622,15 @@ function mapMenu(cx, cy, target) {
       if (to) items.push({ label: '✖ Remove the link', run: () => save({ link_board: null }) });
       items.push('-', { label: '✏️ Edit size, turn and height…', run: () => ctx3d().selectProp(p.id) },
         { label: p.locked ? '🔓 Unlock' : '🔒 Lock in place', run: () => save({ locked: !p.locked }) });
+      if (!p.locked && st.board?.grid) items.push({ label: p.snap ? '🧲 Snap to grid: on (turn off)' : '🧲 Snap to grid', run: () => save(p.snap ? { snap: false } : { snap: true, ...snapProp({ ...p, snap: true }) }) });
       if (!p.locked) items.push({ label: '↻ Turn 45°', keep: true, run: () => save({ turn: (Math.round(p.turn) + 45) % 360 }) },
-        { label: '➕ Bigger', keep: true, run: () => save({ size: Math.min(200, Math.round(p.size * 1.25 * 10) / 10) }) },
-        { label: '➖ Smaller', keep: true, run: () => save({ size: Math.max(0.1, Math.round(p.size / 1.25 * 10) / 10) }) });
+        { label: '➕ Bigger', keep: true, run: () => { const size = Math.min(200, Math.round(p.size * 1.25 * 10) / 10); return save({ size, ...snapProp({ ...p, size }) }); } },
+        { label: '➖ Smaller', keep: true, run: () => { const size = Math.max(0.1, Math.round(p.size / 1.25 * 10) / 10); return save({ size, ...snapProp({ ...p, size }) }); } });
       items.push({ label: p.solid ? '⛰ Solid: on (tokens stand on it)' : '⛰ Make solid (tokens stand on it)', run: () => save({ solid: !p.solid }) },
         { label: p.grid !== false ? '▦ Hide the grid on top' : '▦ Show the grid on top', run: () => save({ grid: p.grid === false }) },
         { label: p.hidden ? '👁 Show to players' : '🙈 Hide from players', run: () => save({ hidden: !p.hidden }) },
         { label: '⧉ Copy', run: async () => {
-          const row = { board_id: p.board_id, campaign_id: p.campaign_id, model_id: p.model_id, size: p.size, turn: p.turn, lift: p.lift, hidden: p.hidden, grid: p.grid !== false, link_board: p.link_board ?? null, solid: !!p.solid, x: Math.min(1, p.x + 0.03), y: Math.min(1, p.y + 0.03) };
+          const row = { board_id: p.board_id, campaign_id: p.campaign_id, model_id: p.model_id, size: p.size, turn: p.turn, lift: p.lift, hidden: p.hidden, grid: p.grid !== false, link_board: p.link_board ?? null, solid: !!p.solid, snap: !!p.snap, x: Math.min(1, p.x + 0.03), y: Math.min(1, p.y + 0.03) };
           const c = await q(sb.from('vtt_props').insert(row).select().single()); st.selProp = c.id; await reload(); refreshPanel(); } },
         ...(p.locked ? [] : ['-']), ...(p.locked ? [] : [{ label: '🗑 Remove from the board', danger: true, run: async () => { await q(sb.from('vtt_props').delete().eq('id', p.id)); sync(); if (st.selProp === p.id) st.selProp = null; await reload(); refreshPanel(); } }]));
     }
@@ -786,6 +788,13 @@ function snap(t) {
   const { w, h } = mapSize(), s = cell(), half = (t.size % 2 === 1) ? s / 2 : 0;
   const sx = Math.round((t.x * w - half) / s) * s + half, sy = Math.round((t.y * h - half) / s) * s + half;
   return { x: Math.max(0, Math.min(1, sx / w)), y: Math.max(0, Math.min(1, sy / h)) };
+}
+
+// Scenery with 🧲 Snap to grid on lines up with the squares: its size (rounded) is how many squares
+// it covers, so odd sizes sit in the middle of a square and even sizes on a line crossing, like tokens.
+function snapProp(p, x = p.x, y = p.y) {
+  if (!p.snap || !st.board?.grid) return { x, y };
+  return snap({ x, y, size: Math.max(1, Math.round(p.size)) });
 }
 
 function ping(p) {
@@ -1166,6 +1175,7 @@ function modelsPanel(el) {
       <label class="fld"><span>Height above the ground (squares)</span><input type="number" id="plift" min="-50" max="200" step="0.5" value="${sel.lift}" ${sel.locked ? 'disabled' : ''}></label>
       <label class="check"><input type="checkbox" id="psolid" ${sel.solid ? 'checked' : ''}> ⛰ Solid (tokens stand on top of it, like a ship's deck)</label>
       <label class="check"><input type="checkbox" id="pgrid" ${sel.grid !== false ? 'checked' : ''}> ▦ Grid on its top (when the board has a grid)</label>
+      ${st.board.grid ? `<label class="check"><input type="checkbox" id="psnap" ${sel.snap ? 'checked' : ''} ${sel.locked ? 'disabled' : ''}> 🧲 Snap to grid (lines up with the squares when moved)</label>` : ''}
       <label class="fld"><span>🔗 Leads to (double-click it in 3D, or right-click, to go there)</span><select id="plink"><option value="">Nowhere</option>${st.boards.filter(b => b.id !== sel.board_id).map(b => `<option value="${b.id}" ${b.id === sel.link_board ? 'selected' : ''}>${esc(b.name)}</option>`).join('')}</select></label>
       ${sel.link_board && st.boards.some(b => b.id === sel.link_board) ? '<button class="small" id="pgo" style="width:100%">🚪 Go there now</button>' : ''}
       <label class="check"><input type="checkbox" id="phid" ${sel.hidden ? 'checked' : ''}> Hidden from players</label>
@@ -1206,7 +1216,8 @@ function modelsPanel(el) {
   $$('[data-psel]', el).forEach(a => a.onclick = e => { e.preventDefault(); st.selProp = a.dataset.psel; st.t3?.update('pieces'); modelsPanel(el); });
   if (!sel) return;
   const save = async (row, redo) => { Object.assign(sel, row); st.t3?.update('pieces'); try { await q(sb.from('vtt_props').update(row).eq('id', sel.id)); if ('hidden' in row) sync(); } catch (x) { fail(x); reload(); } if (redo) modelsPanel(el); };
-  $('#psize', el).onchange = e => save({ size: Math.max(0.1, Math.min(200, +e.target.value || 4)) });
+  $('#psize', el).onchange = e => { const size = Math.max(0.1, Math.min(200, +e.target.value || 4)); save({ size, ...snapProp({ ...sel, size }) }); };
+  const sn = $('#psnap', el); if (sn) sn.onchange = e => save(e.target.checked ? { snap: true, ...snapProp({ ...sel, snap: true }) } : { snap: false });
   $('#pturn', el).oninput = e => { $('#pturnv', el).textContent = e.target.value + '°'; sel.turn = +e.target.value; st.t3?.update('pieces'); };
   $('#pturn', el).onchange = e => save({ turn: +e.target.value % 360 });
   $('#plift', el).onchange = e => save({ lift: Math.max(-50, Math.min(200, +e.target.value || 0)) });
