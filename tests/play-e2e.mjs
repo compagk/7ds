@@ -139,39 +139,48 @@ await step('on a tablet and a phone the DM taps through a turn: nothing is cover
     await P.fill('#vcard [data-amt]', '1'); const hp = (await foe('Cutthroat')).hp; await P.tap('#vcard [data-hit]'); await P.waitForSelector(`#vcard .fc-hp:has-text("${hp - 1}/10")`);
     await P.tap('[data-tab=enc]'); await P.waitForSelector('.fd-list li:has-text("Cutthroat")'); await P.waitForTimeout(300);
     if (w > 900) assert.ok((await P.locator('.vtt-bar').boundingBox()).height <= rows, 'and with a list open');
-    await P.tap('#vpanelx'); await P.waitForFunction(() => !document.querySelector('.panel-open')); await P.screenshot({ path: `${SHOTS}/play-gm-${w}.png` });
+    await P.tap('.vtt-side [data-x]'); await P.waitForFunction(() => !document.querySelector('.panel-open')); await P.screenshot({ path: `${SHOTS}/play-gm-${w}.png` });
     pages.splice(pages.indexOf(P), 1); await P.context().close();
   }
 });
-await step('lists open over the map without moving it, and nothing ends up behind the chat bar or an open chat', async () => {
+await step('lists open over the map without moving it, nothing ends up behind the message bar, and an open chat lies over them', async () => {
   const box = sel => G.locator(sel).boundingBox(), under = () => G.evaluate(() => {
     const r = s => [...document.querySelectorAll(s)].filter(e => e.offsetParent || s === '.cwin').map(e => e.getBoundingClientRect()).filter(b => b.width);
-    return ['#vdice', '#vcard', '.vtt-side'].filter(s => r(s).some(a => r('.cwin').some(b => a.left < b.right - 1 && a.right > b.left + 1 && a.top < b.bottom - 1 && a.bottom > b.top + 1))); });
-  if (await G.locator('.panel-open').count()) await G.click('#vpanelx');
+    return ['#vdice', '#vcard', '.vtt-side'].filter(s => r(s).some(a => r('.cwin.min').some(b => a.left < b.right - 1 && a.right > b.left + 1 && a.top < b.bottom - 1 && a.bottom > b.top + 1))); });
+  if (await G.locator('.panel-open').count()) await G.click('.vtt-side [data-x]');
   await G.waitForTimeout(300); const before = await box('#vboard'); await tab(G, 'party'); await G.waitForTimeout(400); assert.deepEqual(await box('#vboard'), before);
   const list = await box('.vtt-side'), map = await box('.vtt-map'); assert.ok(list.x > map.x && list.x + list.width < map.x + map.width, 'the list is on the map');
   await G.click('[data-dmore]'); await G.waitForTimeout(400); assert.deepEqual(await under(), []);
-  await G.click('#cdockbtn'); await G.waitForTimeout(400); assert.deepEqual(await under(), []);
-  await G.click('.cdock-item'); await G.waitForSelector('.cwin:not(.cwin-list) textarea'); await G.waitForTimeout(400); assert.deepEqual(await under(), []); await G.screenshot({ path: `${SHOTS}/play-room.png` });
-  await G.click('.cwin:not(.cwin-list) .cwin-x'); await G.click('[data-dmore]'); await G.click('#vpanelx');
+  const still = await box('#vdice'); await G.click('#cdockbtn'); await G.waitForTimeout(400); assert.deepEqual(await box('#vdice'), still);
+  await G.click('.cdock-item'); await G.waitForSelector('.cwin:not(.cwin-list) textarea'); await G.waitForTimeout(400); assert.deepEqual(await box('#vdice'), still); /* (chats move nothing) */ await G.screenshot({ path: `${SHOTS}/play-room.png` });
+  await G.click('.cwin:not(.cwin-list) .cwin-x'); await G.click('[data-dmore]'); await G.click('.vtt-side [data-x]');
 });
 await step('the DM drags the lists, dice and creature card where they like; they open upward when low, and stay put', async () => {
   const box = sel => G.locator(sel).boundingBox(), near = (a, b, d = 6) => assert.ok(Math.abs(a - b) <= d, `${a} is not near ${b}`);
   const drag = async (sel, x, y) => { const b = await box(sel); await G.mouse.move(b.x + 40, b.y + b.height / 2); await G.mouse.down(); await G.mouse.move(b.x + 60, b.y + 30, { steps: 3 }); await G.mouse.move(x + 40, y + b.height / 2, { steps: 6 }); await G.waitForTimeout(80); await G.mouse.up(); await G.waitForTimeout(250); };
-  const map = await box('.vtt-map'); await tab(G, 'enc'); await G.waitForSelector('#vpanel .fd-list li'); await G.waitForTimeout(300); const usual = await box('.vtt-side');
+  const map = await box('.vtt-map'); await tab(G, 'enc'); await G.waitForSelector('.vtt-body .fd-list li'); await G.waitForTimeout(300); const usual = await box('.vtt-side');
   // Near the top: opens down from its title.
   await drag('.vtt-sidehead', map.x + 500, map.y + 40); let h = await box('.vtt-sidehead'), l = await box('.vtt-side'); near(h.x, map.x + 500); near(h.y, map.y + 40); near(l.y, h.y, 14);
   // At the bottom: the title stays under the pointer and the list opens upward.
-  await drag('.vtt-sidehead', map.x + 500, map.y + map.height - 70); h = await box('.vtt-sidehead'); l = await box('.vtt-side'); near(h.y, map.y + map.height - 70, 12); assert.ok(l.y < h.y - 150, 'opened upward'); assert.ok(l.y >= map.y && l.y + l.height <= map.y + map.height);
+  await drag('.vtt-sidehead', map.x + 500, map.y + map.height - 70); h = await box('.vtt-sidehead'); l = await box('.vtt-side'); near(h.y, map.y + map.height - 70, 45); assert.ok(l.y + l.height <= (await box('.cwin-list')).y, 'above the message bar'); assert.ok(l.y < h.y - 150, 'opened upward'); assert.ok(l.y >= map.y && l.y + l.height <= map.y + map.height);
   await G.screenshot({ path: `${SHOTS}/play-moved.png` });
-  // Another list keeps its own place; this one is remembered, also after loading the page again.
-  await tab(G, 'boards'); await G.waitForTimeout(250); near((await box('.vtt-side')).x, usual.x); await tab(G, 'enc'); await G.waitForTimeout(250); near((await box('.vtt-sidehead')).y, h.y);
+  // Undocked, it stays open while docked lists come and go beside the buttons.
+  const W = n => `.vtt-side[data-list=${n}]`, open = () => G.$$eval('.vtt-side', a => a.map(e => e.dataset.list).sort().join());
+  await tab(G, 'boards'); await G.waitForTimeout(250); assert.equal(await open(), 'boards,enc'); near((await box(W('boards'))).x, usual.x); near((await box(W('enc') + ' .vtt-sidehead')).y, h.y);
+  await tab(G, 'party'); await G.waitForTimeout(250); assert.equal(await open(), 'enc,party'); near((await box(W('party'))).x, usual.x);
+  // The button undocks and docks; docking takes the place of the one that was there.
+  await G.click(W('party') + ' [data-dock]'); await G.waitForTimeout(200); assert.ok((await box(W('party'))).x > usual.x + 200); await tab(G, 'boards'); await G.waitForTimeout(200); assert.equal(await open(), 'boards,enc,party');
+  await G.screenshot({ path: `${SHOTS}/play-windows.png` });
+  await G.click(W('party') + ' [data-dock]'); await G.waitForTimeout(200); assert.equal(await open(), 'enc,party'); near((await box(W('party'))).x, usual.x);
+  // So does dropping it by the side buttons.
+  await drag(W('party') + ' .vtt-sidehead', map.x + 700, map.y + 60); await tab(G, 'boards'); assert.equal(await open(), 'boards,enc,party'); await drag(W('party') + ' .vtt-sidehead', map.x + 80, map.y + 60); assert.equal(await open(), 'enc,party'); near((await box(W('party'))).x, usual.x); near((await box(W('party'))).y, usual.y);
+  await G.click(W('party') + ' [data-x]'); assert.equal(await open(), 'enc');
   // The card and the dice move by their titles, without the title's buttons going off.
   const folded = await G.locator('#vcard.folded').count(); await drag('.fc-head', map.x + 90, map.y + 30); near((await box('.fc-head')).x, map.x + 90, 12); assert.equal(await G.locator('#vcard.folded').count(), folded);
-  await drag('.vd-head', map.x + 90, map.y + map.height - 60); near((await box('#vdice')).x, map.x + 90, 12); await G.click('[data-dmore]'); await G.waitForTimeout(250); const d = await box('#vdice'); assert.ok(d.y >= map.y && d.y + d.height <= map.y + map.height && d.y < (await box('.vd-head')).y - 100, 'the dice open upward'); await G.click('[data-dmore]');
-  await G.reload(); await G.waitForSelector('.fs-c'); await tab(G, 'enc'); await G.waitForSelector('#vpanel .fd-list li'); await G.waitForTimeout(300); await G.waitForTimeout(400); near((await box('.vtt-sidehead')).y, h.y); near((await box('#vdice')).x, map.x + 90, 12);
+  await drag('.vd-head', map.x + 90, map.y + map.height - 60); near((await box('#vdice')).x, map.x + 90, 12); const bar = (await box('.cwin-list')).y; let d0 = await box('#vdice'); assert.ok(d0.y + d0.height <= bar, 'the dice stay above the bar'); await G.click('[data-dmore]'); await G.waitForTimeout(250); const d = await box('#vdice'); assert.ok(d.y >= map.y && d.y + d.height <= bar && d.y < (await box('.vd-head')).y - 100, 'the dice open upward'); await G.click('[data-dmore]');
+  await G.reload(); await G.waitForSelector('.fs-c'); await G.waitForSelector('.vtt-body .fd-list li'); /* (still open) */ await G.waitForTimeout(300); await G.waitForTimeout(400); near((await box('.vtt-sidehead')).y, h.y); near((await box('#vdice')).x, map.x + 90, 12);
   // One button puts everything back.
-  await G.click('#vhome'); await G.waitForTimeout(250); const back = await box('.vtt-side'); near(back.x, usual.x); near(back.y, usual.y); assert.ok(await G.locator('#vhome').isHidden()); await G.click('#vpanelx');
+  await G.click('#vhome'); await G.waitForTimeout(250); const back = await box('.vtt-side'); near(back.x, usual.x); near(back.y, usual.y); assert.equal(await G.locator('#vhome').count(), 0); await G.click('.vtt-side [data-x]');
 });
 await step('initiative and removal in the Fight list, and the end of the fight, reach everyone', async () => {
   await tab(G, 'enc'); await G.fill('.fd-list li:has-text("Cutthroat") [data-ini]', '18'); await G.keyboard.press('Enter'); await G.waitForSelector('.fs-c:first-child:has-text("Cutthroat")'); await bar(T, "Sailor's turn");
@@ -192,7 +201,7 @@ await step('the scene sits beside the map: decisions, outcome and a fight starte
   await G.click('.vscene [data-launch]'); await G.waitForSelector('.toast:has-text("already running")'); assert.equal(await G.locator('#lff').isVisible(), false);
   await tab(G, 'enc'); await G.click('[data-end]'); await G.click('#dlg button[value=yes]'); await G.waitForFunction(() => document.querySelector('#vfight').hidden);
   // Prepared for later, it waits in the Fight list.
-  await tab(G, 'scene'); await G.click('.vscene [data-launch]'); await G.click('#lff [value=keep]'); await tab(G, 'enc'); await G.waitForSelector('#vpanel li:has-text("Pier brawl") [data-start]'); assert.equal(await G.locator('#vfight').isVisible(), false);
+  await tab(G, 'scene'); await G.click('.vscene [data-launch]'); await G.click('#lff [value=keep]'); await tab(G, 'enc'); await G.waitForSelector('.vtt-body li:has-text("Pier brawl") [data-start]'); assert.equal(await G.locator('#vfight').isVisible(), false);
   await tab(G, 'scene'); await G.click('.vscene [data-choose="0"]'); await G.waitForSelector('.vscene article h2:has-text("The far shore")');
   const p = ok(await gm.sb.from('scene_progress').select('*').eq('node_id', scene.id).single()); assert.deepEqual([p.status, p.outcome, p.decisions[0].text], ['in_progress', 'The rope was cut.', 'Row away']);
   assert.equal(ok(await gm.sb.from('campaigns').select('current_node').eq('id', cid).single()).current_node, next.id);
@@ -220,7 +229,7 @@ await step('each change at the table reaches players and a second DM window with
   const tok = (p, label, n = 1) => p.waitForFunction(([l, n]) => document.querySelectorAll(`.vtok[aria-label="${l}"]`).length === n, [label, n], { timeout: 8000 });
   let t, prop;
   await quiet('add a token', async () => { t = ok(await gm.sb.from('vtt_tokens').insert({ board_id: board.id, campaign_id: cid, label: 'Gull', kind: 'npc', x: 0.2, y: 0.2 }).select().single()); }, p => tok(p, 'Gull'));
-  await G2.waitForSelector('#vpanel [data-t]:has-text("Gull")');
+  await G2.waitForSelector('.vtt-body [data-t]:has-text("Gull")');
   await quiet('move a token', async () => { ok(await gm.sb.from('vtt_tokens').update({ x: 0.8 }).eq('id', t.id)); }, p => p.waitForFunction(() => { const b = document.querySelector('.vtok[aria-label="Gull"]').getBoundingClientRect(), v = document.querySelector('#vin').getBoundingClientRect(); return Math.abs((b.left + b.width / 2 - v.left) / v.width - 0.8) < 0.02; }));
   await quiet('rename a board', async () => { ok(await gm.sb.from('vtt_boards').update({ name: 'Old harbor' }).eq('id', board.id)); }, p => p.waitForSelector('#vtitle:has-text("Old harbor")'), ['vtt_boards']);
   await quiet('fog', async () => { ok(await gm.sb.from('vtt_boards').update({ fog: true, reveals: [{ x: 0, y: 0, w: 0.5, h: 1 }] }).eq('id', board.id)); },
