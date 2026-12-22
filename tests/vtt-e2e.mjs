@@ -181,8 +181,7 @@ await step('a ping shows on everyone\'s map', async () => {
   await gm.waitForSelector('.vping', { state: 'attached', timeout: 5000 });
 });
 await step('a roll shows 3D dice for the roller and the rest of the table', async () => {
-  await mara.click('.vtt-chat details.x summary');
-  await mara.fill('#dexpr', '2d6+1d20'); await mara.click('#droll');
+  await mara.fill('.vtt-chat #dexpr', '2d6+1d20'); await mara.click('#droll');
   await mara.waitForSelector('canvas.dice3d.show', { timeout: 10000 });
   await mara.waitForSelector('.dice3d-total.show', { timeout: 8000 });
   const total = await q1(mara);
@@ -193,7 +192,10 @@ await step('a roll shows 3D dice for the roller and the rest of the table', asyn
   // turned off, no dice
   await mara.uncheck('#d3d'); await mara.fill('#dexpr', '1d4'); await mara.click('#droll'); await mara.waitForTimeout(1200);
   if (await mara.locator('canvas.dice3d.show').count()) throw new Error('3D dice showed while turned off');
-  await mara.check('#d3d'); await mara.click('.vtt-chat details.x summary');
+  await mara.check('#d3d');
+  // The dice column lists the table's recent rolls, live.
+  await mara.waitForSelector('.vtt-chat .tool-feed >> text=2d6+1d20');
+  await gm.click('[data-tt=dice]'); await gm.waitForSelector('.vtt-chat .tool-feed >> text=2d6+1d20');
 });
 await step('the DM shows a handout and it pops up for players', async () => {
   await gm.click('[data-tab=handouts]'); await gm.fill('#hfind', '');
@@ -237,13 +239,15 @@ await step('the DM rotates the handout and players see it turned', async () => {
 });
 await step('players stay on the table: chat links, handouts and sheet open inside it', async () => {
   const url = mara.url();
-  await mara.locator('.vtt-chat a:has-text("Open handout")').first().click();
+  // Chat is in the docked bar along the bottom: open General there.
+  await mara.click('#cdockbtn'); await mara.click(`#cdock [data-dock="open:ch:${psql(`select id from channels where campaign_id = '${cid}' and key = 'general'`)}"]`);
+  await mara.locator('#cdock a:has-text("Open handout")').first().click();
   await mara.waitForSelector('#vview img'); if (mara.url() !== url) throw new Error('left the table: ' + mara.url());
   await mara.click('#vvclose');
   await mara.click('[data-rt=hand]'); await mara.click('[data-pane=hand] [data-open]'); await mara.waitForSelector('#vview img');
   if (mara.url() !== url) throw new Error('left the table'); await mara.click('#vvclose');
   await mara.click('[data-rt=sheet]'); await mara.waitForSelector('[data-pane=sheet]:not([hidden])');
-  await mara.click('[data-rt=chat]');
+  await mara.click('[data-rt=dice]'); await mara.click('#cdock .cwin:not(.cwin-list) .cwin-x');
   await gm.waitForTimeout(500); await shot(gm, 'vtt-05-gm-table');
 });
 await step('the DM paints fog away with the brush, then paints it back on', async () => {
@@ -469,9 +473,9 @@ await step('WASD and the arrow keys slide your own view, in 3D and on the flat m
   // Typing in chat does not pan.
   await mara.click('[data-v3=reset]'); await mara.waitForTimeout(600);
   const m2 = await mara.evaluate(() => document.querySelector('#v3dwrap').__t3.camPos());
-  await mara.locator('.vtt-chat textarea').first().focus(); await mara.keyboard.type('wasd'); await mara.waitForTimeout(300);
+  await mara.locator('.vtt-chat #dexpr').focus(); await mara.keyboard.type('wasd'); await mara.waitForTimeout(300);
   if ((await mara.evaluate(() => document.querySelector('#v3dwrap').__t3.camPos())).join() !== m2.join()) throw new Error('typing in chat panned the view');
-  await mara.locator('.vtt-chat textarea').first().fill('');
+  await mara.locator('.vtt-chat #dexpr').fill('');
   // Flat map: zoom in, then the arrow keys scroll it.
   await gm.click('#v3d'); await gm.waitForSelector('#v3dwrap', { state: 'hidden' });
   for (let i = 0; i < 4; i++) await gm.click('#zin');
@@ -622,42 +626,67 @@ await step('the DM links scenery to a blank board and follows the link; players 
   await gm.click('[data-tab=boards]'); await gm.click(`[data-b="${harbor}"]`); await gm.waitForTimeout(300);
   await gm.evaluate(() => {}); await mara.waitForTimeout(300);
 });
-await step('floating chat: pop-ups, unread count, a window that follows you between pages; private stays private', async () => {
+await step('docked chat: messenger bar along the bottom, pop-ups, unread counts, windows fold and follow you; private stays private', async () => {
   const table = await mara.evaluate(() => location.hash);
   await mara.evaluate(t => { location.hash = t.replace(/\/table$/, ''); }, table);
-  await mara.waitForSelector('#cdockbtn'); if (await mara.isVisible('#cdockwin')) throw new Error('chat window should start closed');
+  await mara.waitForSelector('#cdockbtn'); if (await mara.isVisible('#cdocklist')) throw new Error('chat list should start folded');
   const g = await asPlayer(gm), n = await asPlayer(nico);
   const general = psql(`select id from channels where campaign_id = '${cid}' and key = 'general'`);
-  const gmId = psql(`select user_id from campaign_members where campaign_id = '${cid}' and role = 'gm' limit 1`);
   const maraId = await mara.evaluate(() => JSON.parse(localStorage.getItem('sb-127-auth-token')).user.id);
-  let r = await g.from('messages').insert({ campaign_id: cid, channel_id: general, body: 'Ahoy from the bridge', mentions: [] }); if (r.error) throw r.error;
+  const say = async body => { const r = await g.from('messages').insert({ campaign_id: cid, channel_id: general, body, mentions: [] }); if (r.error) throw r.error; };
+  const gw = `#cdock .cwin[data-w="ch:${general}"]`;
+  await say('Ahoy from the bridge');
   await mara.waitForSelector('.cpop:has-text("Ahoy from the bridge")', { timeout: 10000 });
-  await mara.waitForFunction(() => document.querySelector('#cdock .cdock-n')?.textContent === '1');
+  await mara.waitForFunction(() => document.querySelector('#cdockbtn .cdock-n')?.textContent === '1');
   await shot(mara, 'vtt-26-player-chat-popup');
   await mara.click('.cpop:has-text("Ahoy from the bridge")');
-  await mara.waitForSelector('#cdockwin [data-chview] .msg:has-text("Ahoy from the bridge")', { timeout: 10000 });
-  await mara.waitForFunction(() => getComputedStyle(document.querySelector('#cdock .cdock-n')).display === 'none');
-  // A message to the open channel shows in the window, with no pop-up and no unread count.
-  r = await g.from('messages').insert({ campaign_id: cid, channel_id: general, body: 'Second bell', mentions: [] }); if (r.error) throw r.error;
-  await mara.waitForSelector('#cdockwin .msg:has-text("Second bell")', { timeout: 10000 });
+  await mara.waitForSelector(`${gw} [data-chview] .msg:has-text("Ahoy from the bridge")`, { timeout: 10000 });
+  await mara.waitForFunction(() => getComputedStyle(document.querySelector('#cdockbtn .cdock-n')).display === 'none');
+  const bar = await mara.locator(gw).boundingBox(), vh = mara.viewportSize().height;
+  if (Math.abs(bar.y + bar.height - vh) > 2) throw new Error('chat window is not docked to the bottom');
+  // A message to the open window shows there, with no pop-up and no unread count.
+  await say('Second bell');
+  await mara.waitForSelector(`${gw} .msg:has-text("Second bell")`, { timeout: 10000 });
   if (await mara.locator('.cpop:has-text("Second bell")').count()) throw new Error('pop-up for a message already on screen');
+  // Folded down to its title bar, a new message pops up and counts on the bar.
+  await mara.click(`${gw} .cwin-t`); await mara.waitForSelector(`${gw}.min`);
+  await say('Third bell');
+  await mara.waitForSelector('.cpop:has-text("Third bell")', { timeout: 10000 });
+  await mara.waitForFunction(s => document.querySelector(s + ' .cwin-head .cdock-n')?.textContent === '1', gw);
+  await mara.click(`${gw} .cwin-t`); await mara.waitForSelector(`${gw}:not(.min) .msg:has-text("Third bell")`, { timeout: 10000 });
   // The window stays open on the next page, still live.
   await mara.evaluate(t => { location.hash = t.replace(/\/table$/, '/party'); }, table);
-  await mara.waitForTimeout(800);
-  if (!await mara.isVisible('#cdockwin')) throw new Error('chat window closed when changing pages');
-  r = await g.from('messages').insert({ campaign_id: cid, channel_id: general, body: 'Third bell', mentions: [] }); if (r.error) throw r.error;
-  await mara.waitForSelector('#cdockwin .msg:has-text("Third bell")', { timeout: 10000 });
-  // A private message from the DM to Mara pops up for her only; Nico can't read it.
+  await mara.waitForTimeout(1200);
+  if (!await mara.isVisible(`${gw} [data-chview]`)) throw new Error('chat window closed when changing pages');
+  await say('Fourth bell');
+  await mara.waitForSelector(`${gw} .msg:has-text("Fourth bell")`, { timeout: 10000 });
+  // A private message from the DM to Mara pops up for her only, and opens in its own window beside General.
   const th = await g.rpc('start_dm', { p_campaign: cid, p_users: [maraId], p_title: '' }); if (th.error) throw th.error;
-  r = await g.from('dm_messages').insert({ thread_id: th.data, campaign_id: cid, body: 'Psst, a secret' }); if (r.error) throw r.error;
+  const r = await g.from('dm_messages').insert({ thread_id: th.data, campaign_id: cid, body: 'Psst, a secret' }); if (r.error) throw r.error;
   await mara.waitForSelector('.cpop:has-text("Psst, a secret")', { timeout: 10000 });
   await mara.click('.cpop:has-text("Psst, a secret")');
-  await mara.waitForSelector(`#cdockwin [data-dmview="${th.data}"] .msg:has-text("Psst, a secret")`, { timeout: 10000 });
+  const dw = `#cdock .cwin[data-w="dm:${th.data}"]`;
+  await mara.waitForSelector(`${dw} [data-dmview="${th.data}"] .msg:has-text("Psst, a secret")`, { timeout: 10000 });
+  const a = await mara.locator(gw).boundingBox(), b = await mara.locator(dw).boundingBox();
+  if (!(b.x + b.width <= a.x + 1)) throw new Error('windows are not side by side');
   await shot(mara, 'vtt-27-player-chat-window');
   if ((await n.from('dm_messages').select('id').eq('thread_id', th.data)).data?.length) throw new Error('Nico read a private message');
   await nico.waitForTimeout(500);
   if (await nico.locator('.cpop:has-text("Psst")').count()) throw new Error('Nico got a pop-up for a private message');
-  await mara.click('#cdockx');
+  // In a background browser tab, a new message makes the tab blink until Mara comes back.
+  const title0 = await mara.title();
+  await mara.evaluate(() => { Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' }); document.dispatchEvent(new Event('visibilitychange')); });
+  await say('Fifth bell');
+  await mara.waitForFunction(() => /^\(1\) 💬 Keeper wrote/.test(document.title), null, { timeout: 10000 });
+  await mara.waitForFunction(() => document.querySelector('link[rel~=icon]').href.startsWith('data:image/png'), null, { timeout: 4000 });
+  await mara.evaluate(() => { Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'visible' }); document.dispatchEvent(new Event('visibilitychange')); });
+  if (await mara.title() !== title0) throw new Error('tab title did not go back: ' + await mara.title());
+  // The chime is off until each person turns it on.
+  await mara.click('#cdockbtn'); if (await mara.isChecked('#cdocksound')) throw new Error('sound should start off');
+  await mara.check('#cdocksound'); if (await mara.evaluate(() => localStorage.getItem('7ds-chat-sound')) !== 'on') throw new Error('sound setting not kept');
+  await mara.uncheck('#cdocksound'); await mara.click('#cdockbtn');
+  await mara.click(`${dw} .cwin-x`); await mara.click(`${gw} .cwin-x`);
+  if (await mara.locator('#cdock .cwin:not(.cwin-list)').count()) throw new Error('windows did not close');
   await mara.evaluate(t => { location.hash = t; }, table); await mara.waitForSelector('.vtok[aria-label="Mara"]', { state: 'attached' });
 });
 await step('taking the board off the table clears it for players', async () => {
