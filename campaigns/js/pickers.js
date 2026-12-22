@@ -1,7 +1,7 @@
 // Emoji and GIF pickers for the chat box. Emoji go into the message where the cursor is. GIFs are
 // pictures: a GIF uploaded here is sent like any attached picture, and GIFs already shared in this
-// campaign can be sent again with one click.
-import { sb, S, $, $$, esc, q, fail, hydrateFiles } from './core.js';
+// campaign can be sent again with one click. With a GIPHY key set, the picker also searches GIPHY.
+import { sb, S, $, $$, esc, q, fail, hydrateFiles, GIPHY_KEY } from './core.js';
 
 const EMOJI = [
   ['Smileys', [["😀", "grinning face"], ["😃", "smiling face with open mouth"], ["😄", "smiling face with open mouth and smiling eyes"], ["😁", "grinning face with smiling eyes"], ["😆", "smiling face with open mouth and tightly-closed eyes"], ["😅", "smiling face with open mouth and cold sweat"], ["😂", "lol laugh face with tears of joy"], ["🤣", "rofl laugh rolling on the floor laughing"], ["🙂", "slightly smiling face"], ["🙃", "upside-down face"], ["😉", "winking face"], ["😊", "smiling face with smiling eyes"], ["😇", "smiling face with halo"], ["🥰", "smiling face with smiling eyes and three hearts"], ["😍", "smiling face with heart-shaped eyes"], ["🤩", "grinning face with star eyes"], ["😘", "face throwing a kiss"], ["😋", "face savouring delicious food"], ["😛", "face with stuck-out tongue"], ["😜", "face with stuck-out tongue and winking eye"], ["🤪", "grinning face with one large and one small eye"], ["😝", "face with stuck-out tongue and tightly-closed eyes"], ["🤑", "money-mouth face"], ["🤗", "hugging face"], ["🤭", "smiling face with smiling eyes and hand covering mouth"], ["🤫", "face with finger covering closed lips"], ["🤔", "hmm think thinking face"], ["🤐", "zipper-mouth face"], ["🤨", "face with one eyebrow raised"], ["😐", "neutral face"], ["😑", "expressionless face"], ["😶", "face without mouth"], ["😏", "smirking face"], ["😒", "unamused face"], ["🙄", "face with rolling eyes"], ["😬", "grimacing face"], ["😮‍💨", "face with open mouth dash symbol"], ["🤥", "lying face"], ["😌", "relieved face"], ["😔", "pensive face"], ["😪", "sleepy face"], ["🤤", "drooling face"], ["😴", "sleeping face"], ["😷", "face with medical mask"], ["🤒", "face with thermometer"], ["🤕", "face with head-bandage"], ["🤢", "nauseated face"], ["🤮", "face with open mouth vomiting"], ["🥵", "overheated face"], ["🥶", "freezing face"], ["🥴", "face with uneven eyes and wavy mouth"], ["😵", "dizzy face"], ["🤯", "shocked face with exploding head"], ["🤠", "face with cowboy hat"], ["🥳", "face with party horn and party hat"], ["🥸", "disguised face"], ["😎", "smiling face with sunglasses"], ["🤓", "nerd face"], ["🧐", "face with monocle"], ["😕", "confused face"], ["😟", "worried face"], ["🙁", "slightly frowning face"], ["😮", "face with open mouth"], ["😯", "hushed face"], ["😲", "astonished face"], ["😳", "flushed face"], ["🥺", "face with pleading eyes"], ["😦", "frowning face with open mouth"], ["😧", "anguished face"], ["😨", "fearful face"], ["😰", "face with open mouth and cold sweat"], ["😥", "disappointed but relieved face"], ["😢", "crying face"], ["😭", "cry sob loudly crying face"], ["😱", "face screaming in fear"], ["😖", "confounded face"], ["😣", "persevering face"], ["😞", "disappointed face"], ["😓", "face with cold sweat"], ["😩", "weary face"], ["😫", "tired face"], ["🥱", "yawning face"], ["😤", "face with look of triumph"], ["😡", "pouting face"], ["😠", "angry face"], ["🤬", "serious face with symbols covering mouth"], ["😈", "smiling face with horns"], ["👿", "imp"], ["💀", "skull dead skull"], ["☠️", "skull and crossbones"], ["💩", "pile of poo"], ["🤡", "clown face"], ["👹", "japanese ogre"], ["👺", "japanese goblin"], ["👻", "ghost"], ["👽", "extraterrestrial alien"], ["🤖", "robot face"]]],
@@ -58,12 +58,47 @@ export function emojiPicker(btn, ta) {
   if (matchMedia('(pointer:fine)').matches) find.focus();
 }
 
+// GIPHY search (only when the site has a GIPHY key). GIPHY's free key allows 100 searches an hour
+// for the whole site, so searches wait until typing pauses and each result list is kept for the
+// browser session. Calls go straight from the browser to GIPHY, and results carry GIPHY's mark.
+const GIPHY_CACHE = '7ds-giphy-';
+async function giphy(qry) {
+  const key = GIPHY_CACHE + (qry || '~trending');
+  try { const c = JSON.parse(sessionStorage.getItem(key) || 'null'); if (c && Date.now() - c.at < 30 * 60e3) return c.list; } catch { /* fresh below */ }
+  const u = new URL('https://api.giphy.com/v1/gifs/' + (qry ? 'search' : 'trending'));
+  u.search = new URLSearchParams({ api_key: GIPHY_KEY, limit: '24', rating: 'pg-13', bundle: 'messaging_non_clips', ...(qry ? { q: qry.slice(0, 50), lang: 'en' } : {}) });
+  const r = await fetch(u);
+  if (r.status === 429) throw new Error('GIPHY search is busy for the next little while (the free key allows 100 searches an hour). Try again later, or upload a GIF.');
+  if (!r.ok) throw new Error('GIPHY search did not answer.');
+  const list = ((await r.json()).data || []).filter(g => /^[A-Za-z0-9]+$/.test(g.id || '')).map(g => ({ id: g.id, title: String(g.title || '').slice(0, 80), small: g.images?.fixed_width_small?.url || g.images?.fixed_width?.url || '' })).filter(g => /^https:\/\/media\d*\.giphy\.com\//.test(g.small));
+  try { sessionStorage.setItem(key, JSON.stringify({ at: Date.now(), list })); } catch { /* full: skip caching */ }
+  return list;
+}
+function giphySearch(p, send) {
+  const box = $('.cpg-giphy', p), grid = $('.cpg-gx', p), input = $('.cpg-find', p); let t = 0, ask = 0;
+  const show = async qry => {
+    const n = ++ask; grid.innerHTML = '<p class="note">Loading…</p>';
+    try {
+      const list = await giphy(qry); if (n !== ask || open !== p) return;
+      grid.innerHTML = list.length ? list.map(g => `<button type="button" class="cpg" data-gif="giphy:${g.id}" aria-label="Send ${esc(g.title || 'this GIF')}"><img src="${esc(g.small)}" alt="" loading="lazy"></button>`).join('') : '<p class="note">No GIFs found.</p>';
+    } catch (x) { if (n === ask) grid.innerHTML = `<p class="note">${esc(x.message)}</p>`; }
+  };
+  input.oninput = () => { clearTimeout(t); t = setTimeout(() => show(input.value.trim()), 600); };
+  input.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); clearTimeout(t); show(input.value.trim()); } };
+  box.onclick = async e => { const g = e.target.closest('[data-gif]'); if (!g) return; closePop(); try { await send(g.dataset.gif); } catch (x) { fail(x); } };
+  show('');
+  setTimeout(() => input.focus(), 0);
+}
+
 // send(path) sends a message with that picture; upload(file) stores a file and returns its path.
 export async function gifPicker(btn, { send, upload }) {
-  const p = popover(btn, 'cpick-gif', `<label class="btn small primary cpick-up">⬆ Send a GIF from this device<input type="file" accept="image/gif" hidden></label>
-    <h5>Shared in this campaign</h5><div class="cpg-grid"><p class="note">Loading…</p></div>
-    <p class="note">Tip: save GIFs you like from any GIF site, then send them here.</p>`);
+  const p = popover(btn, 'cpick-gif', `${GIPHY_KEY ? `<div class="cpg-giphy"><input type="search" class="cpg-find" placeholder="Search GIPHY…" aria-label="Search GIPHY" maxlength="50" autocomplete="off">
+    <div class="cpg-grid cpg-gx"></div><p class="cpg-mark">Powered by <b>GIPHY</b></p></div>` : ''}
+    <label class="btn small primary cpick-up">⬆ Send a GIF from this device<input type="file" accept="image/gif" hidden></label>
+    <h5>Shared in this campaign</h5><div class="cpg-grid cpg-shared"><p class="note">Loading…</p></div>
+    ${GIPHY_KEY ? '' : '<p class="note">Tip: save GIFs you like from any GIF site, then send them here.</p>'}`);
   if (!p) return;
+  if (GIPHY_KEY) giphySearch(p, send);
   $('input[type=file]', p).onchange = async e => {
     const f = e.target.files[0]; if (!f) return;
     if (!/gif$/i.test(f.type) && !/\.gif$/i.test(f.name)) { fail(new Error('That is not a GIF.')); return; }
@@ -73,15 +108,15 @@ export async function gifPicker(btn, { send, upload }) {
   };
   try {
     const [a, b] = await Promise.all([
-      q(sb.from('messages').select('attachment_path,created_at').eq('campaign_id', S.camp.id).ilike('attachment_path', '%.gif').order('created_at', { ascending: false }).limit(80)),
-      q(sb.from('dm_messages').select('attachment_path,created_at').eq('campaign_id', S.camp.id).ilike('attachment_path', '%.gif').order('created_at', { ascending: false }).limit(40))
+      q(sb.from('messages').select('attachment_path,created_at').eq('campaign_id', S.camp.id).or('attachment_path.ilike.%.gif,attachment_path.like.giphy:%').order('created_at', { ascending: false }).limit(80)),
+      q(sb.from('dm_messages').select('attachment_path,created_at').eq('campaign_id', S.camp.id).or('attachment_path.ilike.%.gif,attachment_path.like.giphy:%').order('created_at', { ascending: false }).limit(40))
     ]);
     const seen = new Set();
     const paths = [...a, ...b].sort((x, y) => y.created_at.localeCompare(x.created_at)).map(x => x.attachment_path).filter(x => !seen.has(x) && seen.add(x)).slice(0, 48);
-    const grid = $('.cpg-grid', p); if (!grid || open !== p) return;
+    const grid = $('.cpg-shared', p); if (!grid || open !== p) return;
     grid.innerHTML = paths.length ? paths.map(x => `<button type="button" class="cpg" data-gif="${esc(x)}" aria-label="Send this GIF"><img data-file="${esc(x)}" alt="" loading="lazy"></button>`).join('')
       : '<p class="note">No GIFs yet. Send one and it shows up here for everyone.</p>';
     hydrateFiles(grid);
     grid.onclick = async e => { const g = e.target.closest('[data-gif]'); if (!g) return; closePop(); try { await send(g.dataset.gif); } catch (x) { fail(x); } };
-  } catch (x) { const g = $('.cpg-grid', p); if (g) g.innerHTML = '<p class="note">Could not load the GIFs.</p>'; }
+  } catch (x) { const g = $('.cpg-shared', p); if (g) g.innerHTML = '<p class="note">Could not load the GIFs.</p>'; }
 }
