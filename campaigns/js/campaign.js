@@ -2,7 +2,7 @@
 import { sb, S, $, $$, esc, q, toast, fail, dialog, closeDialog, act, ago, when, artUrl, uploadArt, clearHandlers, connectRealtime, on, ART, avatar, isGM, route, confirmBox, peopleArt, nameOf, PEOPLES, go } from './core.js';
 import { setChrome, fillSwitcher } from './main.js';
 import { mountDock, removeDock, dockBadge, popMessage, showing } from './dock.js';
-import { openScreen, GM_ASSISTANT, hasAssistant } from './screenwin.js';
+import { openScreen, openAssistant, GM_ASSISTANT, hasAssistant } from './screenwin.js';
 
 let loadedFor = null;
 
@@ -53,10 +53,11 @@ export function renderNav(page) {
   const art = S.camp.art_url ? artUrl(S.camp.art_url) : ART('map');
   nav.innerHTML = `<div class="art" style="background-image:url(${esc(art)})">${esc(S.camp.name)}</div>
    <p class="role">${isGM() ? '<span class="tag gm">Dungeon Master</span>' : `<span class="tag">Player</span> ${S.me.char_name ? '· ' + esc(S.me.char_name) : ''}`}</p>
-   ${groups.map(([g, items]) => `<h4>${g}</h4>${items.map(([k, ic, label]) => `<a href="${route(k)}" class="${k === page ? 'on' : ''}" ${k === page ? 'aria-current="page"' : ''}><span class="ic" aria-hidden="true">${ic}</span>${label}${badge(k)}</a>`).join('')}${g === 'Command deck' && hasAssistant() ? `<a href="${GM_ASSISTANT}" target="_blank" rel="noopener" id="gmassist" title="Your private Claude page for running the game (opens in a new tab)"><span class="ic" aria-hidden="true">🧙</span>GM assistant ↗</a>` : ''}`).join('')}
+   ${groups.map(([g, items]) => `<h4>${g}</h4>${items.map(([k, ic, label]) => `<a href="${route(k)}" class="${k === page ? 'on' : ''}" ${k === page ? 'aria-current="page"' : ''}><span class="ic" aria-hidden="true">${ic}</span>${label}${badge(k)}</a>`).join('')}${g === 'Command deck' && hasAssistant() ? `<a href="${GM_ASSISTANT}" target="_blank" rel="noopener" id="gmassist" title="Your private Claude page for running the game (opens in a small window)"><span class="ic" aria-hidden="true">🧙</span>GM assistant ↗</a>` : ''}`).join('')}
    <h4>Elsewhere</h4><a href="#/"><span class="ic" aria-hidden="true">⛵</span>All campaigns</a>`;
   const gs = $(`a[href="${route('screen')}"]`, nav);
   if (gs) { gs.title = 'Your own reference screen, in a window you can put on another monitor'; gs.onclick = e => { if (e.ctrlKey || e.metaKey || e.shiftKey) return; e.preventDefault(); openScreen().catch(fail); }; }
+  const ga = $('#gmassist', nav); if (ga) ga.onclick = e => { if (e.ctrlKey || e.metaKey || e.shiftKey) return; e.preventDefault(); openAssistant().catch(fail); };
   dockBadge();
 }
 export const refreshNav = () => renderNav(currentPage);
