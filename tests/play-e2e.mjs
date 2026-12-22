@@ -143,6 +143,18 @@ await step('on a tablet and a phone the DM taps through a turn: nothing is cover
     pages.splice(pages.indexOf(P), 1); await P.context().close();
   }
 });
+await step('lists open over the map without moving it, and nothing ends up behind the chat bar or an open chat', async () => {
+  const box = sel => G.locator(sel).boundingBox(), under = () => G.evaluate(() => {
+    const r = s => [...document.querySelectorAll(s)].filter(e => e.offsetParent || s === '.cwin').map(e => e.getBoundingClientRect()).filter(b => b.width);
+    return ['#vdice', '#vcard', '.vtt-side'].filter(s => r(s).some(a => r('.cwin').some(b => a.left < b.right - 1 && a.right > b.left + 1 && a.top < b.bottom - 1 && a.bottom > b.top + 1))); });
+  if (await G.locator('.panel-open').count()) await G.click('#vpanelx');
+  await G.waitForTimeout(300); const before = await box('#vboard'); await tab(G, 'party'); await G.waitForTimeout(400); assert.deepEqual(await box('#vboard'), before);
+  const list = await box('.vtt-side'), map = await box('.vtt-map'); assert.ok(list.x > map.x && list.x + list.width < map.x + map.width, 'the list is on the map');
+  await G.click('[data-dmore]'); await G.waitForTimeout(400); assert.deepEqual(await under(), []);
+  await G.click('#cdockbtn'); await G.waitForTimeout(400); assert.deepEqual(await under(), []);
+  await G.click('.cdock-item'); await G.waitForSelector('.cwin:not(.cwin-list) textarea'); await G.waitForTimeout(400); assert.deepEqual(await under(), []); await G.screenshot({ path: `${SHOTS}/play-room.png` });
+  await G.click('.cwin:not(.cwin-list) .cwin-x'); await G.click('[data-dmore]'); await G.click('#vpanelx');
+});
 await step('initiative and removal in the Fight list, and the end of the fight, reach everyone', async () => {
   await tab(G, 'enc'); await G.fill('.fd-list li:has-text("Cutthroat") [data-ini]', '18'); await G.keyboard.press('Enter'); await G.waitForSelector('.fs-c:first-child:has-text("Cutthroat")'); await bar(T, "Sailor's turn");
   await G.click('.fd-list li:has-text("Spy") [data-rm]'); await G.click('#dlg button[value=yes]'); await G.waitForFunction(() => !document.querySelector('.fs-hid'));
