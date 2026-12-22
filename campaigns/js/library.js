@@ -5,7 +5,7 @@ import { pinButton } from './screenwin.js';
 export const QUICK = {
   'player-handbook': ['Actions & conditions', 'Conditions and resource pools', 'Attacks & timing', 'Damage & recovery', 'Skills at work', 'Resolve and mastery', 'A moment to breathe', 'Technique limits', 'Glossary'],
   'gm-manual': ['How Hard Is This Fight?', 'Challenge and Experience', 'Encounters and rulings', 'Quick rules', 'Treasure and commissions', 'Shops and rumors', 'Divine adjudication'],
-  'adventure-book': ['At the table', 'Session navigator', 'Quick rules', 'Combat profiles', 'Encounter support', 'Shops and rumors'],
+  'adventure-book': ['Running your first session', 'At the table', 'Session navigator', 'Quick rules', 'Combat profiles', 'Encounter support', 'Shops and rumors'],
   'godshard-reference': []
 };
 // The book list and tables of contents are cached briefly; an empty list is never cached, so books

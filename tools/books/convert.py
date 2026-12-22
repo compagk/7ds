@@ -32,6 +32,7 @@ DISPLAY = ('MarrowickCaps', 'CormorantGaramond', 'Cinzel')
 SPACED = re.compile(r'^(?:\S[ \u00a0]{1,4}){3,}\S?')
 NAV = re.compile(r'^(?:(?:Next|Back|Previous|Return)\s*/\s*)?(.{1,60}?)\s+·\s+(\d{1,3})$')
 CHIP = re.compile(r'^(?:[A-Z]{1,2}\s?\d{1,3}\s*[›‹]?|[›‹]\s*[A-Z]?\s?\d{1,3}|PAGE\s+\d+|\d{1,3})$')
+REF = re.compile(r'^(.{2,40}?)\s*[·•/›]?\s+(?:A\s+)?(\d{1,3})$')
 STAT = re.compile(r'^AC \d+,\s*\d+\s*HP')
 XREF = re.compile(r'\b((?:Handbook|PH|GM|Codex)\s+)?(pages?|p\.|PH|GM)\s+(\d{1,3})(?:\s*[–-]\s*(\d{1,3}))?')
 
@@ -126,6 +127,7 @@ class Page:
 
         tables = [t for t in tables if not any(not (t[0][3] < y0 or t[0][1] > y1) for (y0, y1), _ in term_tables)]
         keep = [l for l in keep if not in_table(l)]
+        keep = self._refs(keep)
         for (y0, y1), rows in term_tables:
             self.blocks.append(dict(kind='table', x=0, y=y0, y1=y1, w=self.w, rows=rows))
         area = self.w * self.h
@@ -146,6 +148,41 @@ class Page:
         for l in keep:
             self.blocks.append(dict(kind='line', x=l['x0'], y=l['y0'], y1=l['y1'], w=l['x1'] - l['x0'], line=l))
         self.picture = bool(picture_page)
+
+    def _refs(self, lines):
+        """Take out the short bold page links ("Scene 19") that stand beside or under a passage.
+
+        They sit in columns of their own, so in reading order they would drift to other headings.
+        ordered() puts them back under the heading they belong to."""
+        rects = [(pymupdf.Rect(k['from']), k['page']) for k in self.page.get_links() if k['kind'] == pymupdf.LINK_GOTO]
+        self.refs, rest = [], []
+        for l in lines:
+            m = REF.match(l['text']) if l['bold'] and not is_display(l['font']) and not l['font'].startswith('Lato') else None
+            mid = pymupdf.Point((l['x0'] + l['x1']) / 2, (l['y0'] + l['y1']) / 2)
+            # The link must lead to the page the words name, whatever the book's page offset.
+            if m and any(mid in r and abs(p + 1 - int(m.group(2))) <= 2 for r, p in rects):
+                self.refs.append(dict(label=m.group(1).strip(), page=int(m.group(2)), x=l['x0'], y=l['y0']))
+            else: rest.append(l)
+        return rest
+
+    def _place_refs(self, out):
+        """Each group of page links goes at the end of the passage it was printed in."""
+        def head(b): return b['kind'] == 'line' and (is_display(b['line']['font']) or (b['line']['bold'] and b['line']['size'] >= 14))
+        groups = {}
+        rows = []                            # links on one line belong together
+        for f in sorted(self.refs, key=lambda f: (f['y'], f['x'])):
+            if rows and f['y'] - rows[-1][0]['y'] < 3: rows[-1].append(f)
+            else: rows.append([f])
+        for row in rows:
+            row.sort(key=lambda f: f['x']); f = row[0]
+            above = [b for b in out if head(b) and b['y'] <= f['y'] + 2 and b['x'] <= f['x'] + 2]
+            h = max(above, key=lambda b: (b['y'], b['x'])) if above else None
+            groups.setdefault(id(h), (h, []))[1].extend(row)
+        for h, fs in groups.values():
+            i = next(k for k, b in enumerate(out) if b is h) + 1 if h else 0
+            while i < len(out) and not head(out[i]) and out[i]['kind'] not in ('table', 'img'): i += 1
+            out.insert(i, dict(kind='refs', x=fs[0]['x'], y=fs[0]['y'], y1=fs[-1]['y'], w=0, refs=fs))
+        return out
 
     def _term_tables(self, lines):
         pairs = []
@@ -249,7 +286,7 @@ class Page:
             else:
                 band.append(b)
         flush()
-        return out
+        return self._place_refs(out)
 
 
 def link_refs(text, doc_id, default_doc):
@@ -321,6 +358,7 @@ def page_items(pg, body_size):
             gap = l['y0'] - p['y1']
             style_change = (l['italic'] != p['italic'] and len(l['text']) > 25) or abs(l['size'] - p['size']) > 0.8 or l['_tip'] != p['_tip']
             starts_bold = l['spans'][0]['flags'] & 16 and not p['bold'] and len(l['spans']) > 1
+            if l['text'].startswith('• '): flush(); cur.append(l); continue
             if not same_col or gap > p['size'] * 0.75 or gap < -2 or style_change or starts_bold:
                 flush()
         cur.append(l)
@@ -353,6 +391,11 @@ def items_html(items, doc_id, adventure, sizes):
             pass
         elif k == 'p':
             h = para_html(it['lines'], doc_id)
+            if h.startswith('• ') and not it['tip']:
+                li = f'<li>{h[2:].strip()}</li>'
+                if out and out[-1].startswith('<ul class="pts">'): out[-1] = out[-1][:-5] + li + '</ul>'
+                else: out.append(f'<ul class="pts">{li}</ul>')
+                i += 1; continue
             if it['tip']: tip.append(f'<p>{h}</p>')
             elif it['italic'] and adventure and re.match(r'^[“"]', it['lines'][0]['text']):
                 out.append(f'<blockquote class="readaloud">{h}</blockquote>')
@@ -362,6 +405,8 @@ def items_html(items, doc_id, adventure, sizes):
                 out.append(f'<p><b>{h}</b></p>')
             else:
                 out.append(f'<p>{h}</p>')
+        elif k == 'refs':
+            out.append('<p class="refs">' + ' '.join(f'<a class="xref" data-doc="{doc_id}" data-page="{f["page"]}">{esc(f["label"])} · {f["page"]}</a>' for f in it['refs']) + '</p>')
         elif k == 'table':
             rows = [[re.sub(r'\s+', ' ', c or '').strip() for c in r] for r in it['rows']]
             head, body = rows[0], rows[1:]
@@ -390,8 +435,13 @@ def text_of(items):
     for it in items:
         if it['kind'] in ('h', 'label'): parts.append(it['text'])
         elif it['kind'] == 'p': parts.append(' '.join(l['text'] for l in it['lines']))
+        elif it['kind'] == 'refs': parts.append(' '.join(f"{f['label']} {f['page']}" for f in it['refs']))
         elif it['kind'] == 'table': parts.append(' '.join(' '.join(c or '' for c in r) for r in it['rows']))
     return re.sub(r'\s+', ' ', ' '.join(parts)).strip()
+
+
+# Pages that were renamed keep the id that bookmarks and GM screens already use.
+KEEP_IDS = {'running-your-first-session': 'first-sails-opening-run-sheet'}
 
 
 def slug(s):
@@ -446,7 +496,7 @@ def convert(doc_id, path, title, audience, sort, summary, out_dir, adventure_pag
         for f in entries[k + 1:]:
             if f['pdf'] > start: end = f['pdf'] - 1; break
         alias = any(f['pdf'] == start for f in entries[:k])
-        sid = slug(e['title'])
+        sid = slug(e['title']); sid = KEEP_IDS.get(sid, sid)
         while sid in used: sid += '-' + str(start)
         used.add(sid)
         pg_range = list(range(start - 1, end))
