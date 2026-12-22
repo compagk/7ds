@@ -452,3 +452,10 @@ body.vtt-app .vtt{height:100vh}
 .tool-h{margin:14px 0 6px}
 .tool-feed .roll{margin-bottom:6px}
 .cdock-sound{margin-top:10px;font-size:14px}
+/* Live pointers and lit characters */
+#vcursors{position:absolute;inset:0;pointer-events:none;z-index:4}
+.vcur{position:absolute;width:0;height:0;transition:left .08s linear,top .08s linear}
+.vcur svg{position:absolute;left:-1px;top:-1px;width:18px;height:22px;fill:var(--c);stroke:#fff;stroke-width:1.4;filter:drop-shadow(0 1px 2px #0008)}
+.vcur span{position:absolute;left:14px;top:16px;background:var(--c);color:#fff;font-size:12px;font-weight:700;padding:1px 6px;border-radius:5px;white-space:nowrap}
+.vtok.lit{box-shadow:0 0 0 3px var(--c),0 0 16px 6px var(--c);animation:vlit 1.4s ease-in-out infinite alternate}
+@keyframes vlit{from{box-shadow:0 0 0 3px var(--c),0 0 8px 2px var(--c)}to{box-shadow:0 0 0 3px var(--c),0 0 20px 8px var(--c)}}

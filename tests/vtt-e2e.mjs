@@ -689,6 +689,37 @@ await step('docked chat: messenger bar along the bottom, pop-ups, unread counts,
   if (await mara.locator('#cdock .cwin:not(.cwin-list)').count()) throw new Error('windows did not close');
   await mara.evaluate(t => { location.hash = t; }, table); await mara.waitForSelector('.vtok[aria-label="Mara"]', { state: 'attached' });
 });
+await step('live pointers: the table sees where a player points, and their character lights up', async () => {
+  // Fresh windows for the DM and Mara (signed in again), so this checks the pointers on their own.
+  const signIn = async name => { const p = await ctx(name + '2'); await p.goto(BASE + '/campaigns/'); await p.waitForSelector('#authform');
+    if (await p.locator('#authform input[name=name]').count()) await p.click('[data-mode=in]');
+    await p.fill('#authform input[name=email]', `${name.toLowerCase()}-${run}@example.com`); await p.fill('#authform input[name=password]', 'correct-horse-9'); await p.click('#authform button[type=submit]');
+    await p.waitForTimeout(2500); await p.goto(`${BASE}/campaigns/#/c/${cid}/table`); await p.waitForSelector('.vtok', { state: 'attached' }); await p.waitForTimeout(2500); return p; };
+  const g2 = await signIn('Keeper'), m2 = await signIn('Mara');
+  await g2.evaluate(() => localStorage.setItem('7ds-vtt-3d', '0')); await m2.evaluate(() => localStorage.setItem('7ds-vtt-3d', '0'));
+  if (await g2.locator('#v3d[aria-pressed=true]').count()) await g2.click('#v3d');
+  if (await m2.locator('#v3d[aria-pressed=true]').count()) await m2.click('#v3d');
+  const b = await m2.locator('#vtokens').boundingBox();
+  const sx = b.x + b.width * 0.2, sy = b.y + b.height * 0.35;
+  for (let i = 0; i < 60 && !await g2.locator('#vcursors .vcur:has-text("Mara")').count(); i++) { await m2.mouse.move(sx + (i % 6) * 6, sy); await m2.waitForTimeout(100); }
+  await g2.waitForSelector('#vcursors .vcur:has-text("Mara")', { state: 'attached', timeout: 3000 });
+  await nico.waitForSelector('#vcursors .vcur:has-text("Mara")', { state: 'attached', timeout: 8000 }); // (a pointer is a zero-size spot with its arrow and name hanging off it)
+  await g2.waitForSelector('.vtok.lit[aria-label="Mara"]', { state: 'attached', timeout: 5000 });
+  await m2.waitForSelector('.vtok.lit[aria-label="Mara"]', { state: 'attached', timeout: 5000 });
+  if (await m2.locator('#vcursors .vcur').count()) throw new Error('Mara sees her own pointer drawn');
+  await shot(g2, 'vtt-28-live-pointer');
+  // In 3D the DM sees the pointer too.
+  await g2.click('#v3d'); await g2.waitForSelector('#v3dwrap canvas'); await g2.waitForTimeout(1500);
+  for (let i = 0; i < 30 && !await g2.evaluate(() => document.querySelector('#v3dwrap').__t3?.cursorCount() === 1); i++) { await m2.mouse.move(sx + (i % 4) * 5, sy + 4); await m2.waitForTimeout(120); }
+  if (!await g2.evaluate(() => document.querySelector('#v3dwrap').__t3?.cursorCount() === 1)) throw new Error('no pointer in 3D');
+  await g2.click('#v3d'); await g2.waitForSelector('#v3dwrap', { state: 'hidden' });
+  // Pointer off the map: it goes away for everyone, and the glow with it.
+  await m2.mouse.move(1, 1);
+  await g2.waitForFunction(() => !document.querySelector('#vcursors .vcur'), null, { timeout: 8000 });
+  await g2.waitForSelector('.vtok.lit[aria-label="Mara"]', { state: 'detached', timeout: 5000 });
+  await g2.context().close(); await m2.context().close();
+  pages.splice(pages.indexOf(g2), 1); pages.splice(pages.indexOf(m2), 1);
+});
 await step('taking the board off the table clears it for players', async () => {
   await gm.click('[data-tab=boards]'); await gm.click('#offt');
   await mara.waitForSelector('text=Waiting for the Dungeon Master', { timeout: 8000 });
