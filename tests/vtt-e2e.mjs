@@ -576,6 +576,42 @@ await step('changing the grid keeps scenery the same size on the map', async () 
   if (Math.abs(+psql(`select size from vtt_props where id = '${pid}'`) - s0) > 0.02) throw new Error('size did not come back');
   await gm.click('#v3d'); await gm.waitForSelector('#v3dwrap', { state: 'hidden' });
 });
+await step('the DM links scenery to a blank board and follows the link; players go along', async () => {
+  // A blank board with no picture, for a room built from 3D models.
+  await gm.click('[data-tab=boards]'); await gm.click('#nb'); await gm.waitForSelector('#bf');
+  await gm.fill('#bf input[name=name]', 'Below deck'); await gm.check('#bf input[name=src][value=blank]'); await gm.click('#bf button.primary');
+  await gm.waitForFunction(() => !document.querySelector('#dlg[open]'));
+  const below = psql(`select id from vtt_boards where campaign_id = '${cid}' and name = 'Below deck'`);
+  if (!below || psql(`select coalesce(map_path, 'none') from vtt_boards where id = '${below}'`) !== 'none') throw new Error('blank board not made');
+  const harbor = psql(`select board_id from vtt_state where campaign_id = '${cid}'`);
+  await gm.click(`[data-b="${harbor}"]`); await gm.waitForTimeout(500);
+  await gm.click('#v3d'); const pid = psql(`select id from vtt_props where campaign_id = '${cid}' and board_id = '${harbor}' order by created_at limit 1`);
+  await gm.waitForFunction(id => document.querySelector('#v3dwrap').__t3?.screenOf('prop', id), pid, { timeout: 15000 });
+  const at = async () => (await gm.waitForFunction(id => document.querySelector('#v3dwrap').__t3?.screenOf('prop', id), pid)).jsonValue();
+  let s = await at(); await gm.mouse.click(s.x, s.y + 6, { button: 'right' }); await gm.waitForSelector('#vctx');
+  await gm.click('#vctx [role=menuitem]:text("Link to a board")'); await gm.waitForSelector('#vctx [data-lb]');
+  await gm.click(`#vctx [data-lb="${below}"]`);
+  for (let i = 0; i < 40 && psql(`select coalesce(link_board::text, '') from vtt_props where id = '${pid}'`) !== below; i++) await gm.waitForTimeout(150);
+  if (psql(`select coalesce(link_board::text, '') from vtt_props where id = '${pid}'`) !== below) throw new Error('link not saved');
+  // A player can't link scenery, and links can't point into another campaign.
+  const sbp = await asPlayer(mara);
+  const up = await sbp.from('vtt_props').update({ link_board: null }).eq('id', pid).select();
+  if (!up.error && up.data?.length) throw new Error('player changed a link');
+  let cross = ''; try { psql(`update vtt_props set link_board = (select id from vtt_boards where campaign_id <> '${cid}' limit 1) where id = '${pid}' and exists (select 1 from vtt_boards where campaign_id <> '${cid}')`); } catch (e) { cross = String(e.message || e); }
+  if (psql(`select coalesce(link_board::text, '') from vtt_props where id = '${pid}'`) !== below) throw new Error('a link pointed into another campaign');
+  // Double-click follows it: the blank board goes on the table and players' screens follow.
+  s = await at(); await gm.mouse.dblclick(s.x, s.y + 6);
+  for (let i = 0; i < 40 && psql(`select board_id from vtt_state where campaign_id = '${cid}'`) !== below; i++) await gm.waitForTimeout(150);
+  if (psql(`select board_id from vtt_state where campaign_id = '${cid}'`) !== below) throw new Error('double-click did not move the table');
+  await mara.waitForFunction(() => document.querySelector('#vtitle')?.textContent === 'Below deck', null, { timeout: 10000 });
+  await gm.waitForFunction(() => document.querySelector('#vtitle')?.textContent === 'Below deck');
+  await mara.waitForTimeout(500); await shot(mara, 'vtt-25-player-followed-link');
+  // Back to the harbor for the rest of the tests.
+  await gm.click('#v3d'); await gm.waitForSelector('#v3dwrap', { state: 'hidden' });
+  psql(`update vtt_state set board_id = '${harbor}' where campaign_id = '${cid}'`);
+  await gm.click('[data-tab=boards]'); await gm.click(`[data-b="${harbor}"]`); await gm.waitForTimeout(300);
+  await gm.evaluate(() => {}); await mara.waitForTimeout(300);
+});
 await step('taking the board off the table clears it for players', async () => {
   await gm.click('[data-tab=boards]'); await gm.click('#offt');
   await mara.waitForSelector('text=Waiting for the Dungeon Master', { timeout: 8000 });

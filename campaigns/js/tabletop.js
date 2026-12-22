@@ -390,6 +390,9 @@ function ctx3d() {
       if (id && current() !== 'models') $('.vtt-tabs [data-tab=models]', st.m)?.click(); else if (current() === 'models') panel('models');
     },
     contextMenu: (x, y, target) => mapMenu(x, y, target),
+    // Linked scenery shows where it leads (DM only) and a double-click follows the link.
+    linkLabel: p => (st.gm && !st.preview && p.link_board && st.boards.find(b => b.id === p.link_board)?.name) || '',
+    followLink(id) { const p = st.props.find(x => x.id === id); if (st.gm && !st.preview && p?.link_board) goToBoard(p.link_board).catch(fail); },
     async dropProp(p) { try { await q(sb.from('vtt_props').update({ x: p.x, y: p.y }).eq('id', p.id)); } catch (x) { fail(x); reload(); } },
   };
 }
@@ -461,7 +464,11 @@ function mapMenu(cx, cy, target) {
     items.push(pingHere({ x: p.x, y: p.y }));
     if (gm) {
       const save = async row => { Object.assign(p, row); st.t3?.update('pieces'); await q(sb.from('vtt_props').update(row).eq('id', p.id)); if ('hidden' in row) sync(); if (current() === 'models') panel('models'); };
-      items.push({ label: '✏️ Edit size, turn and height…', run: () => ctx3d().selectProp(p.id) },
+      const to = p.link_board && st.boards.find(x => x.id === p.link_board);
+      if (to) items.push({ label: `🚪 Go to ${to.name}`, run: () => goToBoard(to.id) });
+      items.push({ label: to ? '🔗 Change the link…' : '🔗 Link to a board…', keep: true, run: () => linkPicker(cx, cy, p) });
+      if (to) items.push({ label: '✖ Remove the link', run: () => save({ link_board: null }) });
+      items.push('-', { label: '✏️ Edit size, turn and height…', run: () => ctx3d().selectProp(p.id) },
         { label: p.locked ? '🔓 Unlock' : '🔒 Lock in place', run: () => save({ locked: !p.locked }) });
       if (!p.locked) items.push({ label: '↻ Turn 45°', keep: true, run: () => save({ turn: (Math.round(p.turn) + 45) % 360 }) },
         { label: '➕ Bigger', keep: true, run: () => save({ size: Math.min(200, Math.round(p.size * 1.25 * 10) / 10) }) },
@@ -470,7 +477,7 @@ function mapMenu(cx, cy, target) {
         { label: p.grid !== false ? '▦ Hide the grid on top' : '▦ Show the grid on top', run: () => save({ grid: p.grid === false }) },
         { label: p.hidden ? '👁 Show to players' : '🙈 Hide from players', run: () => save({ hidden: !p.hidden }) },
         { label: '⧉ Copy', run: async () => {
-          const row = { board_id: p.board_id, campaign_id: p.campaign_id, model_id: p.model_id, size: p.size, turn: p.turn, lift: p.lift, hidden: p.hidden, grid: p.grid !== false, solid: !!p.solid, x: Math.min(1, p.x + 0.03), y: Math.min(1, p.y + 0.03) };
+          const row = { board_id: p.board_id, campaign_id: p.campaign_id, model_id: p.model_id, size: p.size, turn: p.turn, lift: p.lift, hidden: p.hidden, grid: p.grid !== false, link_board: p.link_board ?? null, solid: !!p.solid, x: Math.min(1, p.x + 0.03), y: Math.min(1, p.y + 0.03) };
           const c = await q(sb.from('vtt_props').insert(row).select().single()); st.selProp = c.id; await reload(); refreshPanel(); } },
         ...(p.locked ? [] : ['-']), ...(p.locked ? [] : [{ label: '🗑 Remove from the board', danger: true, run: async () => { await q(sb.from('vtt_props').delete().eq('id', p.id)); sync(); if (st.selProp === p.id) st.selProp = null; await reload(); refreshPanel(); } }]));
     }
@@ -491,6 +498,27 @@ function mapMenu(cx, cy, target) {
     if (mine) items.push({ label: '🎯 Move my token here', run: () => { mine.x = at.x; mine.y = at.y; return saveMove(mine); } });
   }
   showMenu(cx, cy, 'This spot', items);
+}
+// The DM moves the table to another board: it goes on the table for everyone and opens here.
+async function goToBoard(id) {
+  const b = st.boards.find(x => x.id === id); if (!b) return;
+  await q(sb.from('vtt_state').upsert({ campaign_id: S.camp.id, board_id: id, updated_at: new Date().toISOString() }));
+  st.editId = id; st.selProp = null; st.gmWhole = false; await reload(); refreshPanel();
+  toast(`Now on the table: ${b.name}`);
+}
+function linkPicker(cx, cy, p) {
+  const others = st.boards.filter(b => b.id !== p.board_id);
+  if (!others.length) { closeMenu(); toast('Make another board first, then link to it.'); return; }
+  const m = showMenu(cx, cy, 'Link to a board', []);
+  m.classList.add('vctx-pick');
+  m.insertAdjacentHTML('beforeend', `${others.length > 8 ? '<input type="search" placeholder="Find a board…" aria-label="Find a board">' : ''}
+    ${folderList('linkpick', others, boardFolder, b => `<li data-name="${esc(b.name.toLowerCase())}"><button type="button" role="menuitem" data-lb="${b.id}">${b.id === p.link_board ? '✓ ' : ''}${esc(b.name)}</button></li>`)}`);
+  wireFolders(m, $('input', m)); place(m, cx, cy); ($('input', m) || $('[data-lb]', m))?.focus();
+  $$('[data-lb]', m).forEach(btn => btn.onclick = async () => {
+    closeMenu();
+    try { p.link_board = btn.dataset.lb; st.t3?.update('pieces'); await q(sb.from('vtt_props').update({ link_board: p.link_board }).eq('id', p.id)); if (current() === 'models') panel('models'); toast('Linked. Right-click it (or double-click it in 3D) to go there.'); }
+    catch (x) { fail(x); reload(); }
+  });
 }
 const modelShort = n => n.replace(/^.{1,40}? - (?=.)/, '');
 function refreshPanel() { if (st.gm) panel(current()); }
@@ -798,6 +826,7 @@ async function boardDialog(b) {
      ${maps.length ? `<label class="check"><input type="radio" name="src" value="book" ${!b ? 'checked' : ''}> A player map from the book</label><select name="book" aria-label="Book map">${maps.map(x => `<option value="${esc(x.path)}" ${b?.map_path === x.path ? 'selected' : ''}>${esc(x.title)}</option>`).join('')}</select>` : '<p class="note">Install an adventure to pick its player maps here.</p>'}
      ${imgs.length ? `<label class="check"><input type="radio" name="src" value="handout"> A picture from your handouts</label><select name="handout" aria-label="Handout">${imgs.map(h => `<option value="${esc(h.file_path)}">${esc(h.title)}</option>`).join('')}</select>` : ''}
      <label class="check"><input type="radio" name="src" value="upload" ${!maps.length && !b ? 'checked' : ''}> Upload a picture</label><input type="file" name="file" accept="image/*">
+     <label class="check"><input type="radio" name="src" value="blank"> No picture: a blank board to build from 3D models (a ship's hold, a room)</label>
      ${b ? '<label class="check"><input type="radio" name="src" value="keep" checked> Keep the current map</label>' : ''}
     </fieldset>
     ${b ? '' : `<div class="grid2"><label class="fld"><span>Grid squares across (0 = none)</span><input type="number" name="grid" min="0" max="200" value="0"></label><label class="check" style="align-self:end"><input type="checkbox" name="fog" checked> Start covered by fog</label></div>`}
@@ -810,6 +839,7 @@ async function boardDialog(b) {
       let path = b?.map_path || null;
       if (src === 'book') path = f.book.value;
       else if (src === 'handout') path = f.handout.value;
+      else if (src === 'blank') path = null;
       else if (src === 'upload') { const file = f.file.files[0]; if (!file) throw new Error('Choose a picture to upload.'); path = await uploadFile(file, 'gm'); }
       const row = { name: f.name.value.trim(), map_path: path };
       if (b && path !== b.map_path) { row.crop = null; row.rotation = 0; }
@@ -934,6 +964,8 @@ function modelsPanel(el) {
       <label class="fld"><span>Height above the ground (squares)</span><input type="number" id="plift" min="-50" max="200" step="0.5" value="${sel.lift}" ${sel.locked ? 'disabled' : ''}></label>
       <label class="check"><input type="checkbox" id="psolid" ${sel.solid ? 'checked' : ''}> ⛰ Solid (tokens stand on top of it, like a ship's deck)</label>
       <label class="check"><input type="checkbox" id="pgrid" ${sel.grid !== false ? 'checked' : ''}> ▦ Grid on its top (when the board has a grid)</label>
+      <label class="fld"><span>🔗 Leads to (double-click it in 3D, or right-click, to go there)</span><select id="plink"><option value="">Nowhere</option>${st.boards.filter(b => b.id !== sel.board_id).map(b => `<option value="${b.id}" ${b.id === sel.link_board ? 'selected' : ''}>${esc(b.name)}</option>`).join('')}</select></label>
+      ${sel.link_board && st.boards.some(b => b.id === sel.link_board) ? '<button class="small" id="pgo" style="width:100%">🚪 Go there now</button>' : ''}
       <label class="check"><input type="checkbox" id="phid" ${sel.hidden ? 'checked' : ''}> Hidden from players</label>
       <button class="small danger" id="pdel" style="width:100%" ${sel.locked ? 'disabled' : ''}>Remove from the board</button></div>` : ''}
     <p class="note">${st.view3d ? 'Drag scenery in the 3D view to move it. Click it to pick it.' : 'Turn on 🧊 3D (above the map) to see and drag scenery and models.'}</p>` : '<p class="muted">Pick a board to place scenery.</p>'}`;
@@ -980,6 +1012,8 @@ function modelsPanel(el) {
   $('#plock', el).onchange = e => save({ locked: e.target.checked }, true);
   $('#psolid', el).onchange = e => save({ solid: e.target.checked });
   $('#pgrid', el).onchange = e => save({ grid: e.target.checked });
+  $('#plink', el).onchange = e => save({ link_board: e.target.value || null }, true);
+  act($('#pgo', el), () => goToBoard(sel.link_board));
   act($('#pdel', el), async () => { await q(sb.from('vtt_props').delete().eq('id', sel.id)); sync(); st.selProp = null; await reload(); modelsPanel(el); });
 }
 

@@ -21,6 +21,7 @@ and storage policies for files.
    - `migrations/20261221090000_vtt3d_grants.sql` (table access for the 3D tabletop tables)
    - `migrations/20261222010000_vtt_props_lock_solid.sql` (lock and solid settings for placed scenery)
    - `migrations/20261222020000_vtt_props_grid.sql` (grid on top setting for placed scenery)
+   - `migrations/20261222030000_vtt_props_link.sql` (link placed scenery to another board)
 2. **Authentication → URL configuration**: Site URL `https://compagk.github.io/7ds/`, and add
    `https://compagk.github.io/7ds/**` to the redirect URLs (sign-up confirmation and password reset).
 3. **Make yourself the platform administrator** (SQL Editor, with your own sign-in email):

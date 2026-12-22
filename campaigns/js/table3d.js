@@ -203,7 +203,7 @@ export async function open3d(wrap, ctx) {
     const props = ctx.props(), seenP = new Set();
     for (const p of props) {
       seenP.add(p.id);
-      const sig = [p.model_id, p.size, p.hidden, p.grid !== false, cellW].join('|');
+      const link = ctx.linkLabel?.(p) || '', sig = [p.model_id, p.size, p.hidden, p.grid !== false, link, cellW].join('|');
       let o = propObjs.get(p.id);
       if (!o || o.userData.sig !== sig) {
         if (o) propsG.remove(o);
@@ -212,6 +212,7 @@ export async function open3d(wrap, ctx) {
         // A clickable footprint so the DM can grab it before (or without) the model.
         const pad = new T.Mesh(new T.CylinderGeometry(across / 2, across / 2, 0.08, 40), new T.MeshBasicMaterial({ color: 0xe0b24f, transparent: true, opacity: 0, depthWrite: false }));
         pad.position.y = 0.06; pad.userData.pad = true; o.add(pad);
+        if (link) { const tg = label('🚪 ' + link, '#ffe7a6'); tg.position.y = across * 0.9 + cellW; tg.scale.set(cellW * 4, cellW, 1); tg.userData.linkTag = true; o.add(tg); }
         placeModel(p.model_id, across, p.hidden ? 0.45 : 1).then(m => { if (m && propObjs.get(p.id) === o) { m.userData.body = true;
           if (p.grid !== false) m.traverse(c => { if (c.isMesh) c.material = Array.isArray(c.material) ? c.material.map(withGrid) : withGrid(c.material); }); o.add(m); if (o.userData.solid) syncPieces(); redraw(); } });
       }
@@ -305,6 +306,9 @@ export async function open3d(wrap, ctx) {
     if (!d || Math.hypot(e.clientX - d.x, e.clientY - d.y) > 5) return;
     ctx.contextMenu?.(e.clientX, e.clientY, pick(e.clientX, e.clientY));
   });
+
+  // A double-click on linked scenery follows the link (the tabletop decides who may).
+  renderer.domElement.addEventListener('dblclick', e => { const t = pick(e.clientX, e.clientY); if (t?.kind === 'prop') ctx.followLink?.(t.id); });
 
   // ---------------------------------------------------------------- pings
   const pings = [];
