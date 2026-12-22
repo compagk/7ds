@@ -35,8 +35,11 @@ async function open(who, opts = {}) {
   await p.goto(BASE + '/campaigns/'); await p.fill('#authform input[name=email]', who.email); await p.fill('#authform input[name=password]', PASS); await p.click('#authform button[type=submit]'); await p.waitForSelector('.ctile');
   return p;
 }
+// Opens one of the DM's lists beside the map; pressing its button again would close it.
+const tab = async (p, name) => { if (!await p.locator(`.vtt-tabs [data-tab=${name}].on`).count()) await p.click(`[data-tab=${name}]`); };
 const go = (p, page) => p.goto(`${BASE}/campaigns/#/c/${cid}/${page}`);
 const bar = (p, text) => p.waitForFunction(t => { const b = document.querySelector('#vturn'); return b && !b.hidden && b.offsetParent && b.textContent.includes(t); }, text, { timeout: 8000 });
+const tokGone = (p, label) => p.waitForFunction(l => !document.querySelector(`.vtok[aria-label="${l}"]`), label, { timeout: 8000 });
 const M = await open(mara), G = await open(gm), T = await open(tobin, { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
 
 await step('the Overview has no table button until a board is on the table', async () => {
@@ -81,15 +84,62 @@ await step('a kept file is not shown once the server refuses it', async () => {
 });
 await step('dice options fold away and whisper boxes show only for whispers', async () => {
   await go(G, 'table'); await G.waitForSelector('#droll'); assert.equal(await G.locator('#dvis').isVisible(), false);
-  await G.click('.dopts summary'); assert.equal(await G.locator('#dwho').isVisible(), false);
+  await G.click('[data-dmore]'); await G.click('.dopts summary'); assert.equal(await G.locator('#dwho').isVisible(), false);
   await G.selectOption('#dvis', 'whisper'); assert.equal(await G.locator('#dwho').isVisible(), true); assert.equal(await G.textContent('#dvisnow'), 'Whisper');
+  await G.selectOption('#dvis', 'public'); assert.equal(await G.textContent('[data-dvis]'), 'Public'); await G.click('[data-dmore]');
+});
+await step('the DM starts a fight from the table; whoever is acting is lit, foes wait hidden on the map', async () => {
+  const e2 = ok(await gm.sb.from('encounters').insert({ campaign_id: cid, name: 'Pier fight', status: 'prepared' }).select().single()), inn = (name, initiative, more) => ({ statblock: {}, public_name: null, member_user: null, ...fighter(name, initiative, more), encounter_id: e2.id });
+  ok(await gm.sb.from('combatants').insert([inn('Mara', 15, { kind: 'pc', member_user: mara.id }), inn('Cutthroat', 12, { public_name: 'Sailor', statblock: { text: 'Knife. Stealth +4, hit for 1d4+2.', abilities: [{ name: 'Smoke', max: 1 }] } }), inn('Spy', 9, { hidden: true, statblock: { text: 'Dagger +5', abilities: [] } })]));
+  ok(await gm.sb.from('vtt_tokens').insert({ board_id: board.id, campaign_id: cid, label: 'Mara', kind: 'pc', member_user: mara.id, x: 0.5, y: 0.7 }));
+  assert.equal(await G.locator('#vfight').isVisible(), false); assert.equal(await G.locator('#vcard').isVisible(), false);
+  await tab(G, 'enc'); await G.click('li:has-text("Pier fight") [data-start]');
+  await G.waitForSelector('.fs-c.cur:has-text("Mara")'); await G.waitForSelector('.vtok.lit[aria-label="Mara"]'); await bar(T, "Mara's turn");
+  await G.waitForSelector('.vtok.hid[aria-label="Sailor"]'); await G.waitForSelector('.vtok.hid[aria-label="Spy"]'); assert.equal(await T.locator('.vtok[aria-label="Sailor"]').count(), 0);
+  await G.click('[data-foes]'); await T.waitForSelector('.vtok[aria-label="Sailor"]', { state: 'attached' }); assert.equal(await T.locator('.vtok[aria-label="Spy"]').count(), 0);
+});
+const foe = name => gm.sb.from('combatants').select('*').eq('name', name).single().then(ok), card = text => G.waitForSelector(`#vcard .fc-head:has-text("${text}")`);
+await step('Next turn, damage, conditions and limited abilities work from the card beside the map', async () => {
+  await G.click('#vfight [data-next]'); await card('Cutthroat'); await bar(T, "Sailor's turn"); await G.waitForSelector('.vtok.lit[aria-label="Sailor"]');
+  await G.fill('#vcard [data-amt]', '4'); await G.click('#vcard [data-hit]'); await G.waitForSelector('#vcard .fc-hp:has-text("6/10")'); assert.equal((await foe('Cutthroat')).hp, 6);
+  await G.fill('#vcard [data-amt]', '1'); await G.click('#vcard [data-heal]'); await G.waitForSelector('#vcard .fc-hp:has-text("7/10")');
+  await G.selectOption('#vcard [data-cond]', 'Prone'); await G.waitForSelector('#vcard [data-rmcond=Prone]'); assert.deepEqual((await foe('Cutthroat')).conditions, ['Prone']);
+  await G.click('.fc-d summary'); await G.click('#vcard [data-use="0"]'); await G.waitForSelector('#vcard .fc-abil:has-text("1/1 used")'); assert.deepEqual((await foe('Cutthroat')).uses, { 0: 1 });
+  // Two quick hits: the echo of the first does not bring its hit points back.
+  for (const n of ['2', '1']) { await G.fill('#vcard [data-amt]', n); await G.click('#vcard [data-hit]'); await G.waitForFunction(() => document.querySelector('#vcard [data-amt]').value === ''); }
+  await G.waitForTimeout(1500); assert.match(await G.textContent('#vcard .fc-hp'), /^4\/10/);
+  // A half-typed amount survives a change made elsewhere.
+  await G.fill('#vcard [data-amt]', '12'); await G.waitForTimeout(700); ok(await gm.sb.from('combatants').update({ hp: 9 }).eq('id', (await foe('Cutthroat')).id)); await G.waitForSelector('#vcard .fc-hp:has-text("9/10")');
+  assert.equal(await G.inputValue('#vcard [data-amt]'), '12'); await G.fill('#vcard [data-amt]', '');
+});
+await step('dice in a stat block roll, and never give a hidden creature or its real name away', async () => {
+  const lastRoll = async () => ok(await gm.sb.from('dice_rolls').select('*').eq('campaign_id', cid).order('created_at', { ascending: false }).limit(1))[0];
+  await G.click('#vcard [data-roll="1d20+4"]'); await G.waitForSelector('#vcard [data-last] b'); let r = await lastRoll();
+  assert.deepEqual([r.expression, r.visibility, r.as_name, r.label], ['1d20+4', 'public', 'Sailor', '']);
+  await G.click('.vtok[aria-label="Spy"]'); await card('Spy'); assert.equal(await G.locator('#tf').count(), 0);
+  await G.click('#vcard [data-roll="1d20+5"]'); await G.waitForSelector('#vcard [data-last] b'); r = await lastRoll(); assert.deepEqual([r.expression, r.visibility, r.label], ['1d20+5', 'gm', 'Dagger']);
+});
+await step('revealing a creature shows its token and keeps the turn; hiding does the opposite', async () => {
+  await G.click('#vcard [data-hide]'); await T.waitForSelector('.vtok[aria-label="Spy"]', { state: 'attached' }); await G.waitForSelector('.fs-c.cur:has-text("Cutthroat")'); await G.waitForSelector('.fs-c:has-text("Spy")');
+  await G.click('#vcard [data-hide]'); await tokGone(T, 'Spy'); await G.waitForSelector('.fs-hid:has-text("1 hidden")'); await bar(T, "Sailor's turn");
+  await G.click('#vcard [data-back]'); await card('Cutthroat'); await G.screenshot({ path: `${SHOTS}/play-fight.png` });
+});
+await step('a token outside the fight still opens its settings', async () => {
+  const o = ok(await gm.sb.from('vtt_tokens').insert({ board_id: board.id, campaign_id: cid, label: 'Barrel', kind: 'marker', x: 0.3, y: 0.7 }).select().single());
+  await G.click('.vtok[aria-label="Barrel"]'); await G.waitForSelector('#tf'); await G.click('#tcancel'); ok(await gm.sb.from('vtt_tokens').delete().eq('id', o.id));
+});
+await step('initiative and removal in the Fight list, and the end of the fight, reach everyone', async () => {
+  await tab(G, 'enc'); await G.fill('.fd-list li:has-text("Cutthroat") [data-ini]', '18'); await G.keyboard.press('Enter'); await G.waitForSelector('.fs-c:first-child:has-text("Cutthroat")'); await bar(T, "Sailor's turn");
+  await G.click('.fd-list li:has-text("Spy") [data-rm]'); await G.click('#dlg button[value=yes]'); await G.waitForFunction(() => !document.querySelector('.fs-hid'));
+  await G.click('[data-end]'); await G.click('#dlg button[value=yes]'); await G.waitForFunction(() => document.querySelector('#vfight').hidden && document.querySelector('#vcard').hidden); await T.waitForFunction(() => document.querySelector('#vturn').hidden);
+  assert.equal(await G.locator('.vtok.lit').count(), 0); ok(await gm.sb.from('vtt_tokens').delete().eq('board_id', board.id)); await go(G, 'home'); await go(G, 'table'); await G.waitForSelector('#vtitle:has-text("Harbor")');
 });
 await step('a live update does not swallow a click or forget a chosen file in the DM\'s panel', async () => {
-  await G.click('[data-tab=tokens]'); await G.waitForSelector('#tparty');
+  await tab(G, 'tokens'); await G.waitForSelector('#tparty');
   const b = await G.locator('#tparty').boundingBox(); await G.mouse.move(b.x + 20, b.y + 10); await G.mouse.down();
   ok(await gm.sb.from('vtt_boards').update({ name: 'Harbor by night' }).eq('id', board.id)); await G.waitForSelector('#vtitle:has-text("Harbor by night")'); await G.waitForTimeout(500);
   await G.mouse.up(); await G.waitForSelector('[data-t]:has-text("Mara")');
-  await G.click('[data-tab=models]'); await G.waitForSelector('#mup'); await G.setInputFiles('#mup input[type=file]', { name: 'Pier.glb', mimeType: '', buffer: Buffer.from('x') });
+  await tab(G, 'models'); await G.waitForSelector('#mup'); await G.setInputFiles('#mup input[type=file]', { name: 'Pier.glb', mimeType: '', buffer: Buffer.from('x') });
   ok(await gm.sb.from('vtt_boards').update({ name: 'Harbor' }).eq('id', board.id)); await G.waitForFunction(() => /^Harbor$/.test(document.querySelector('#vtitle').textContent.trim())); await G.waitForTimeout(600);
   assert.equal(await G.$eval('#mup input[type=file]', i => i.files.length), 1);
 });
@@ -97,7 +147,7 @@ await step('each change at the table reaches players and a second DM window with
   const G2 = await open(gm), all = [T, G, G2], glb = `${cid}/gm/pier-${run}.glb`;
   const model = ok(await gm.sb.from('vtt_models').insert({ campaign_id: cid, name: 'Building - Pier', path: glb, bytes: 10 }).select().single());
   for (const p of [G, G2, T]) { await go(p, 'home'); await go(p, 'table'); await p.waitForSelector('#vtitle:has-text("Harbor")'); }
-  await G2.click('[data-tab=tokens]'); await G.waitForTimeout(3500); // connected, and the after-connection check is done
+  await tab(G2, 'tokens'); await G.waitForTimeout(3500); // connected, and the after-connection check is done
   const quiet = async (label, fn, seen, may = []) => {
     for (const p of all) p.lists.length = 0;
     await fn(); for (const p of all) await seen(p); await G.waitForTimeout(500);
@@ -117,7 +167,7 @@ await step('each change at the table reaches players and a second DM window with
   assert.deepEqual([T.lists, G.lists, G2.lists], [['vtt_models'], [], []]);
   await quiet('move scenery', async () => { ok(await gm.sb.from('vtt_props').update({ x: 0.3 }).eq('id', prop.id)); }, async () => {});
   // Hiding and removing in one DM window reaches everyone, the other DM window too.
-  await G.click('[data-tab=tokens]'); await G.click(`[data-vis="${t.id}"]`); await tok(T, 'Gull', 0); await G2.waitForSelector('.vtok.hid[aria-label="Gull"]');
+  await tab(G, 'tokens'); await G.click(`[data-vis="${t.id}"]`); await tok(T, 'Gull', 0); await G2.waitForSelector('.vtok.hid[aria-label="Gull"]');
   await G.click(`[data-vis="${t.id}"]`); await tok(T, 'Gull');
   await G.click('.vtok[aria-label="Gull"]', { button: 'right' }); await G.click('#vctx button:has-text("Remove token")'); await G.click('#dlg button[value=yes]'); for (const p of all) await tok(p, 'Gull', 0);
   // Two quick fog strokes: neither is lost to the echo of the first.

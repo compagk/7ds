@@ -7,9 +7,13 @@ import { toolsPanel } from './tools.js';
 import { setChrome } from './main.js';
 import { bookSort } from './booksort.js';
 import { turnBar } from './turnbar.js';
+import { fightTable, tokenLabel } from './fight.js';
+import { diceBox } from './dicebox.js';
 
 const COLORS = { pc: '#2b6cb0', npc: '#2f855a', monster: '#9b2c2c', marker: '#b7791f' };
 let st = null; // page state
+// The DM's buttons along the left of the map. Each opens its list in a drawer beside the map; pressing it again closes it.
+const TABS = [['party', '👥', 'Party'], ['enc', '⚔️', 'Fight'], ['boards', '🗺', 'Boards'], ['tokens', '♟', 'Tokens'], ['models', '🧊', 'Models'], ['handouts', '🖼', 'Handouts'], ['notes', '📝', 'Notes']];
 
 export async function tablePage(m) {
   const gm = isGM();
@@ -19,32 +23,34 @@ export async function tablePage(m) {
   st = { m, gm, boards: [], board: null, tokens: [], state: null, editId: null, tool: 'move', rt: null, mapUrl: '', lastSpot: null, zoom: 1, props: [], models: [], selProp: null, view3d: false, t3: null, cursors: new Map(), ...liveState() };
   m.innerHTML = `<div class="vtt ${gm ? 'gm' : 'player'}">
    ${gm ? `<aside class="vtt-side" aria-label="Table controls">
-     <div class="row" style="margin-bottom:6px"><a class="btn small" href="${route('home')}">‹ Leave table</a><span class="spacer"></span><a class="btn small" href="${route('live')}">⚓ Session</a><button class="small" id="vpanelx" aria-label="Close the controls">✕</button></div>
-     <nav class="tabs vtt-tabs" role="tablist">${[['boards', '🗺 Boards'], ['tokens', '♟ Tokens'], ['handouts', '🖼 Handouts'], ['models', '🧊 3D'], ['party', '👥 Party'], ['enc', '⚔️ Fight']].map(([k, l], i) => `<a href="#" data-tab="${k}" class="${i ? '' : 'on'}" role="tab">${l}</a>`).join('')}</nav>
+     <div class="row vtt-sidehead"><h2 id="vpaneltitle"></h2><span class="spacer"></span><button class="small" id="vpanelx" aria-label="Close this list">✕</button></div>
      <div id="vpanel"></div></aside>` : ''}
    <section class="vtt-stage" aria-label="Map">
-     <div class="vtt-bar">${gm ? '<button class="small" id="vpanelbtn" aria-expanded="false" title="Show the boards, tokens, handouts and other controls">🧰 Controls</button>' : ''}<b id="vtitle">The table</b><span id="vlive"></span><span class="spacer"></span>
+     <div class="vtt-bar">${gm ? `<a class="btn small" href="${route('home')}">‹ Leave table</a><a class="btn small" href="${route('live')}">⚓ Session</a>` : ''}<b id="vtitle">The table</b><span id="vlive"></span><span class="spacer"></span>
        ${gm ? `<div class="seg" role="group" aria-label="Tool"><button data-tool="move" class="on" title="Move tokens">✋ Move</button><button data-tool="reveal" title="Drag to reveal part of the map">☀ Reveal</button><button data-tool="cover" title="Drag to hide part of the map again">☁ Hide</button><button data-tool="ping" title="Click to point something out">📍 Ping</button><button data-tool="crop" title="Drag a box: players see only that part of the map">✂️ Crop view</button></div><span class="seg" id="vfogshape" hidden role="group" aria-label="Fog shape"><button data-shape="box" class="on" title="Drag a box">▭ Box</button><button data-shape="brush" title="Paint freely, like an eraser (Reveal) or a brush (Hide)">🖌 Brush</button><label class="vbsize" title="Brush size"><span class="sr">Brush size</span><input type="range" id="vbsize" min="1" max="20" value="4" aria-label="Brush size"></label></span>`
          : `<button class="small" data-tool="ping" title="Click the map to point something out">📍 Ping</button>${!gm ? `<a class="btn small" href="${route('home')}">‹ Leave</a>` : ''}`}
        ${gm ? '<button class="small" id="vrot" hidden title="Turn the map a quarter turn clockwise for everyone (fog, crop and tokens turn with it)">↻ Rotate</button><button class="small" id="vwhole" hidden title="Switch between the cropped part and the whole map">🗺 Whole map</button><button class="small" id="vprev" aria-pressed="false" title="See the map the way players see it">👁 Preview as players</button>' : ''}
        <button class="small" id="v3d" aria-pressed="false" title="Show the table in 3D">🧊 3D</button>
        <button class="small" id="zout" aria-label="Zoom out">−</button><button class="small" id="zin" aria-label="Zoom in">+</button><button class="small" id="vfs" aria-pressed="false" title="Fill the whole screen with the table">⛶ Full screen</button></div>
-     ${gm ? '' : '<div class="turnbar" id="vturn" hidden></div>'}
-     <div class="vtt-scroll" id="vscroll"><div class="vtt-board" id="vboard"></div></div>
-     <div class="vtt-3d" id="v3dwrap" hidden></div>
+     ${gm ? '<div class="fstrip" id="vfight" role="group" aria-label="Turn order" hidden></div>' : '<div class="turnbar" id="vturn" hidden></div>'}
+     <div class="vtt-map">
+       <div class="vtt-scroll" id="vscroll"><div class="vtt-board" id="vboard"></div></div>
+       <div class="vtt-3d" id="v3dwrap" hidden></div>
+       ${gm ? `<nav class="vtt-tabs" aria-label="Table lists">${TABS.map(([k, i, l]) => `<button type="button" data-tab="${k}" aria-expanded="false"><span aria-hidden="true">${i}</span>${l}</button>`).join('')}</nav>
+       <section class="vdice" id="vdice" aria-label="Dice"></section>
+       <section class="fcard" id="vcard" aria-label="Creature" hidden></section>` : ''}
+     </div>
      <div class="vtt-view" id="vview" hidden role="region" aria-label="Handout"></div>
    </section>
-   <section class="vtt-chat vtt-tools" aria-label="${gm ? 'Dice, turn order and notes' : 'Dice, sheet and handouts'}">
-     ${gm ? '' : `<nav class="tabs vtt-rtabs" role="tablist"><a href="#" data-rt="dice" class="on" role="tab">🎲 Dice</a><a href="#" data-rt="sheet" role="tab">🧑 My sheet</a><a href="#" data-rt="hand" role="tab">🖼 Handouts</a></nav>`}
+   ${gm ? '' : `<section class="vtt-chat vtt-tools" aria-label="Dice, sheet and handouts">
+     <nav class="tabs vtt-rtabs" role="tablist"><a href="#" data-rt="dice" class="on" role="tab">🎲 Dice</a><a href="#" data-rt="sheet" role="tab">🧑 My sheet</a><a href="#" data-rt="hand" role="tab">🖼 Handouts</a></nav>
      <div class="vtt-rpane" data-pane="dice"><div id="vtools" class="vtt-toolbox"></div></div>
-     ${gm ? '' : '<div class="vtt-rpane" data-pane="sheet" hidden></div><div class="vtt-rpane vtt-hand" data-pane="hand" hidden></div>'}
-   </section>
+     <div class="vtt-rpane" data-pane="sheet" hidden></div><div class="vtt-rpane vtt-hand" data-pane="hand" hidden></div>
+   </section>`}
   </div>`;
-  // Chat is in the docked bar along the bottom; this column holds play tools.
-  toolsPanel($('#vtools', m), gm ? ['dice', 'turn', 'notes'] : ['dice']);
-  // On narrow screens the DM's controls slide up over the map instead of sitting beside it.
-  const sheet = open => { m.querySelector('.vtt').classList.toggle('panel-open', open); $('#vpanelbtn', m)?.setAttribute('aria-expanded', open); };
-  if (gm) { $('#vpanelbtn', m).onclick = () => sheet(!m.querySelector('.vtt.panel-open')); $('#vpanelx', m).onclick = () => sheet(false); }
+  // Chat is in the docked bar along the bottom. Players have a column of play tools; the DM's dice float over the map.
+  if (gm) { st.dice = diceBox($('#vdice', m)); $('#vpanelx', m).onclick = () => openTab(null); }
+  else toolsPanel($('#vtools', m), ['dice']);
   if (gm) $('#vwhole', m).onclick = () => { st.gmWhole = !st.gmWhole; layout(); };
   if (gm) act($('#vrot', m), rotateBoard);
   $$('[data-tool]', m).forEach(b => b.onclick = () => { st.tool = st.tool === b.dataset.tool && !gm ? 'move' : b.dataset.tool; if (b.dataset.tool === 'crop' && !st.gmWhole) { st.gmWhole = true; layout(); } $$('[data-tool]', m).forEach(x => x.classList.toggle('on', x.dataset.tool === st.tool)); fogBar(); });
@@ -61,11 +67,12 @@ export async function tablePage(m) {
   $('#vfs', m).onclick = () => fullScreen(!document.body.classList.contains('vtt-app'));
   act($('#zin', m), () => { st.zoom = Math.min(4, st.zoom * 1.25); layout(); });
   act($('#zout', m), () => { st.zoom = Math.max(0.4, st.zoom / 1.25); layout(); });
-  if (gm) $$('[data-tab]', m).forEach(a => a.onclick = e => { e.preventDefault(); $$('[data-tab]', m).forEach(x => x.classList.toggle('on', x === a)); panel(a.dataset.tab); });
+  if (gm) $$('[data-tab]', m).forEach(a => a.onclick = () => openTab(current() === a.dataset.tab ? null : a.dataset.tab));
   else $$('[data-rt]', m).forEach(a => a.onclick = e => { e.preventDefault(); rtab(a.dataset.rt); });
   document.removeEventListener('click', openHere); document.addEventListener('click', openHere);
   await reload();
-  if (gm) panel('boards');
+  if (gm && !st.board) openTab('boards'); // nothing to look at yet: start with the list of maps
+  if (gm) startFight().catch(fail);
   connect().catch(fail);
   if (!gm) turnBar($('#vturn', m)).catch(fail);
   if (localStorage.getItem('7ds-vtt-3d') === '1') toggle3d(true);
@@ -277,20 +284,18 @@ async function connect() {
     const who = r.as_name || S.party.find(x => x.user_id === r.roller)?.char_name || S.party.find(x => x.user_id === r.roller)?.display_name || '';
     import('./dice3d.js').then(d => d.showDice(r, { name: who, mine: false })).catch(() => {}); });
   on('characters', () => { if (st.gm && current() === 'party') panel('party'); });
-  on('combatants', () => { if (st.gm && current() === 'enc') panel('enc'); });
-  on('encounters', () => { if (st.gm && current() === 'enc') panel('enc'); });
   // leaving the page closes the channel
   // A phone or laptop that slept may have missed changes.
   const woke = () => { if (document.hidden) my.hiddenAt = Date.now(); else if (st === my && my.hiddenAt && Date.now() - my.hiddenAt > 20000) later('all'); };
   document.addEventListener('visibilitychange', woke);
-  const stop = () => { document.removeEventListener('visibilitychange', woke); clearTimeout(t); fullScreen(false); panStop(); removeEventListener('keydown', panKey); removeEventListener('keyup', panKey); removeEventListener('blur', panStop); st?.ro?.disconnect(); st?.t3?.close(); if (st) st.t3 = null; if (st?.rt) { sb.removeChannel(st.rt); st.rt = null; } removeEventListener('hashchange', stop); removeEventListener('resize', layout); };
+  const stop = () => { document.removeEventListener('visibilitychange', woke); clearTimeout(t); my.fight?.close(); fullScreen(false); panStop(); removeEventListener('keydown', panKey); removeEventListener('keyup', panKey); removeEventListener('blur', panStop); st?.ro?.disconnect(); st?.t3?.close(); if (st) st.t3 = null; if (st?.rt) { sb.removeChannel(st.rt); st.rt = null; } removeEventListener('hashchange', stop); removeEventListener('resize', layout); };
   addEventListener('hashchange', stop);
 }
 // Deleted rows, and rows a player can no longer see, send no change event, so the DM's browser tells
 // the others which lists to load again (none named = everything).
 const sync = (...parts) => st?.rt?.send({ type: 'broadcast', event: 'sync', payload: { parts } });
 const dmView = () => st.gm && !st.preview;
-const current = () => $('.vtt-tabs .on', st.m)?.dataset.tab || 'boards';
+const current = () => $('.vtt-tabs .on', st.m)?.dataset.tab || ''; // '' = the drawer is closed
 
 // ------------------------------------------------------------------ drawing
 function drawTitle() {
@@ -350,8 +355,8 @@ async function rotateBoard() {
 function mapSize() {
   const img = $('#vmap', st.m);
   const [nw, nh] = turned(img?.naturalWidth || 1600, img?.naturalHeight || 1000, st.board?.rotation), c = viewCrop();
-  const box = $('#vscroll', st.m).getBoundingClientRect();
-  const fit = Math.min((box.width - 16) / (nw * c.w), (box.height - 16) / (nh * c.h)) || 1;
+  const sc = $('#vscroll', st.m), box = sc.getBoundingClientRect(), pad = getComputedStyle(sc); // (the DM's buttons keep some room on the left)
+  const fit = Math.min((box.width - parseFloat(pad.paddingLeft) - parseFloat(pad.paddingRight)) / (nw * c.w), (box.height - 16) / (nh * c.h)) || 1;
   return { w: Math.max(200, nw * fit * st.zoom), h: Math.max(120, nh * fit * st.zoom) };
 }
 
@@ -429,6 +434,9 @@ function drawTokens() {
     const glow = litColor(t);
     return `<button class="vtok ${t.hidden ? 'hid' : ''} ${mine ? 'mine' : ''} ${glow ? 'lit' : ''}" data-tok="${t.id}" style="${glow ? `--c:${glow};` : ''}left:${t.x * w - d / 2}px;top:${t.y * h - d / 2}px;width:${d}px;height:${d}px;background:${esc(t.color)};font-size:${Math.max(9, Math.min(16, d / 3))}px" title="${esc(t.label)}${t.hidden ? ' (hidden from players)' : ''}" aria-label="${esc(t.label)}">${esc(initials(t.label))}<span>${esc(t.label)}</span></button>`; }).join('');
   st.t3?.update('pieces');
+  if (!st.fight) return;
+  const key = st.tokens.map(t => [t.id, t.label, t.hidden, t.member_user]).join(); if (key === st.tokKey) return;
+  st.tokKey = key; st.fight.redraw(); fightLit(); // the turn order offers to show hidden foes, so it follows the tokens
 }
 // (drawTokens ends by refreshing the 3D pieces too)
 const initials = n => String(n).split(/\s+/).map(x => x[0]).join('').slice(0, 3).toUpperCase();
@@ -475,6 +483,7 @@ function activeCursors() {
   return [...st.cursors.values()].filter(c => st.board && c.b === st.board.id);
 }
 function litColor(t) {
+  if (t.id === st.actingTok) return '#ffc83d'; // whose turn it is (DM's view)
   if (!t.member_user || !st.cursors) return '';
   for (const c of st.cursors.values()) if (c.u === t.member_user && st.board && c.b === st.board.id) return c.color;
   return '';
@@ -540,7 +549,7 @@ function wireBoard() {
         const q2 = snap({ ...pos(ev), size: t.size }); t.x = q2.x; t.y = q2.y; st.drag.moved = true; drawTokens(); // (tokens hop from square to square)
         if (Date.now() - st.drag.sent > 120) { st.drag.sent = Date.now(); st.rt?.send({ type: 'broadcast', event: 'drag', payload: { id: t.id, x: t.x, y: t.y } }); } };
       board.onpointerup = async () => { board.onpointermove = st.gm ? brushCursor : null; board.onpointerup = null; const moved = st.drag.moved; st.drag = null;
-        if (!moved) { if (st.gm) tokenDialog(t); return; }
+        if (!moved) { if (st.gm) tapToken(t); return; }
         await saveMove(t); };
       return;
     }
@@ -694,7 +703,7 @@ function ctx3d() {
       if (Date.now() - st.drag.sent > 120) { st.drag.sent = Date.now(); st.rt?.send({ type: 'broadcast', event: 'drag', payload: { id: t.id, x, y } }); }
     },
     dropToken(t) { st.drag = null; saveMove(t); },
-    clickToken(t) { st.drag = null; if (st.gm && !st.preview) tokenDialog(t); },
+    clickToken(t) { st.drag = null; if (st.gm && !st.preview) tapToken(t); },
     selectProp(id) {
       st.selProp = id; st.t3?.update('pieces');
       if (!st.gm) return;
@@ -741,7 +750,7 @@ async function toggle3d(on) {
   if (on && !in3d(st.tool)) { st.tool = 'move'; $$('[data-tool]', m).forEach(x => x.classList.toggle('on', x.dataset.tool === 'move')); fogBar(); }
   if (on) {
     wrap.style.top = sc.offsetTop + 'px'; wrap.hidden = false; sc.style.visibility = 'hidden';
-    try { const { open3d } = await import('./table3d.js'); if (!st.view3d) return; st.t3?.close(); st.t3 = await open3d(wrap, ctx3d()); wrap.__t3 = st.t3; await st.t3.update(); drawCursors(); }
+    try { const { open3d } = await import('./table3d.js'); if (!st.view3d) return; st.t3?.close(); st.t3 = await open3d(wrap, ctx3d()); wrap.__t3 = st.t3; await st.t3.update(); drawCursors(); litKey = ''; litChanged(); }
     catch (x) { fail(new Error('The 3D view could not start on this device: ' + x.message)); toggle3d(false); }
   } else { st.t3?.close(); st.t3 = null; wrap.hidden = true; sc.style.visibility = ''; }
 }
@@ -1105,11 +1114,19 @@ for (const k of ['pointerup', 'pointercancel']) addEventListener(k, () => setTim
 function livePanel() {
   clearTimeout(waiting);
   const el = st?.gm && $('#vpanel', st.m); if (!el?.isConnected) return;
-  if (pressing || [...el.querySelectorAll('input[type=file]')].some(i => i.files.length)) { waiting = setTimeout(livePanel, 300); return; }
+  if (pressing || (current() === 'enc' && el.contains(document.activeElement) && document.activeElement.matches('input')) || [...el.querySelectorAll('input[type=file]')].some(i => i.files.length)) { waiting = setTimeout(livePanel, 300); return; }
   panel(current());
 }
+// Opens one of the DM's lists in the drawer beside the map (null closes it).
+function openTab(tab) {
+  const m = st.m, t = TABS.find(x => x[0] === tab);
+  $$('.vtt-tabs [data-tab]', m).forEach(b => { const on = b.dataset.tab === tab; b.classList.toggle('on', on); b.setAttribute('aria-expanded', on); });
+  m.querySelector('.vtt').classList.toggle('panel-open', !!t);
+  $('#vpaneltitle', m).textContent = t ? `${t[1]} ${t[2]}` : '';
+  $('#vpanel', m).innerHTML = ''; if (t) panel(tab);
+}
 async function panel(tab) {
-  const el = $('#vpanel', st.m); if (!el) return;
+  const el = $('#vpanel', st.m); if (!el || !tab) return;
   try {
     if (tab === 'boards') return boardsPanel(el);
     if (tab === 'tokens') return tokensPanel(el);
@@ -1117,6 +1134,7 @@ async function panel(tab) {
     if (tab === 'models') return modelsPanel(el);
     if (tab === 'party') return partyPanel(el);
     if (tab === 'enc') return encPanel(el);
+    if (tab === 'notes' && !$('.vtt-toolbox', el)) { const box = Object.assign(document.createElement('div'), { className: 'vtt-toolbox' }); el.replaceChildren(box); return toolsPanel(box, ['notes']); } // (never redrawn while open: it is being typed in)
   } catch (x) { fail(x); }
 }
 
@@ -1442,24 +1460,39 @@ async function handoutsPanel(el) {
 }
 
 async function partyPanel(el) {
-  const { drawMini } = await import('./live.js');
-  await drawMini(el);
+  const { drawMini } = await import('./live.js'), box = document.createElement('div');
+  await drawMini(box);
+  if (current() === 'party') el.replaceChildren(box);
 }
 
+// ------------------------------------------------------------------ the fight (DM)
 async function encPanel(el) {
-  const { drawEnc } = await import('./live.js');
-  const box = document.createElement('div'); el.innerHTML = ''; el.append(box);
-  await drawEnc(box);
-  const active = (await q(sb.from('encounters').select('id,name').eq('campaign_id', S.camp.id).eq('status', 'active').limit(1)))[0];
-  if (active && st.board) {
-    const b = Object.assign(document.createElement('button'), { className: 'small', textContent: '♟ Put this fight\'s foes on the board' });
-    b.style.marginTop = '8px'; el.append(b);
-    act(b, async () => {
-      const cs = await q(sb.from('combatants').select('name,public_name,kind,hidden').eq('encounter_id', active.id));
-      const have = new Set(st.tokens.map(t => t.label));
-      const rows = cs.filter(c => c.kind !== 'pc' && !have.has((c.public_name || c.name).slice(0, 60))).map((c, i) => ({ board_id: st.board.id, campaign_id: S.camp.id, label: (c.public_name || c.name).slice(0, 60), kind: c.kind === 'ally' ? 'npc' : (c.kind === 'npc' ? 'npc' : 'monster'), color: c.kind === 'ally' ? COLORS.npc : COLORS.monster, x: Math.min(0.95, 0.1 + (i % 12) * 0.07), y: 0.1 + Math.floor(i / 12) * 0.07, size: 1, hidden: true, member_user: null }));
-      if (!rows.length) { toast('Those foes are already on the board.'); return; }
-      await q(sb.from('vtt_tokens').insert(rows, { defaultToNull: false })); toast(`Added ${rows.length} tokens, hidden until you show them.`); await reload(['tokens']);
-    });
-  }
+  const box = document.createElement('div'); el.replaceChildren(box);
+  if (!st.fight) { box.innerHTML = '<div class="loading"></div>'; return; } // drawn again once it has loaded
+  await st.fight.drawer(box);
+}
+// Whose turn it is glows on the map.
+function fightLit() { st.actingTok = st.fight?.actingToken() || null; litChanged(); }
+// Tapping someone who is in the fight shows them in the card; any other token opens its settings (always in the right-click menu too).
+function tapToken(t) { if (!st.fight?.tap(t.id)) tokenDialog(t); }
+async function startFight() {
+  const my = st;
+  const fight = await fightTable({ strip: $('#vfight', my.m), card: $('#vcard', my.m), api: {
+    tokens: () => my.board ? my.tokens : [],
+    canPlace: () => !!my.board,
+    changed: () => { if (st === my && my.fight) fightLit(); },
+    panel: () => { if (st === my && current() === 'enc') livePanel(); },
+    roll: (...a) => my.dice.roll(...a),
+    async setHidden(tokens, hidden) {
+      await q(sb.from('vtt_tokens').update({ hidden }).in('id', tokens.map(t => t.id))); if (st !== my) return;
+      sync('tokens'); await reload(['tokens']); if (current() === 'tokens') livePanel();
+    },
+    async place(cs) {
+      const rows = cs.map((c, i) => ({ board_id: my.board.id, campaign_id: S.camp.id, label: tokenLabel(c), kind: c.kind === 'monster' ? 'monster' : 'npc', color: c.kind === 'ally' ? COLORS.npc : COLORS.monster, x: Math.min(0.95, 0.1 + (i % 12) * 0.07), y: 0.1 + Math.floor(i / 12) * 0.07, size: 1, hidden: true, member_user: null }));
+      await q(sb.from('vtt_tokens').insert(rows, { defaultToNull: false })); if (st !== my) return;
+      await reload(['tokens']); if (current() === 'tokens') livePanel();
+    },
+  } });
+  if (st !== my || !my.m.isConnected) { fight.close(); return; }
+  my.fight = fight; fight.redraw(); fightLit(); if (current() === 'enc') panel('enc');
 }
