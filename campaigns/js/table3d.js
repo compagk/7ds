@@ -98,26 +98,22 @@ export async function open3d(wrap, ctx) {
     drawFog(); syncPieces(); redraw();
   }
 
+  function shadowsForFog() { const on = !noShadow(); for (const o of propObjs.values()) o.traverse(c => { if (c.userData.fogHide) c.castShadow = on; }); }
   function drawFog() {
-    const src = ctx.fogCanvas(); if (!src || !src.width) { fog.visible = false; redraw(); return; }
+    const src = ctx.fogCanvas(); if (!src || !src.width) { fog.visible = false; fogU.uFogOn.value = 0; shadowsForFog(); redraw(); return; }
     fog.visible = true;
     const w = Math.max(1, Math.round(src.width * crop.w)), h = Math.max(1, Math.round(src.height * crop.h));
     // A texture can't change size once uploaded, so a new size gets a new texture.
     if (!fogTex || fogCv.width !== w || fogCv.height !== h) {
       fogTex?.dispose(); fogCv = Object.assign(document.createElement('canvas'), { width: w, height: h });
       fogTex = new T.CanvasTexture(fogCv); fogTex.colorSpace = T.SRGBColorSpace; fog.material.map = fogTex; fog.material.needsUpdate = true;
+      fogU.uFogTex.value = fogTex;
     }
+    fogU.uFogOn.value = 1; fogU.uFogWD.value.set(W, D); shadowsForFog();
     const g = fogCv.getContext('2d'); g.clearRect(0, 0, w, h);
     g.drawImage(src, crop.x * src.width, crop.y * src.height, crop.w * src.width, crop.h * src.height, 0, 0, w, h);
     fogTex.needsUpdate = true; redraw();
   }
-  // Is this spot covered by solid fog for a player?
-  function fogged(x, y) {
-    if (ctx.dmView()) return false;
-    const src = ctx.fogCanvas(); if (!src?.width) return false;
-    try { return src.getContext('2d').getImageData(Math.floor(x * (src.width - 1)), Math.floor(y * (src.height - 1)), 1, 1).data[3] > 200; } catch { return false; }
-  }
-
   // ---------------------------------------------------------------- models
   function loadModel(id) {
     const m = ctx.models().find(x => x.id === id); if (!m) return null;
@@ -132,22 +128,37 @@ export async function open3d(wrap, ctx) {
   // The board's grid, drawn on the tops of scenery (decks, roofs, floors, treetops) so
   // squares can be counted up there too. Lines are in world space, lined up with the map's grid.
   const gridU = { uGridOn: { value: 0 }, uGridS: { value: 4 }, uGridO: { value: new T.Vector2() } };
+  // Fog of war on scenery: each model reads the fog picture where it stands, so a big model (a ship,
+  // a building) appears piece by piece as the fog over it clears. "hide" pieces are left out where
+  // players' fog is solid; "shape" pieces stay as a dark outline in the fog. The DM sees everything,
+  // shaded where players can't see.
+  const fogU = { uFogOn: { value: 0 }, uFogTex: { value: new T.CanvasTexture(Object.assign(document.createElement('canvas'), { width: 1, height: 1 })) }, uFogWD: { value: new T.Vector2(1, 1) } };
+  const FOG_VS = ['varying vec3 vGW;\nvarying vec3 vGN;\n', '#include <worldpos_vertex>\nvGW = (modelMatrix * vec4(transformed, 1.0)).xyz;\nvGN = normalize(mat3(modelMatrix) * objectNormal);'];
+  const fogAt = 'float fogA() { if (uFogOn < 0.5) return 0.0; vec2 fu = vec2(vGW.x / uFogWD.x + 0.5, 0.5 - vGW.z / uFogWD.y); if (fu.x < 0.0 || fu.x > 1.0 || fu.y < 0.0 || fu.y > 1.0) return 0.0; return texture2D(uFogTex, fu).a; }\n';
+  const FOG_FS = 'uniform float uFogOn;\nuniform sampler2D uFogTex;\nuniform vec2 uFogWD;\n';
+  // A piece that is hidden in fog casts no shadow for players while the board has fog, so its
+  // shadow can't give it away.
+  const noShadow = () => fogU.uFogOn.value > 0.5 && !ctx.dmView();
   const gridded = new WeakMap();
-  function withGrid(mt) {
+  function patched(mt, grid, mode) {
     if (!mt || !mt.isMeshStandardMaterial) return mt;
-    let g = gridded.get(mt); if (g) return g;
-    g = mt.clone();
+    const key = (grid ? 'g' : '') + mode;
+    let cache = gridded.get(mt); if (!cache) gridded.set(mt, cache = {});
+    if (cache[key]) return cache[key];
+    const g = mt.clone();
     g.onBeforeCompile = sh => {
-      Object.assign(sh.uniforms, gridU);
-      sh.vertexShader = 'varying vec3 vGW;\nvarying vec3 vGN;\n' + sh.vertexShader.replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\nvGW = (modelMatrix * vec4(transformed, 1.0)).xyz;\nvGN = normalize(mat3(modelMatrix) * objectNormal);');
-      sh.fragmentShader = 'uniform float uGridOn;\nuniform float uGridS;\nuniform vec2 uGridO;\nvarying vec3 vGW;\nvarying vec3 vGN;\n' + sh.fragmentShader.replace('#include <dithering_fragment>', `#include <dithering_fragment>
-        if (uGridOn > 0.5 && normalize(vGN).y > 0.6) {
+      Object.assign(sh.uniforms, gridU, fogU);
+      sh.vertexShader = FOG_VS[0] + sh.vertexShader.replace('#include <worldpos_vertex>', FOG_VS[1]);
+      sh.fragmentShader = 'uniform float uGridOn;\nuniform float uGridS;\nuniform vec2 uGridO;\n' + FOG_FS + 'varying vec3 vGW;\nvarying vec3 vGN;\n' + fogAt + sh.fragmentShader.replace('#include <dithering_fragment>', `#include <dithering_fragment>
+        ${grid ? `if (uGridOn > 0.5 && normalize(vGN).y > 0.6) {
           vec2 gc = (vGW.xz - uGridO) / uGridS, gd = abs(fract(gc - 0.5) - 0.5) / max(1.5 * fwidth(gc), vec2(1e-4));
           gl_FragColor.rgb *= 1.0 - 0.72 * (1.0 - min(min(gd.x, gd.y), 1.0));
-        }`);
+        }` : ''}
+        float fa = fogA();
+        ${mode === 'hide' ? 'if (fa > 0.9) discard;\n        gl_FragColor.rgb = mix(gl_FragColor.rgb, vec3(0.043, 0.086, 0.125), fa * 0.6);' : 'gl_FragColor.rgb = mix(gl_FragColor.rgb, vec3(0.06, 0.11, 0.16), fa * 0.72);'}`);
     };
-    g.customProgramCacheKey = () => 'grid-top';
-    gridded.set(mt, g); return g;
+    g.customProgramCacheKey = () => 'piece-' + key;
+    return (cache[key] = g);
   }
   // A copy of a model, scaled so its footprint is `across` world units wide, standing on y = 0.
   async function placeModel(id, across, see) {
@@ -205,7 +216,7 @@ export async function open3d(wrap, ctx) {
     const props = ctx.props(), seenP = new Set();
     for (const p of props) {
       seenP.add(p.id);
-      const link = ctx.linkLabel?.(p) || '', sig = [p.model_id, p.size, p.hidden, p.grid !== false, link, cellW].join('|');
+      const link = ctx.linkLabel?.(p) || '', sig = [p.model_id, p.size, p.hidden, p.grid !== false, p.fog_mode, link, cellW].join('|');
       let o = propObjs.get(p.id);
       if (!o || o.userData.sig !== sig) {
         if (o) propsG.remove(o);
@@ -215,13 +226,13 @@ export async function open3d(wrap, ctx) {
         const pad = new T.Mesh(new T.CylinderGeometry(across / 2, across / 2, 0.08, 40), new T.MeshBasicMaterial({ color: 0xe0b24f, transparent: true, opacity: 0, depthWrite: false }));
         pad.position.y = 0.06; pad.userData.pad = true; o.add(pad);
         if (link) { const tg = label('🚪 ' + link, '#ffe7a6'); tg.position.y = across * 0.9 + cellW; tg.scale.set(cellW * 4, cellW, 1); tg.userData.linkTag = true; o.add(tg); }
+        const mode = p.fog_mode === 'shape' ? 'shape' : 'hide', grid = p.grid !== false, fix = mt => patched(mt, grid, mode);
         placeModel(p.model_id, across, p.hidden ? 0.45 : 1).then(m => { if (m && propObjs.get(p.id) === o) { m.userData.body = true;
-          if (p.grid !== false) m.traverse(c => { if (c.isMesh) c.material = Array.isArray(c.material) ? c.material.map(withGrid) : withGrid(c.material); }); o.add(m); if (o.userData.solid) syncPieces(); redraw(); } });
+          m.traverse(c => { if (c.isMesh) { c.material = Array.isArray(c.material) ? c.material.map(fix) : fix(c.material); if (mode === 'hide') { c.userData.fogHide = true; c.castShadow = !noShadow(); } } }); o.add(m); if (o.userData.solid) syncPieces(); redraw(); } });
       }
       const [x, z] = toWorld(p.x, p.y);
       o.position.set(x, p.lift * cellW, z); o.rotation.y = -p.turn * Math.PI / 180; o.userData.solid = !!p.solid;
       const pad = o.children.find(c => c.userData.pad); if (pad) pad.material.opacity = sel === p.id ? 0.45 : 0;
-      o.visible = !fogged(p.x, p.y);
     }
     for (const [id, o] of propObjs) if (!seenP.has(id)) { propsG.remove(o); propObjs.delete(id); }
     // Scenery moved above, so set token heights again now that it is in place.
@@ -258,8 +269,44 @@ export async function open3d(wrap, ctx) {
   const pointer = e => { const r = renderer.domElement.getBoundingClientRect(); v2.set((e.clientX - r.left) / r.width * 2 - 1, -(e.clientY - r.top) / r.height * 2 + 1); ray.setFromCamera(v2, camera); };
   const owner = o => { while (o && !o.userData?.kind) o = o.parent; return o; };
   let drag = null;
+  // The DM's Reveal / Hide tools paint fog where the pointer meets the board or a piece of scenery
+  // (the deck of a ship, not the ground under it).
+  const bodies = () => { const out = []; for (const o of propObjs.values()) if (o.visible) for (const c of o.children) if (c.userData.body) out.push(c); return out; };
+  function surfaceAt(e) {
+    pointer(e);
+    const top = ray.intersectObjects(bodies(), true)[0];
+    if (top) hit.copy(top.point); else if (!ray.ray.intersectPlane(plane, hit)) return null;
+    if (Math.abs(hit.x) > W / 2 + 1e-6 || Math.abs(hit.z) > D / 2 + 1e-6) return null;
+    const [x, y] = toMap(hit.x, hit.z); return { x, y };
+  }
+  let painting = null;
+  renderer.domElement.addEventListener('pointerdown', e => {
+    if (e.button !== 0 || e.ctrlKey || !ctx.fogTool?.() || !ground.visible) return;
+    const at = surfaceAt(e); if (!at) return;
+    controls.enabled = false; renderer.domElement.setPointerCapture(e.pointerId);
+    painting = true; ctx.fogStart(at); e.stopPropagation(); e.preventDefault();
+  }, { capture: true });
+  renderer.domElement.addEventListener('pointermove', e => {
+    if (ctx.fogTool?.() === 'brush') { const at = surfaceAt(e); brushRing(at); }
+    if (!painting) return; const at = surfaceAt(e); if (at) ctx.fogMove(at);
+  });
+  const paintEnd = () => { if (!painting) return; painting = null; controls.enabled = true; ctx.fogEnd(); };
+  renderer.domElement.addEventListener('pointerup', paintEnd); renderer.domElement.addEventListener('pointercancel', paintEnd);
+  renderer.domElement.addEventListener('pointerleave', () => brushRing(null));
+  // The brush's outline on the board, sized like the 2D one.
+  const ringPts = []; for (let i = 0; i < 64; i++) { const a = i / 64 * Math.PI * 2, b = (i + 1) / 64 * Math.PI * 2; ringPts.push(Math.cos(a), 0, Math.sin(a), Math.cos(b), 0, Math.sin(b)); }
+  const ringGeo = new T.BufferGeometry(); ringGeo.setAttribute('position', new T.Float32BufferAttribute(ringPts, 3));
+  const ring = new T.LineSegments(ringGeo, new T.LineBasicMaterial({ color: 0xffe7a6, transparent: true, opacity: 0.95, depthTest: false }));
+  ring.renderOrder = 5; ring.visible = false; scene.add(ring);
+  function brushRing(at) {
+    const r = at && ctx.fogTool?.() === 'brush' ? ctx.brushRadius() : 0;
+    if (!r) { if (ring.visible) { ring.visible = false; redraw(); } return; }
+    const [x, z] = toWorld(at.x, at.y), k = r * Math.sqrt(W * D / (crop.w * crop.h));
+    ring.position.set(x, hit.y + 0.08, z); ring.scale.setScalar(Math.max(0.05, k)); ring.visible = true; redraw();
+  }
   renderer.domElement.addEventListener('pointerdown', e => {
     if (e.button !== 0 || e.ctrlKey) return;
+    if (painting) return;
     pointer(e);
     const hits = ray.intersectObjects(ctx.canEditProps() ? [tokensG, propsG] : [tokensG], true).filter(h => owner(h.object)?.visible);
     const o = hits.length && owner(hits[0].object); if (!o) { if (ctx.canEditProps()) ctx.selectProp(null); return; }

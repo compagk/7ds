@@ -542,6 +542,26 @@ function ctx3d() {
     linkLabel: p => (st.gm && !st.preview && p.link_board && st.boards.find(b => b.id === p.link_board)?.name) || '',
     followLink(id) { const p = st.props.find(x => x.id === id); if (st.gm && !st.preview && p?.link_board) goToBoard(p.link_board).catch(fail); },
     snapProp: (p, x, y) => snapProp(p, x, y),
+    // Reveal and Hide work in 3D too: the same box or brush, painted where the pointer meets the table.
+    fogTool: () => st.gm && !st.preview && st.board?.fog && (st.tool === 'reveal' || st.tool === 'cover') ? st.fogShape : null,
+    brushRadius: () => brushR(),
+    fogStart(at) {
+      const r4 = v => Math.round(v * 1e4) / 1e4, c = st.tool === 'cover' ? { c: true } : {};
+      st.paint = { a: at, brush: st.fogShape === 'brush', last: at };
+      st.stroke = st.paint.brush ? { p: [r4(at.x), r4(at.y)], r: r4(brushR()), ...c } : { x: at.x, y: at.y, w: 0, h: 0, ...c };
+      drawFog();
+    },
+    fogMove(at) {
+      const P = st.paint; if (!P) return; const r4 = v => Math.round(v * 1e4) / 1e4;
+      if (P.brush) { const { w, h } = mapSize(); if (Math.hypot((at.x - P.last.x) * w, (at.y - P.last.y) * h) < Math.max(2, brushR() * Math.sqrt(w * h) / 3)) return; P.last = at; st.stroke.p.push(r4(at.x), r4(at.y)); }
+      else Object.assign(st.stroke, { x: Math.min(P.a.x, at.x), y: Math.min(P.a.y, at.y), w: Math.abs(P.a.x - at.x), h: Math.abs(P.a.y - at.y) });
+      drawFog();
+    },
+    fogEnd() {
+      const P = st.paint, sk = st.stroke; st.paint = null; st.stroke = null; if (!P || !sk) return;
+      if (!P.brush && (sk.w < 0.005 || sk.h < 0.005)) { drawFog(); return; }
+      saveFog(sk);
+    },
     async dropProp(p) { try { await q(sb.from('vtt_props').update({ x: p.x, y: p.y }).eq('id', p.id)); } catch (x) { fail(x); reload(); } },
   };
 }
@@ -551,9 +571,11 @@ async function toggle3d(on) {
   const m = st.m, btn = $('#v3d', m), wrap = $('#v3dwrap', m), sc = $('#vscroll', m);
   btn.setAttribute('aria-pressed', on); btn.classList.toggle('primary', on); btn.textContent = on ? '🗺 2D' : '🧊 3D';
   btn.title = on ? 'Back to the flat map' : 'Show the table in 3D';
-  // Fog drawing, cropping and pings work on the flat map.
-  $$('[data-tool]', m).forEach(b => { if (b.dataset.tool !== 'move') b.disabled = on; });
-  if (on && st.tool !== 'move') { st.tool = 'move'; $$('[data-tool]', m).forEach(x => x.classList.toggle('on', x.dataset.tool === 'move')); fogBar(); }
+  // Fog (Reveal / Hide, box or brush) works in both views; cropping and the ping tool use the flat map
+  // (in 3D, ping from the right-click menu).
+  const in3d = t => t === 'move' || t === 'reveal' || t === 'cover';
+  $$('[data-tool]', m).forEach(b => { if (!in3d(b.dataset.tool)) b.disabled = on; });
+  if (on && !in3d(st.tool)) { st.tool = 'move'; $$('[data-tool]', m).forEach(x => x.classList.toggle('on', x.dataset.tool === 'move')); fogBar(); }
   if (on) {
     wrap.style.top = sc.offsetTop + 'px'; wrap.hidden = false; sc.style.visibility = 'hidden';
     try { const { open3d } = await import('./table3d.js'); if (!st.view3d) return; st.t3?.close(); st.t3 = await open3d(wrap, ctx3d()); wrap.__t3 = st.t3; await st.t3.update(); drawCursors(); }
@@ -622,6 +644,7 @@ function mapMenu(cx, cy, target) {
       if (to) items.push({ label: '✖ Remove the link', run: () => save({ link_board: null }) });
       items.push('-', { label: '✏️ Edit size, turn and height…', run: () => ctx3d().selectProp(p.id) },
         { label: p.locked ? '🔓 Unlock' : '🔒 Lock in place', run: () => save({ locked: !p.locked }) });
+      if ('fog_mode' in p && st.board?.fog) items.push({ label: p.fog_mode === 'shape' ? '☁ Shape shows under fog (make it invisible)' : '☁ Show its shape under fog', run: () => save({ fog_mode: p.fog_mode === 'shape' ? 'hide' : 'shape' }) });
       if (!p.locked && st.board?.grid) items.push({ label: p.snap ? '🧲 Snap to grid: on (turn off)' : '🧲 Snap to grid', run: () => save(p.snap ? { snap: false } : { snap: true, ...snapProp({ ...p, snap: true }) }) });
       if (!p.locked) items.push({ label: '↻ Turn 45°', keep: true, run: () => save({ turn: (Math.round(p.turn) + 45) % 360 }) },
         { label: '➕ Bigger', keep: true, run: () => { const size = Math.min(200, Math.round(p.size * 1.25 * 10) / 10); return save({ size, ...snapProp({ ...p, size }) }); } },
@@ -630,7 +653,7 @@ function mapMenu(cx, cy, target) {
         { label: p.grid !== false ? '▦ Hide the grid on top' : '▦ Show the grid on top', run: () => save({ grid: p.grid === false }) },
         { label: p.hidden ? '👁 Show to players' : '🙈 Hide from players', run: () => save({ hidden: !p.hidden }) },
         { label: '⧉ Copy', run: async () => {
-          const row = { board_id: p.board_id, campaign_id: p.campaign_id, model_id: p.model_id, size: p.size, turn: p.turn, lift: p.lift, hidden: p.hidden, grid: p.grid !== false, link_board: p.link_board ?? null, solid: !!p.solid, snap: !!p.snap, x: Math.min(1, p.x + 0.03), y: Math.min(1, p.y + 0.03) };
+          const row = { board_id: p.board_id, campaign_id: p.campaign_id, model_id: p.model_id, size: p.size, turn: p.turn, lift: p.lift, hidden: p.hidden, grid: p.grid !== false, link_board: p.link_board ?? null, solid: !!p.solid, snap: !!p.snap, ...('fog_mode' in p ? { fog_mode: p.fog_mode } : {}), x: Math.min(1, p.x + 0.03), y: Math.min(1, p.y + 0.03) };
           const c = await q(sb.from('vtt_props').insert(row).select().single()); st.selProp = c.id; await reload(); refreshPanel(); } },
         ...(p.locked ? [] : ['-']), ...(p.locked ? [] : [{ label: '🗑 Remove from the board', danger: true, run: async () => { await q(sb.from('vtt_props').delete().eq('id', p.id)); sync(); if (st.selProp === p.id) st.selProp = null; await reload(); refreshPanel(); } }]));
     }
@@ -1175,6 +1198,7 @@ function modelsPanel(el) {
       <label class="fld"><span>Height above the ground (squares)</span><input type="number" id="plift" min="-50" max="200" step="0.5" value="${sel.lift}" ${sel.locked ? 'disabled' : ''}></label>
       <label class="check"><input type="checkbox" id="psolid" ${sel.solid ? 'checked' : ''}> ⛰ Solid (tokens stand on top of it, like a ship's deck)</label>
       <label class="check"><input type="checkbox" id="pgrid" ${sel.grid !== false ? 'checked' : ''}> ▦ Grid on its top (when the board has a grid)</label>
+      ${'fog_mode' in sel ? `<label class="check"><input type="checkbox" id="pfog" ${sel.fog_mode === 'shape' ? 'checked' : ''}> ☁ Players see its shape under fog (otherwise each part stays invisible until you reveal it)</label>` : ''}
       ${st.board.grid ? `<label class="check"><input type="checkbox" id="psnap" ${sel.snap ? 'checked' : ''} ${sel.locked ? 'disabled' : ''}> 🧲 Snap to grid (lines up with the squares when moved)</label>` : ''}
       <label class="fld"><span>🔗 Leads to (double-click it in 3D, or right-click, to go there)</span><select id="plink"><option value="">Nowhere</option>${st.boards.filter(b => b.id !== sel.board_id).map(b => `<option value="${b.id}" ${b.id === sel.link_board ? 'selected' : ''}>${esc(b.name)}</option>`).join('')}</select></label>
       ${sel.link_board && st.boards.some(b => b.id === sel.link_board) ? '<button class="small" id="pgo" style="width:100%">🚪 Go there now</button>' : ''}
@@ -1225,6 +1249,7 @@ function modelsPanel(el) {
   $('#plock', el).onchange = e => save({ locked: e.target.checked }, true);
   $('#psolid', el).onchange = e => save({ solid: e.target.checked });
   $('#pgrid', el).onchange = e => save({ grid: e.target.checked });
+  const pf = $('#pfog', el); if (pf) pf.onchange = e => save({ fog_mode: e.target.checked ? 'shape' : 'hide' });
   $('#plink', el).onchange = e => save({ link_board: e.target.value || null }, true);
   act($('#pgo', el), () => goToBoard(sel.link_board));
   act($('#pdel', el), async () => { await q(sb.from('vtt_props').delete().eq('id', sel.id)); sync(); st.selProp = null; await reload(); modelsPanel(el); });
