@@ -65,10 +65,18 @@ export async function page(m, parts, cid) {
     else await q(sb.from('library_bookmarks').insert({ doc: docId, section: cur.id, title: cur.title }));
     page(m, parts, cid);
   });
-  act($('#orig', body), async () => {
-    const { data, error } = await sb.storage.from('library').createSignedUrl(doc.pdf_path, 3600);
-    if (error) throw error; window.open(data.signedUrl + '#page=' + (sec.pdf_page || sec.page || 1), '_blank', 'noopener');
-  });
+  // Opens in the site's own reader (phones often won't show a PDF themselves). The tab is opened
+  // straight away, while the tap still counts, because phones block tabs opened after a wait.
+  const orig = $('#orig', body);
+  if (orig) orig.onclick = async () => {
+    const w = window.open('about:blank', '_blank'); if (w) w.opener = null;
+    try {
+      const { data, error } = await sb.storage.from('library').createSignedUrl(doc.pdf_path, 3600);
+      if (error) throw error;
+      const url = `../reader/?file=${encodeURIComponent(data.signedUrl)}&title=${encodeURIComponent(doc.title || 'Book')}#page=${sec.pdf_page || sec.page || 1}`;
+      if (w) w.location.href = url; else location.href = url;
+    } catch (x) { w?.close(); fail(x); }
+  };
   body.focus?.();
   scrollTo(0, 0);
 }
