@@ -260,6 +260,7 @@ await step('the DM paints fog away with the brush, then paints it back on', asyn
   if ((await alpha(mara, .8, .8)) < 200) throw new Error('spot not fogged to start with');
   await gm.click('[data-tool=reveal]'); await gm.click('[data-shape=brush]');
   if (!(await gm.locator('#vbsize').isVisible())) throw new Error('no brush size');
+  await gm.waitForTimeout(300); // the brush controls add a row to the bar, and the map shrinks to fit on the next frame
   const b = await gm.locator('#vin').boundingBox();
   await gm.mouse.move(b.x + b.width * .7, b.y + b.height * .8); await gm.mouse.down(); await gm.mouse.move(b.x + b.width * .9, b.y + b.height * .8, { steps: 12 }); await gm.mouse.up();
   await mara.waitForFunction(() => { const c = document.querySelector('#vfog'); return c.getContext('2d').getImageData(Math.floor(c.width * .8), Math.floor(c.height * .8), 1, 1).data[3] === 0; }, null, { timeout: 8000 });

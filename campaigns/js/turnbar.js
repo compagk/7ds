@@ -8,6 +8,7 @@ import { alertsOn, soundOn, chime } from './dock.js';
 export async function turnBar(el) {
   let open = false, seen = null, seq = 0, tell = 0;
   const draw = async () => {
+    if (!S.camp || !el.isConnected) return; // left the table meanwhile
     const n = ++seq;
     const e = (await q(sb.from('encounter_public').select('*').eq('campaign_id', S.camp.id).eq('status', 'active').order('updated_at', { ascending: false }).limit(1)))[0];
     const cs = e ? await q(sb.from('combatant_public').select('*').eq('encounter_id', e.encounter_id).order('ord')) : [];
