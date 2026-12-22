@@ -3,7 +3,7 @@
 // ({ id, k: kind, t: title, w, h, ...reference }); the content is read fresh each time.
 // It is saved per DM and campaign, in the GM-only notes table (subject 'member' / 'screen:<user>'),
 // so it follows the DM to any device and players can never read it.
-import { sb, S, act, q, toast, fail, esc, uid, tell, route } from './core.js';
+import { sb, S, isGM, act, q, toast, fail, esc, uid, tell, route } from './core.js';
 
 const MAX_CARDS = 60, MAX_PAGES = 12;
 const winName = () => '7ds-screen-' + S.camp.id;
@@ -31,6 +31,22 @@ async function otherMonitor() {
     const d = await window.getScreenDetails(), o = d.screens.find(s => s !== d.currentScreen);
     return o ? { left: o.availLeft, top: o.availTop, width: o.availWidth, height: o.availHeight } : null;
   } catch { return null; } // not allowed
+}
+
+// The GM assistant is the site owner's own private Claude page (it opens only for the owner's Claude
+// account), so it is offered only to a platform administrator while running a campaign as DM.
+export const GM_ASSISTANT = 'https://claude.ai/artifact/CFaZQ8va2rrY7Tkjr4FoLc';
+export const hasAssistant = () => isGM() && S.admin;
+// Opens it in a narrow window beside this one, or over its right edge when there is no room beside it.
+// (Claude does not let other sites show its pages inside theirs. It may also hide an open window from
+// this page; then pressing again opens another one.)
+let helper = null;
+export function openAssistant() {
+  if (helper && !helper.closed) { helper.focus(); return; }
+  const width = Math.min(520, screen.availWidth), end = (screen.availLeft || 0) + screen.availWidth;
+  const left = Math.min(screenX + outerWidth, end - width);
+  helper = window.open(GM_ASSISTANT, '7ds-assistant', `popup,width=${width},height=${screen.availHeight},left=${Math.round(left)},top=${screen.availTop || 0}`);
+  if (!helper) toast(`Your browser blocked the new window. <a href="${GM_ASSISTANT}" target="_blank" rel="noopener">Open the GM assistant in a tab</a>`, { err: true, ms: 15000 });
 }
 
 // What a card refers to: two cards with the same key show the same thing.
