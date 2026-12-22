@@ -9,9 +9,11 @@ export const activePlayers = () => S.party.filter(p => p.role === 'player' && p.
 export const hasRewards = enc => !!(enc.rewards && (enc.rewards.xp || enc.rewards.crown || enc.rewards.items));
 export const isDown = c => c.defeated || (c.hp != null && c.hp <= 0);
 
+// The GM's notes on a homebrew creature come along; a fight's stat blocks are for the GM only.
+const foeText = f => [f.text, f.secret && 'GM notes: ' + f.secret].filter(Boolean).join('\n\n');
 export function foeRow(eid, f, n) {
   return { encounter_id: eid, campaign_id: S.camp.id, name: f.name + (n ? ' ' + n : ''), public_name: f.public_name ? f.public_name + (n ? ' ' + n : '') : null, kind: f.kind || 'monster', init_bonus: +f.init || 0, hp: +f.hp || null, hp_max: +f.hp || null, temp: 0,
-    ac: +f.ac || null, conditions: [], hidden: !!f.hidden, statblock: { cr: f.cr ?? null, text: f.text || '', abilities: f.abilities || [], source: f.source || '' }, uses: {}, notes: '', sort: 0, initiative: null, defeated: false, member_user: null };
+    ac: +f.ac || null, conditions: [], hidden: !!f.hidden, statblock: { cr: f.cr ?? null, text: foeText(f), abilities: f.abilities || [], source: f.source || '' }, uses: {}, notes: '', sort: 0, initiative: null, defeated: false, member_user: null };
 }
 export function pcRow(eid, user, d) {
   return { encounter_id: eid, campaign_id: S.camp.id, name: d.name, kind: 'pc', member_user: user, init_bonus: initBonus(d), hp: hp(d), hp_max: hpMax(d), temp: +d.temp || 0, ac: ac(d), conditions: d.conditions || [], hidden: false, statblock: {}, uses: {}, notes: '', sort: 0, public_name: null, initiative: null, defeated: false };
@@ -115,9 +117,11 @@ export function fightModel(first) {
       await q(sb.from('combatants').insert(rows)); await keepTurn(() => f.load({ sheets: false }));
     },
     // Add a creature (c = null) or edit one. `done` draws the result.
-    foeDialog(c, done) {
+    async foeDialog(c, done) {
+      const known = c ? [] : await q(sb.from('monsters').select('id,name,data').eq('campaign_id', S.camp.id).order('name'));
       const sbk = c?.statblock || {};
       const d = dialog(`<form id="ff"><h2>${c ? 'Edit' : 'Add'} creature</h2>
+     ${known.length ? `<label class="fld"><span>Start from your homebrew and bestiary (or fill in a new one below)</span><select name="from"><option value="">A new creature</option>${known.map(x => `<option value="${x.id}">${esc(x.name)}${x.data.kind === 'npc' ? ' (NPC)' : ''}</option>`).join('')}</select></label>` : ''}
      <div class="grid2"><label class="fld"><span>Name (GM sees)</span><input name="name" required maxlength="120" value="${esc(c?.name || '')}"></label><label class="fld"><span>Name players see (optional)</span><input name="public_name" maxlength="120" value="${esc(c?.public_name || '')}" placeholder="Hooded figure"></label></div>
      <div class="grid3"><label class="fld"><span>AC</span><input type="number" name="ac" value="${c?.ac ?? ''}"></label><label class="fld"><span>Hit points</span><input type="number" name="hp" value="${c?.hp_max ?? ''}"></label><label class="fld"><span>Initiative bonus</span><input type="number" name="init" value="${c?.init_bonus ?? 0}"></label>
       <label class="fld"><span>Challenge rating</span><input name="cr" value="${esc(sbk.cr ?? '')}" placeholder="3 or 1/2"></label>${c ? '' : '<label class="fld"><span>How many</span><input type="number" name="count" min="1" max="20" value="1"></label>'}
@@ -126,6 +130,11 @@ export function fightModel(first) {
      <label class="fld"><span>Limited abilities to track, one per line as "Name / uses" (e.g. "Tidal Surge / 1")</span><textarea name="abil" rows="3">${esc((sbk.abilities || []).map(a => a.name + (a.max ? ' / ' + a.max : '')).join('\n'))}</textarea></label>
      ${c ? '' : '<label class="check"><input type="checkbox" name="hidden"> Hidden reinforcement (reveal it later)</label><label class="check"><input type="checkbox" name="save" checked> Also save to the campaign bestiary</label>'}
      <div class="row end"><button type="button" onclick="this.closest('dialog').close()">Cancel</button><button class="primary">${c ? 'Save' : 'Add'}</button></div></form>`, { wide: true });
+      if (known.length) $('[name=from]', d).onchange = e => {
+        const x = known.find(y => y.id === e.target.value), v = x?.data || {}, el = $('#ff', d).elements;
+        for (const [k, val] of Object.entries({ name: x?.name, public_name: v.public_name, ac: v.ac, hp: v.hp, init: v.init || 0, cr: v.cr, kind: v.kind || 'monster', text: foeText(v), abil: (v.abilities || []).map(a => a.name + (a.max ? ' / ' + a.max : '')).join('\n') })) el[k].value = val ?? '';
+        el.save.checked = !x;
+      };
       $('#ff', d).onsubmit = async e => {
         e.preventDefault(); const v = Object.fromEntries(new FormData(e.target));
         const abilities = (v.abil || '').split('\n').map(l => l.trim()).filter(Boolean).map(l => { const [n, k] = l.split('/').map(x => x.trim()); return { name: n, max: +k || 0 }; });
