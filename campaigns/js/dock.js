@@ -1,70 +1,136 @@
-// Floating chat: a 💬 button with an unread count that stays in the corner on every campaign page,
-// opening a small window with the campaign channels and private messages. New messages that
-// aren't already on screen pop up for a few seconds; clicking one opens it here.
+// Docked chat, along the bottom of every campaign page like a messenger bar. The "💬 Chats" tab in
+// the corner lists the channels and private conversations with unread counts; each conversation
+// opened from it gets its own small window beside it, which folds down to its title bar and opens
+// upward again. Open windows stay open from page to page. New messages that aren't on screen pop
+// up for a few seconds; clicking one opens its window.
 // Everything is read through the same queries and live feed as the chat pages, so it shows
 // exactly what this person may read (private messages only to their members, GM-only rolls to the GM).
-import { S, $, esc, nameOf } from './core.js';
+import { S, $, $$, esc, nameOf, fail } from './core.js';
 
-const POS_KEY = '7ds-dock-pos';
-const st = { open: false, tab: 'chat', channel: null, thread: null, page: '' };
+const st = { page: '', wins: [], list: false, threads: [], drafts: {} };
+const phone = () => matchMedia('(max-width: 600px)').matches;
+const key = () => '7ds-dock-' + S.camp.id;
 const total = () => Object.values(S.unread.channels || {}).reduce((a, b) => a + b, 0) + Object.values(S.unread.dms || {}).reduce((a, b) => a + b, 0);
+const unread = w => (w.kind === 'ch' ? S.unread.channels : S.unread.dms)?.[w.id] || 0;
+const wkey = w => w.kind + ':' + w.id;
+const save = () => localStorage.setItem(key(), JSON.stringify({ wins: st.wins, list: st.list }));
+const maxWins = () => phone() ? 3 : Math.max(1, Math.min(3, Math.floor((innerWidth - 300) / 340)));
+const title = w => w.kind === 'ch' ? '# ' + (S.channels.find(c => c.id === w.id)?.name || 'channel') : '✉️ ' + (st.threads.find(t => t.id === w.id)?.label || 'Private');
+const badge = n => `<span class="cdock-n" ${n ? '' : 'hidden'}>${n > 99 ? '99+' : n || ''}</span>`;
 
-export function removeDock() { $('#cdock')?.remove(); $('#cpops')?.remove(); st.open = false; }
+export function removeDock() { $('#cdock')?.remove(); $('#cpops')?.remove(); }
 
-// Called each time a campaign page opens (its live listeners were just reset), so the open
-// window is drawn again with fresh listeners. The chat and private-message pages are the chat
+// Called each time a campaign page opens (its live listeners were just reset), so the open windows
+// are drawn again with fresh listeners. The chat and private-message pages are the chat
 // themselves, so the dock steps aside there.
-export function mountDock(page) {
+export async function mountDock(page) {
   st.page = page;
   let el = $('#cdock');
+  if (el && el.dataset.camp !== S.camp.id) { el.remove(); el = null; }
   if (!el) {
     el = Object.assign(document.createElement('div'), { id: 'cdock', className: 'cdock' });
-    el.innerHTML = `<button type="button" class="cdock-btn" id="cdockbtn" aria-expanded="false" title="Chat and private messages">💬 <span class="cdock-n" hidden></span></button>
-      <section class="cdock-win" id="cdockwin" hidden role="dialog" aria-label="Chat">
-        <header class="cdock-head" id="cdockhead"><nav class="tabs"><a href="#" data-dt="chat">💬 Chat</a><a href="#" data-dt="dm">✉️ Private</a></nav><span class="spacer"></span><button type="button" class="small" id="cdockx" aria-label="Close chat">✕</button></header>
-        <div class="cdock-body" id="cdockbody"></div></section>`;
+    el.dataset.camp = S.camp.id;
+    el.innerHTML = '<div class="cdock-row" id="cdockrow"></div>';
     document.body.append(el);
-    $('#cdockbtn', el).onclick = () => toggle(!st.open);
-    $('#cdockx', el).onclick = () => toggle(false);
-    el.querySelectorAll('[data-dt]').forEach(a => a.onclick = e => { e.preventDefault(); st.tab = a.dataset.dt; draw(); });
-    drag(el);
+    try { const s = JSON.parse(localStorage.getItem(key())) || {}; st.wins = (s.wins || []).filter(w => w && (w.kind === 'ch' || w.kind === 'dm') && w.id); st.list = !!s.list; } catch { st.wins = []; st.list = false; }
+    el.addEventListener('click', onClick);
   }
   el.hidden = page === 'chat' || page === 'messages';
-  el.classList.toggle('on-table', page === 'table');
-  dockBadge();
-  if (st.open && !el.hidden) draw(); else if (el.hidden) toggle(false);
+  st.wins = st.wins.filter(w => w.kind === 'dm' || S.channels.some(c => c.id === w.id));
+  for (const s of $$('.cwin[data-w]', el)) { const t = s.querySelector('textarea'); if (t?.value) st.drafts[s.dataset.w] = t.value; }
+  $('#cdockrow', el).innerHTML = '';
+  try { st.threads = await (await import('./chat.js')).dmThreads(); } catch { st.threads = []; }
+  render(true);
 }
 
-export function dockBadge() {
-  const n = total(), b = $('#cdock .cdock-n'); if (!b) return;
-  b.hidden = !n; b.textContent = n > 99 ? '99+' : n;
+// The dock's own clicks: the Chats tab, conversation picks, folding and closing windows.
+function onClick(e) {
+  const b = e.target.closest('[data-dock]'); if (!b) return;
+  e.preventDefault();
+  const [act, kind, id] = b.dataset.dock.split(':');
+  if (act === 'list') { st.list = !st.list; if (st.list && phone()) st.wins.forEach(w => { w.min = true; }); save(); render(); }
+  else if (act === 'open') openWin(kind, id);
+  else if (act === 'new') import('./chat.js').then(c => c.newDm(async t => { st.threads = await c.dmThreads(); openWin('dm', t); })).catch(fail);
+  else if (act === 'min') { const w = st.wins.find(x => wkey(x) === kind + ':' + id); if (w) { w.min = !w.min; if (!w.min && phone()) fold(w); save(); render(); } }
+  else if (act === 'close') { st.wins = st.wins.filter(x => wkey(x) !== kind + ':' + id); save(); render(); }
+}
+// On a phone one thing is open at a time, as a sheet along the bottom.
+function fold(keep) { st.wins.forEach(w => { if (w !== keep) w.min = true; }); st.list = false; }
+
+function openWin(kind, id) {
+  let w = st.wins.find(x => x.kind === kind && x.id === id);
+  if (!w) { w = { kind, id, min: false }; st.wins.push(w); while (st.wins.length > maxWins()) st.wins.shift(); }
+  w.min = false;
+  if (phone()) fold(w); else st.list = false;
+  save(); render();
 }
 
 export function openDock(where = {}) {
-  if (where.channel) { st.tab = 'chat'; st.channel = where.channel; }
-  if (where.thread) { st.tab = 'dm'; st.thread = where.thread; }
-  const el = $('#cdock'); if (!el) return;
-  if (el.hidden) { location.hash = where.thread ? `#/c/${S.camp.id}/messages/${where.thread}` : `#/c/${S.camp.id}/chat/${where.channel || ''}`; return; }
-  toggle(true);
+  const el = $('#cdock');
+  if (!el || el.hidden) { location.hash = where.thread ? `#/c/${S.camp.id}/messages/${where.thread}` : `#/c/${S.camp.id}/chat/${where.channel || ''}`; return; }
+  if (where.thread) openWin('dm', where.thread);
+  else if (where.channel) openWin('ch', where.channel);
+  else { st.list = true; save(); render(); }
 }
 
-function toggle(on) {
-  const el = $('#cdock'); if (!el) return;
-  st.open = on; $('#cdockwin', el).hidden = !on; $('#cdockbtn', el).setAttribute('aria-expanded', on);
-  if (on) draw(); else $('#cdockbody', el).innerHTML = '';
+// Draw the bar: the Chats tab at the right, then each window. A window that is already showing
+// keeps its conversation (and its live feed); a new or reopened one loads its conversation.
+function render(fresh = false) {
+  const row = $('#cdockrow'); if (!row) return;
+  const have = new Map($$('.cwin', row).map(s => [s.dataset.w, s])), keep = new Set();
+  for (const w of [{ list: true }, ...st.wins]) {
+    const k = w.list ? 'list' : wkey(w); keep.add(k);
+    let s = have.get(k);
+    if (!s) {
+      s = Object.assign(document.createElement('section'), { className: 'cwin' + (w.list ? ' cwin-list' : '') });
+      s.dataset.w = k; s.setAttribute('role', 'dialog');
+      s.innerHTML = w.list
+        ? `<header class="cwin-head"><button type="button" class="cwin-t" id="cdockbtn" data-dock="list" aria-expanded="false" title="Chat and private messages">💬 <span class="cwin-name">Chats</span> ${badge(0)}</button></header><div class="cwin-body" id="cdocklist"></div>`
+        : `<header class="cwin-head"><button type="button" class="cwin-t" data-dock="min:${k}" aria-expanded="true" title="Fold or open this chat"><span class="cwin-name"></span> ${badge(0)}</button><button type="button" class="cwin-x" data-dock="close:${k}" aria-label="Close this chat">✕</button></header><div class="cwin-body"></div>`;
+    }
+    row.append(s); // in order, the Chats tab first: the row runs right to left
+    const open = w.list ? st.list : !w.min, drawn = !!s.dataset.drawn;
+    s.classList.toggle('min', !open);
+    s.querySelector('.cwin-t').setAttribute('aria-expanded', open);
+    s.setAttribute('aria-label', w.list ? 'Chats' : title(w));
+    if (w.list) { if (open) drawList(s.querySelector('.cwin-body')); continue; }
+    s.querySelector('.cwin-name').textContent = title(w);
+    if (open && (fresh || !drawn)) { s.dataset.drawn = '1'; drawPane(w, s.querySelector('.cwin-body')); }
+    else if (!open && drawn) { const t = s.querySelector('textarea'); if (t?.value) st.drafts[k] = t.value; s.querySelector('.cwin-body').innerHTML = ''; delete s.dataset.drawn; }
+  }
+  for (const [k, s] of have) if (!keep.has(k)) s.remove();
+  dockBadge();
 }
 
-async function draw() {
-  const el = $('#cdock'), body = $('#cdockbody', el); if (!el || !st.open) return;
-  el.querySelectorAll('[data-dt]').forEach(a => a.classList.toggle('on', a.dataset.dt === st.tab));
-  // Keep what was being typed when the window is drawn again.
-  const draft = body.querySelector('textarea')?.value || '';
+function drawList(body) {
+  const ch = S.channels.map(c => `<button type="button" class="cdock-item" data-dock="open:ch:${c.id}"><span># ${esc(c.name)}</span>${badge(S.unread.channels?.[c.id])}</button>`).join('');
+  const dm = st.threads.map(t => `<button type="button" class="cdock-item" data-dock="open:dm:${t.id}"><span>${esc(t.label)}</span>${badge(S.unread.dms?.[t.id])}</button>`).join('');
+  body.innerHTML = `<h4>Channels</h4>${ch}<h4>Private</h4>${dm || '<p class="note">No private conversations yet.</p>'}<button type="button" class="small primary" data-dock="new">✉️ New private message</button>
+    <label class="check cdock-sound"><input type="checkbox" id="cdocksound" ${soundOn() ? 'checked' : ''}> 🔔 Play a sound for new messages</label>`;
+  $('#cdocksound', body).onchange = e => { localStorage.setItem(SOUND, e.target.checked ? 'on' : 'off'); if (e.target.checked) chime(); };
+}
+
+async function drawPane(w, body) {
+  const k = wkey(w), draft = st.drafts[k] || ''; delete st.drafts[k];
   const box = document.createElement('div'); box.className = 'cdock-pane'; body.replaceChildren(box);
-  const chat = await import('./chat.js');
-  if (st.tab === 'chat') await chat.chatPage(box, st.channel || S.channels[0]?.id, { compact: true, onChannel: id => { st.channel = id; } });
-  else await chat.dmPage(box, st.thread, { compact: true, onThread: id => { st.thread = id; } });
+  try {
+    const chat = await import('./chat.js');
+    if (w.kind === 'ch') await chat.chatPage(box, w.id, { compact: true });
+    else await chat.dmPage(box, w.id, { compact: true });
+  } catch (x) { fail(x); }
   const ta = body.querySelector('textarea'); if (ta && draft) ta.value = draft;
   dockBadge();
+}
+
+export function dockBadge() {
+  const row = $('#cdockrow'); if (!row) return;
+  const set = (b, n) => { if (!b) return; b.hidden = !n; b.textContent = n > 99 ? '99+' : n || ''; };
+  set($('.cwin-list .cwin-head .cdock-n', row), total());
+  for (const w of st.wins) set($(`.cwin[data-w="${wkey(w)}"] .cwin-head .cdock-n`, row), unread(w));
+  for (const b of $$('.cdock-item', row)) { const [, kind, id] = b.dataset.dock.split(':'); set($('.cdock-n', b), (kind === 'ch' ? S.unread.channels : S.unread.dms)?.[id] || 0); }
+  // A private conversation someone else started: learn its name for the list and window titles.
+  const missing = Object.keys(S.unread.dms || {}).some(id => !st.threads.some(t => t.id === id));
+  if (missing && !st.loading) { st.loading = true; import('./chat.js').then(c => c.dmThreads()).then(t => { st.threads = t; st.loading = false; render(); }).catch(() => { st.loading = false; }); }
 }
 
 // A message on screen right now (an open chat for that channel or conversation) needs no pop-up.
@@ -80,19 +146,60 @@ export function popMessage(m, { dm = false } = {}) {
   p.onclick = () => { p.remove(); openDock(dm ? { thread: m.thread_id } : { channel: m.channel_id }); };
   box.append(p); while (box.children.length > 3) box.firstChild.remove();
   setTimeout(() => p.remove(), 7000);
+  attention(m, dm);
   return true;
 }
 
-// The window can be dragged by its header; where it was left is remembered in this browser.
-function drag(el) {
-  const win = $('#cdockwin', el), head = $('#cdockhead', el);
-  const put = (x, y) => { x = Math.max(4, Math.min(innerWidth - 120, x)); y = Math.max(4, Math.min(innerHeight - 60, y)); Object.assign(win.style, { left: x + 'px', top: y + 'px', right: 'auto', bottom: 'auto' }); };
-  try { const p = JSON.parse(localStorage.getItem(POS_KEY)); if (p) put(p.x, p.y); } catch { }
-  head.onpointerdown = e => {
-    if (e.target.closest('a,button')) return;
-    const r = win.getBoundingClientRect(), dx = e.clientX - r.left, dy = e.clientY - r.top;
-    head.setPointerCapture(e.pointerId);
-    head.onpointermove = ev => put(ev.clientX - dx, ev.clientY - dy);
-    head.onpointerup = () => { head.onpointermove = head.onpointerup = null; const q = win.getBoundingClientRect(); localStorage.setItem(POS_KEY, JSON.stringify({ x: q.left, y: q.top })); };
-  };
+// ---------------------------------------------------------------- getting attention
+// While the site's browser tab is in the background, a new message makes the tab blink (its title
+// and a red dot on its icon) until the person comes back. A short chime plays too, for people who
+// turned the sound on in the Chats list (off unless they do; it is remembered in this browser).
+const SOUND = '7ds-chat-sound';
+const blink = { n: 0, timer: 0, title: '', icon: '' };
+let audio = null;
+export const soundOn = () => localStorage.getItem(SOUND) === 'on';
+function iconLink() { return document.querySelector('link[rel~="icon"]'); }
+function dotIcon() {
+  const c = Object.assign(document.createElement('canvas'), { width: 32, height: 32 }), g = c.getContext('2d');
+  g.fillStyle = '#0f3347'; g.beginPath(); g.arc(16, 16, 15, 0, 7); g.fill();
+  g.fillStyle = '#e0b24f'; g.beginPath(); g.moveTo(16, 3); g.lineTo(19, 16); g.lineTo(16, 29); g.lineTo(13, 16); g.fill();
+  g.fillStyle = '#d33'; g.strokeStyle = '#fff'; g.lineWidth = 2; g.beginPath(); g.arc(24, 8, 7, 0, 7); g.fill(); g.stroke();
+  return c.toDataURL('image/png');
 }
+function attention(m, dm) {
+  if (soundOn()) chime();
+  if (document.visibilityState === 'visible') return;
+  blink.n++;
+  if (blink.timer) return;
+  blink.title = document.title; blink.icon = iconLink()?.href || '';
+  const dot = dotIcon(), who = m.as_name || nameOf(m.author);
+  let on = false;
+  blink.timer = setInterval(() => {
+    on = !on;
+    document.title = on ? `(${blink.n}) ${dm ? '✉️' : '💬'} ${who} wrote` : blink.title;
+    const l = iconLink(); if (l) l.href = on ? dot : blink.icon;
+  }, 1000);
+}
+function calm() {
+  if (!blink.timer) return;
+  clearInterval(blink.timer); blink.timer = 0; blink.n = 0;
+  document.title = blink.title; const l = iconLink(); if (l && blink.icon) l.href = blink.icon;
+}
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') calm(); });
+addEventListener('focus', calm);
+
+// Browsers only let a page make sound after the person has clicked or tapped on it.
+function chime() {
+  try {
+    audio ||= new (window.AudioContext || window.webkitAudioContext)();
+    if (audio.state === 'suspended') audio.resume();
+    const t = audio.currentTime;
+    for (const [f, at] of [[880, 0], [1320, 0.12]]) {
+      const o = audio.createOscillator(), v = audio.createGain();
+      o.type = 'sine'; o.frequency.value = f; o.connect(v); v.connect(audio.destination);
+      v.gain.setValueAtTime(0.0001, t + at); v.gain.exponentialRampToValueAtTime(0.18, t + at + 0.02); v.gain.exponentialRampToValueAtTime(0.0001, t + at + 0.35);
+      o.start(t + at); o.stop(t + at + 0.4);
+    }
+  } catch { /* no sound available */ }
+}
+addEventListener('pointerdown', () => { if (soundOn() && audio?.state === 'suspended') audio.resume(); }, { capture: true });

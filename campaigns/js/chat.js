@@ -39,13 +39,15 @@ export async function chatPage(m, channelId, { compact = false, onChannel } = {}
     const pins = await q(sb.from('messages').select('*').eq('channel_id', ch.id).eq('pinned', true).order('created_at', { ascending: false }));
     dialog(`<h2>Pinned in #${esc(ch.name)}</h2>${pins.length ? pins.map(p => `<div class="msg"><span></span><div><div class="who">${esc(p.as_name || person(p.author).display_name)} <small>${esc(new Date(p.created_at).toLocaleString())}</small></div><div class="txt">${fmt(p.body)}</div></div></div>`).join('') : '<p class="muted">Nothing pinned yet.</p>'}<div class="row end"><button onclick="this.closest('dialog').close()">Close</button></div>`, { wide: true });
   };
+  // A chat that was folded away or replaced stops following (and stops marking messages read).
   on('messages', p => {
+    if (!m.isConnected) return;
     if (p.new?.channel_id !== ch.id && p.old?.channel_id !== ch.id && p.eventType !== 'DELETE') return;
     if (p.eventType === 'INSERT') { view.add(p.new); markRead(ch.id); }
     else if (p.eventType === 'UPDATE') view.update(p.new);
     else if (p.eventType === 'DELETE') view.remove(p.old.id);
   });
-  on('message_reactions', p => view.reactionEvent(p));
+  on('message_reactions', p => { if (m.isConnected) view.reactionEvent(p); });
   on('dice_rolls', p => { if (p.eventType === 'INSERT') view.rolls.set(p.new.id, p.new); });
   markRead(ch.id);
 }
@@ -194,6 +196,16 @@ class MessageView {
 }
 
 // --------------------------------------------------------------- private messages
+// The private conversations this person is in, with a readable name for each (used by the docked chat).
+export async function dmThreads() {
+  const [threads, members] = await Promise.all([
+    q(sb.from('dm_threads').select('*').eq('campaign_id', S.camp.id).order('last_message_at', { ascending: false })),
+    q(sb.from('dm_members').select('*'))
+  ]);
+  const who = t => members.filter(x => x.thread_id === t.id && x.user_id !== S.user.id).map(x => person(x.user_id));
+  return threads.map(t => ({ ...t, label: t.title || who(t).map(p => p.char_name || p.display_name).join(', ') || 'Just you' }));
+}
+
 export async function dmPage(m, threadId, { compact = false, onThread } = {}) {
   const [threads, members] = await Promise.all([
     q(sb.from('dm_threads').select('*').eq('campaign_id', S.camp.id).order('last_message_at', { ascending: false })),
@@ -223,11 +235,11 @@ export async function dmPage(m, threadId, { compact = false, onThread } = {}) {
   await view.init();
   const read = async () => { await sb.from('dm_members').update({ last_read_at: new Date().toISOString() }).eq('thread_id', th.id).eq('user_id', S.user.id); if (S.unread.dms?.[th.id]) { delete S.unread.dms[th.id]; refreshNav(); } };
   read();
-  on('dm_messages', p => { if (p.eventType === 'INSERT' && p.new.thread_id === th.id) { view.add(p.new); read(); } });
-  on('dm_threads', () => dmPage(m, threadId, { compact, onThread }));
+  on('dm_messages', p => { if (m.isConnected && p.eventType === 'INSERT' && p.new.thread_id === th.id) { view.add(p.new); read(); } });
+  on('dm_threads', () => { if (m.isConnected) dmPage(m, threadId, { compact, onThread }); });
 }
 
-function newDm(opened) {
+export function newDm(opened) {
   const others = S.party.filter(p => p.user_id !== S.user.id && p.status === 'active');
   const d = dialog(`<form id="ndf"><h2>New private message</h2>${others.length ? `<fieldset style="border:0;padding:0"><legend class="note">Who is it for?</legend>${others.map(p => `<label class="check"><input type="checkbox" name="u" value="${p.user_id}"> ${esc(p.char_name ? p.char_name + ' (' + p.display_name + ')' : p.display_name)}${p.role === 'gm' ? ' · Dungeon Master' : ''}</label>`).join('')}</fieldset>
    <label class="fld"><span>Subject (optional)</span><input name="title" maxlength="120" placeholder="Leave blank to continue your usual conversation"></label>` : '<p>Nobody else is in the campaign yet.</p>'}
