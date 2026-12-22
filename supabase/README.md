@@ -39,6 +39,7 @@ SB_KEY=<local publishable key> npm test                       # permissions with
 SB_KEY=... NODE_PATH=$(npm root -g) node e2e.mjs                # browser walkthrough
 SB_KEY=... NODE_PATH=$(npm root -g) node play-e2e.mjs           # a fight at the tabletop, files kept on the device
 SB_KEY=... NODE_PATH=$(npm root -g) node screen-e2e.mjs         # the GM screen in its own window
+node --test screengrid.test.mjs                                # where its cards go (needs nothing else)
 SB_KEY=... LIB=<library-out> NODE_PATH=$(npm root -g) node library-e2e.mjs
 SB_KEY=... LIB=<folder with the adventure bundles> IMGS=<images folder> NODE_PATH=$(npm root -g) node vtt-e2e.mjs
 ```

@@ -45,7 +45,7 @@ async function open(who) {
 const go = (p, page) => p.goto(`${BASE}/campaigns/#/c/${cid}/${page}`);
 const layout = async () => { const r = ok(await gm.sb.from('gm_notes').select('body').eq('campaign_id', cid).eq('subject_type', 'member')); assert.ok(r.length <= 1, 'one saved layout'); return r[0] ? JSON.parse(r[0].body) : null; };
 const until = async (what, f) => { for (let i = 0; i < 40; i++) { if (await f()) return; await new Promise(r => setTimeout(r, 200)); } throw new Error('Never happened: ' + what); };
-const names = p => p.$$eval('.gs-card', els => els.sort((a, b) => a.style.order - b.style.order).map(e => e.querySelector('.gs-t').textContent));
+const names = p => p.$$eval('.gs-card', els => els.map(e => [e, e.getBoundingClientRect()]).sort(([, a], [, b]) => a.top - b.top || a.left - b.left).map(([e]) => e).map(e => e.querySelector('.gs-t').textContent));
 const card = (p, title) => p.locator('.gs-card', { has: p.locator('.gs-t', { hasText: title }) });
 const G = await open(gm), M = await open(mara); let W;
 
@@ -84,20 +84,62 @@ await step('a card is removed, and Undo brings it back to the same place', async
   await W.locator('[data-undo]').last().click(); await card(W, 'Dock rat').locator('text=Bite +2.').waitFor(); assert.deepEqual(await names(W), before);
   await W.click('[data-close]');
 });
-await step('cards are dragged to a new place and resized, and stay that way after a reload', async () => {
-  const mouse = async (from, to) => { await W.mouse.move(...from); await W.mouse.down(); await W.mouse.move(from[0] + 12, from[1] + 12); await W.mouse.move(...to, { steps: 6 }); await W.mouse.up(); };
-  const a = await card(W, 'Old Pike').locator('.gs-head').boundingBox(), b = await W.locator('.gs-card.k-party').boundingBox();
-  await mouse([a.x + a.width / 2, a.y + 10], [b.x + 20, b.y + 40]); assert.equal((await names(W))[0], 'Old Pike');
-  await W.locator('.gs-scroll').evaluate(e => { e.scrollTop = 0; });
-  const box = await card(W, 'Old Pike').boundingBox(); await mouse([box.x + box.width - 6, box.y + box.height - 6], [box.x + box.width * 1.9, box.y + box.height + 120]);
-  const now = await card(W, 'Old Pike').boundingBox(); assert.ok(now.width > box.width * 1.8 && now.height > box.height + 70, 'larger');
-  await until('saved', async () => { const c = (await layout()).pages[0].cards[0]; return c.ref === npc.id && c.w === 2 && c.h; });
-  await W.reload(); await card(W, 'Old Pike').locator('text=Mends nets.').waitFor(); assert.equal((await names(W))[0], 'Old Pike');
-  const again = await card(W, 'Old Pike').boundingBox(); assert.ok(Math.abs(again.width - now.width) < 4 && Math.abs(again.height - now.height) < 4);
+// Drags a card by its title to a point given as fractions of another card (or to a point on the page).
+const drag = async (title, to, fx, fy, shot) => {
+  const from = await card(W, title).locator('.gs-head h3').boundingBox(), r = Array.isArray(to) ? null : await card(W, to).boundingBox();
+  await W.mouse.move(from.x + 40, from.y + 8); await W.mouse.down(); await W.mouse.move(from.x + 52, from.y + 20);
+  await W.mouse.move(...(r ? [r.x + r.width * fx, r.y + r.height * fy] : to), { steps: 6 });
+  const ghost = await W.locator('.gs-ghost').boundingBox(); if (shot) await W.screenshot({ path: `${SHOTS}/${shot}.png` });
+  await W.mouse.up(); assert.equal(await W.locator('.gs-ghost').count(), 0); return ghost;
+};
+const near = (a, b, what) => assert.ok(Math.abs(a - b) < 3, `${what}: ${a} and ${b}`);
+const at = title => card(W, title).boundingBox();
+const top = () => W.locator('.gs-scroll').evaluate(e => { e.scrollTop = 0; });
+await step('a card links to the right, left, bottom and top of another, where the outline showed it', async () => {
+  await W.click('[data-newpage]'); await W.fill('#gspf input', 'Links'); await W.click('#gspf .primary'); await W.waitForSelector('.gs-pages .on:has-text("Links")');
+  await W.fill('.gs-drawer input[type=search]', 'pike'); await W.click('[aria-label="Add Old Pike"]'); await W.fill('.gs-drawer input[type=search]', 'dock rat'); await W.click('[aria-label="Add Dock rat"]');
+  await W.fill('.gs-drawer input[type=search]', 'bruiser'); await W.click('[aria-label="Add Bruiser"]'); await card(W, 'Bruiser').locator('text=Fists +4.').waitFor(); await W.click('[data-close]'); await W.waitForTimeout(200);
+  const g = await drag('Bruiser', 'Old Pike', .5, .95, 'screen-link-bottom'); let p = await at('Old Pike'), b = await at('Bruiser');
+  near(b.x, p.x, 'below'); near(b.y, p.y + p.height + 8, 'below'); near(b.width, p.width, 'width'); near(g.x, b.x, 'outline'); near(g.y, b.y, 'outline');
+  await drag('Bruiser', 'Old Pike', .5, .04); p = await at('Old Pike'); b = await at('Bruiser'); near(p.y, b.y + b.height + 8, 'above'); near(b.x, p.x, 'above');
+  await drag('Bruiser', 'Old Pike', .97, .5, 'screen-link-right'); p = await at('Old Pike'); b = await at('Bruiser'); near(b.x, p.x + p.width + 8, 'right'); near(b.y, p.y, 'right');
+  await drag('Bruiser', 'Old Pike', .03, .5); p = await at('Old Pike'); b = await at('Bruiser'); near(p.x, b.x + b.width + 8, 'left'); near(b.y, p.y, 'left');
+  await until('saved', async () => { const c = (await layout()).pages.find(x => x.name === 'Links').cards; return c.find(x => x.t === 'Bruiser').l?.join() === c.find(x => x.t === 'Old Pike').id + ',l'; });
+  await W.reload(); await card(W, 'Bruiser').locator('text=Fists +4.').waitFor(); await W.waitForTimeout(300); const b2 = await at('Bruiser'); near(b2.x, b.x, 'after a reload'); near(b2.width, b.width, 'after a reload');
+});
+await step('linked cards move together, follow growth, close up when one goes, and can be unlinked', async () => {
+  await drag('Bruiser', 'Old Pike', .5, .95);
+  await drag('Old Pike', [1500, 700]); let p = await at('Old Pike'), b = await at('Bruiser'); assert.ok(p.x > 900 && p.y > 400, 'placed on its own'); near(b.x, p.x, 'came along'); near(b.y, p.y + p.height + 8, 'came along');
+  await W.mouse.move(p.x + p.width - 6, p.y + p.height - 6); await W.mouse.down(); await W.mouse.move(p.x + p.width - 6, p.y + p.height + 100, { steps: 5 }); await W.mouse.up();
+  const q = await at('Old Pike'); assert.ok(q.height > p.height + 70, 'taller'); near((await at('Bruiser')).y, q.y + q.height + 8, 'pushed down');
+  await card(W, 'Old Pike').locator('.gs-x').click(); near((await at('Bruiser')).y, q.y, 'took over the place');
+  await W.locator('[data-undo]').last().click(); await card(W, 'Old Pike').locator('text=Mends nets.').waitFor(); await W.waitForTimeout(200); near((await at('Bruiser')).y, q.y + q.height + 8, 'back');
+  assert.equal(await card(W, 'Old Pike').locator('.gs-link').isVisible(), false); await card(W, 'Bruiser').locator('.gs-link').click(); assert.equal(await card(W, 'Bruiser').locator('.gs-link').isVisible(), false);
+  await drag('Old Pike', [1000, 300]); assert.ok((await at('Bruiser')).x > (await at('Old Pike')).x + 100, 'stayed behind');
+  await W.click('.gs-pages .on'); await W.click('#gspdel'); await W.click('dialog[open] button:has-text("Delete page") >> nth=-1'); await W.waitForSelector('.gs-pages .on:has-text("Main")'); await card(W, 'Bowline').waitFor();
+});
+await step('cards are resized, and stay that way after a reload', async () => {
+  await drag('Old Pike', 'Party', .5, .02); await top(); assert.equal((await names(W))[0], 'Old Pike');
+  const box = await at('Old Pike'); await W.mouse.move(box.x + box.width - 6, box.y + box.height - 6); await W.mouse.down(); await W.mouse.move(box.x + box.width * 1.9, box.y + box.height + 120, { steps: 6 }); await W.mouse.up();
+  const now = await at('Old Pike'); assert.ok(now.width > box.width * 1.8 && now.height > box.height + 70, 'larger');
+  await until('saved', async () => (await layout()).pages[0].cards.some(c => c.ref === npc.id && c.c > 20 && c.h));
+  await W.reload(); await card(W, 'Old Pike').locator('text=Mends nets.').waitFor(); await W.waitForSelector('.gs-card.k-party .gs-pc'); await W.waitForTimeout(300);
+  const again = await at('Old Pike'); near(again.width, now.width, 'width'); near(again.height, now.height, 'height');
 });
 await step('the arrow keys move and resize a card too', async () => {
-  await card(W, 'Old Pike').locator('.gs-grip').focus(); await W.keyboard.press('ArrowRight'); assert.equal((await names(W))[1], 'Old Pike');
-  await card(W, 'Old Pike').locator('.gs-size').focus(); await W.keyboard.press('ArrowLeft'); await until('narrower', async () => (await layout()).pages[0].cards[1].w === 1);
+  const was = await at('Old Pike'); await card(W, 'Old Pike').locator('.gs-grip').focus(); await W.keyboard.press('ArrowDown'); assert.ok((await at('Old Pike')).y > was.y, 'traded places');
+  const c = async () => (await layout()).pages[0].cards.find(x => x.ref === npc.id).c; await until('saved', async () => !!await c()); const w = (await at('Old Pike')).width;
+  await card(W, 'Old Pike').locator('.gs-size').focus(); await W.keyboard.press('ArrowLeft'); assert.ok((await at('Old Pike')).width < w, 'narrower'); assert.ok(await c());
+});
+await step('a layout saved before cards had places opens with every card, none on top of another', async () => {
+  const D = watch(await open(mara), 'old layout'), sbx = ok(await mara.sb.rpc('create_campaign', { p_name: 'Old layout', p_description: '', p_settings: {} }));
+  const old = { pages: [{ id: 'p', name: 'Main', cards: [{ id: 'a', k: 'party' }, { id: 'b', k: 'conditions', w: 2 }, { id: 'c', k: 'fight', h: 9 }, { id: 'd', k: 'scene' }] }], at: 'p' };
+  ok(await mara.sb.from('gm_notes').insert({ campaign_id: sbx, subject_type: 'member', subject_id: 'screen:' + mara.id, title: 'GM screen', body: JSON.stringify(old) }));
+  await D.goto(`${BASE}/campaigns/#/c/${sbx}/screen`); await D.waitForSelector('.k-conditions dl'); await D.waitForTimeout(300);
+  const clash = () => D.$$eval('.gs-card', els => { const r = els.map(e => e.getBoundingClientRect()); return r.length !== 4 || r.some((a, i) => r.some((b, j) => i < j && a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1)); });
+  assert.equal(await clash(), false); const w = await D.$$eval('.k-party,.k-conditions', e => e.map(x => x.offsetWidth)); assert.ok(Math.abs(w[1] - 2 * w[0] - 8) < 4, 'twice as wide');
+  await D.setViewportSize({ width: 390, height: 800 }); await D.waitForTimeout(300); assert.equal(await clash(), false); assert.ok(await D.$$eval('.gs-card', e => e.every(x => x.offsetWidth > 330)), 'one below the other on a phone');
+  await D.context().close();
 });
 await step('pages: a new one, a card dragged onto its tab, renaming and deleting', async () => {
   await W.click('[data-newpage]'); await W.fill('#gspf input', 'Town'); await W.click('#gspf .primary'); await W.waitForSelector('.gs-pages .on:has-text("Town")'); await W.waitForSelector('.gs-empty:visible'); await W.click('[data-close]');
@@ -124,8 +166,8 @@ await step('"Add to GM screen" on the library page puts the page on the open scr
 await step('two devices changing the screen at the same time both keep their change', async () => {
   const D2 = watch(await open(gm), 'second device'); await go(D2, 'screen'); await card(D2, 'Tides').waitFor();
   await card(W, 'Tides').locator('.gs-x').click(); await until('saved', async () => !JSON.stringify(await layout()).includes('tides'));
-  await card(D2, 'Prices').locator('.gs-grip').focus(); await D2.keyboard.press('ArrowRight');
-  await until('merged', async () => { const p = (await layout()).pages.find(x => x.name === 'Bellhaven'); return p.cards.at(-1).t === 'Prices' && !p.cards.some(c => c.sec === 'tides'); });
+  await card(D2, 'Prices').locator('.gs-size').focus(); await D2.keyboard.press('ArrowDown');
+  await until('merged', async () => { const p = (await layout()).pages.find(x => x.name === 'Bellhaven'); return p.cards.find(c => c.t === 'Prices').h && !p.cards.some(c => c.sec === 'tides'); });
   await D2.context().close();
 });
 await step('the scene card follows the scene chosen at the table', async () => {
@@ -141,7 +183,7 @@ await step('the fight card follows the fight, with the stat block of whoever is 
   await W.click('.k-fight [data-c]:has-text("Thug")'); await W.waitForSelector('.k-fight .prose:has-text("Club +3.")');
   ok(await gm.sb.from('encounters').update({ status: 'ended' }).eq('id', e.id)); await W.waitForSelector('.k-fight:has-text("No fight right now")');
 });
-await step('a player cannot read the saved screen', async () => { assert.equal(ok(await mara.sb.from('gm_notes').select('id')).length, 0); });
+await step('a player cannot read the saved screen', async () => { assert.equal(ok(await mara.sb.from('gm_notes').select('id').eq('campaign_id', cid)).length, 0); });
 await W.setViewportSize({ width: 390, height: 800 }).catch(() => {});
 await step('no page errors', async () => { assert.deepEqual(errors, []); });
 await browser.close();
