@@ -3,8 +3,7 @@
 // players see it live, move their own token, ping spots and get handouts the DM shows to everyone.
 // The server decides what each player can see (vtt_* tables and policies).
 import { sb, S, $, $$, esc, q, toast, fail, act, dialog, closeDialog, on, route, isGM, fileUrl, uploadFile, hydrateFiles, fmt, confirmBox } from './core.js';
-import { rollerPanel, wireRoller, rollCard } from './dice.js';
-import { chatPage } from './chat.js';
+import { toolsPanel } from './tools.js';
 import { setChrome } from './main.js';
 import { bookSort } from './booksort.js';
 
@@ -19,11 +18,11 @@ export async function tablePage(m) {
   st = { m, gm, boards: [], board: null, tokens: [], state: null, editId: null, tool: 'move', rt: null, mapUrl: '', lastSpot: null, zoom: 1, props: [], models: [], selProp: null, view3d: false, t3: null };
   m.innerHTML = `<div class="vtt ${gm ? 'gm' : 'player'}">
    ${gm ? `<aside class="vtt-side" aria-label="Table controls">
-     <div class="row" style="margin-bottom:6px"><a class="btn small" href="${route('home')}">‹ Leave table</a><span class="spacer"></span><a class="btn small" href="${route('live')}">⚓ Session</a></div>
+     <div class="row" style="margin-bottom:6px"><a class="btn small" href="${route('home')}">‹ Leave table</a><span class="spacer"></span><a class="btn small" href="${route('live')}">⚓ Session</a><button class="small" id="vpanelx" aria-label="Close the controls">✕</button></div>
      <nav class="tabs vtt-tabs" role="tablist">${[['boards', '🗺 Boards'], ['tokens', '♟ Tokens'], ['handouts', '🖼 Handouts'], ['models', '🧊 3D'], ['party', '👥 Party'], ['enc', '⚔️ Fight']].map(([k, l], i) => `<a href="#" data-tab="${k}" class="${i ? '' : 'on'}" role="tab">${l}</a>`).join('')}</nav>
      <div id="vpanel"></div></aside>` : ''}
    <section class="vtt-stage" aria-label="Map">
-     <div class="vtt-bar"><b id="vtitle">The table</b><span id="vlive"></span><span class="spacer"></span>
+     <div class="vtt-bar">${gm ? '<button class="small" id="vpanelbtn" aria-expanded="false" title="Show the boards, tokens, handouts and other controls">🧰 Controls</button>' : ''}<b id="vtitle">The table</b><span id="vlive"></span><span class="spacer"></span>
        ${gm ? `<div class="seg" role="group" aria-label="Tool"><button data-tool="move" class="on" title="Move tokens">✋ Move</button><button data-tool="reveal" title="Drag to reveal part of the map">☀ Reveal</button><button data-tool="cover" title="Drag to hide part of the map again">☁ Hide</button><button data-tool="ping" title="Click to point something out">📍 Ping</button><button data-tool="crop" title="Drag a box: players see only that part of the map">✂️ Crop view</button></div><span class="seg" id="vfogshape" hidden role="group" aria-label="Fog shape"><button data-shape="box" class="on" title="Drag a box">▭ Box</button><button data-shape="brush" title="Paint freely, like an eraser (Reveal) or a brush (Hide)">🖌 Brush</button><label class="vbsize" title="Brush size"><span class="sr">Brush size</span><input type="range" id="vbsize" min="1" max="20" value="4" aria-label="Brush size"></label></span>`
          : `<button class="small" data-tool="ping" title="Click the map to point something out">📍 Ping</button>${!gm ? `<a class="btn small" href="${route('home')}">‹ Leave</a>` : ''}`}
        ${gm ? '<button class="small" id="vrot" hidden title="Turn the map a quarter turn clockwise for everyone (fog, crop and tokens turn with it)">↻ Rotate</button><button class="small" id="vwhole" hidden title="Switch between the cropped part and the whole map">🗺 Whole map</button><button class="small" id="vprev" aria-pressed="false" title="See the map the way players see it">👁 Preview as players</button>' : ''}
@@ -33,14 +32,17 @@ export async function tablePage(m) {
      <div class="vtt-3d" id="v3dwrap" hidden></div>
      <div class="vtt-view" id="vview" hidden role="region" aria-label="Handout"></div>
    </section>
-   <section class="vtt-chat chatcol" aria-label="Chat, dice${gm ? '' : ', sheet and handouts'}">
-     ${gm ? '' : `<nav class="tabs vtt-rtabs" role="tablist"><a href="#" data-rt="chat" class="on" role="tab">💬 Chat</a><a href="#" data-rt="sheet" role="tab">🧑 My sheet</a><a href="#" data-rt="hand" role="tab">🖼 Handouts</a></nav>`}
-     <div class="vtt-rpane" data-pane="chat"><details class="x" style="margin:8px"><summary>🎲 Dice</summary><div>${rollerPanel({ compact: true })}<div id="lastroll"></div></div></details><div id="vchat" style="flex:1;min-height:0"></div></div>
+   <section class="vtt-chat vtt-tools" aria-label="${gm ? 'Dice, turn order and notes' : 'Dice, sheet and handouts'}">
+     ${gm ? '' : `<nav class="tabs vtt-rtabs" role="tablist"><a href="#" data-rt="dice" class="on" role="tab">🎲 Dice</a><a href="#" data-rt="sheet" role="tab">🧑 My sheet</a><a href="#" data-rt="hand" role="tab">🖼 Handouts</a></nav>`}
+     <div class="vtt-rpane" data-pane="dice"><div id="vtools" class="vtt-toolbox"></div></div>
      ${gm ? '' : '<div class="vtt-rpane" data-pane="sheet" hidden></div><div class="vtt-rpane vtt-hand" data-pane="hand" hidden></div>'}
    </section>
   </div>`;
-  await chatPage($('#vchat', m), S.channels.find(c => c.key === 'general')?.id, { compact: true });
-  wireRoller($('.vtt-chat', m), { onRolled: r => { $('#lastroll', m).innerHTML = rollCard(r); } });
+  // Chat is in the docked bar along the bottom; this column holds play tools.
+  toolsPanel($('#vtools', m), gm ? ['dice', 'turn', 'notes'] : ['dice']);
+  // On narrow screens the DM's controls slide up over the map instead of sitting beside it.
+  const sheet = open => { m.querySelector('.vtt').classList.toggle('panel-open', open); $('#vpanelbtn', m)?.setAttribute('aria-expanded', open); };
+  if (gm) { $('#vpanelbtn', m).onclick = () => sheet(!m.querySelector('.vtt.panel-open')); $('#vpanelx', m).onclick = () => sheet(false); }
   if (gm) $('#vwhole', m).onclick = () => { st.gmWhole = !st.gmWhole; layout(); };
   if (gm) act($('#vrot', m), rotateBoard);
   $$('[data-tool]', m).forEach(b => b.onclick = () => { st.tool = st.tool === b.dataset.tool && !gm ? 'move' : b.dataset.tool; if (b.dataset.tool === 'crop' && !st.gmWhole) { st.gmWhole = true; layout(); } $$('[data-tool]', m).forEach(x => x.classList.toggle('on', x.dataset.tool === st.tool)); fogBar(); });
@@ -57,12 +59,7 @@ export async function tablePage(m) {
   act($('#zout', m), () => { st.zoom = Math.max(0.4, st.zoom / 1.25); layout(); });
   if (gm) $$('[data-tab]', m).forEach(a => a.onclick = e => { e.preventDefault(); $$('[data-tab]', m).forEach(x => x.classList.toggle('on', x === a)); panel(a.dataset.tab); });
   else $$('[data-rt]', m).forEach(a => a.onclick = e => { e.preventDefault(); rtab(a.dataset.rt); });
-  // Links inside the table (chat's "Open handout") open the handout here instead of another page.
-  m.addEventListener('click', e => {
-    const a = e.target.closest('a[href]'); if (!a) return;
-    const hit = a.getAttribute('href').match(/^#\/c\/[^/]+\/handouts\/([0-9a-f-]{36})$/);
-    if (hit) { e.preventDefault(); showHandout(hit[1]); }
-  });
+  document.removeEventListener('click', openHere); document.addEventListener('click', openHere);
   await reload();
   if (gm) panel('boards');
   connect().catch(fail);
@@ -269,6 +266,15 @@ function drawTokens() {
 // (drawTokens ends by refreshing the 3D pieces too)
 const initials = n => String(n).split(/\s+/).map(x => x[0]).join('').slice(0, 3).toUpperCase();
 
+// Links to a handout (the chat's "Open handout") open it on the table instead of another page.
+function openHere(e) {
+  if (!st?.m || !$('.vtt', st.m)) { document.removeEventListener('click', openHere); return; }
+  if (!e.target.closest('.vtt, #cdock')) return;
+  const a = e.target.closest('a[href]'); if (!a) return;
+  const hit = a.getAttribute('href').match(/^#\/c\/[^/]+\/handouts\/([0-9a-f-]{36})$/);
+  if (hit) { e.preventDefault(); showHandout(hit[1]); }
+}
+
 // ------------------------------------------------------------------ interaction
 function wireBoard() {
   const board = $('#vboard', st.m), inner = $('#vin', board);
@@ -277,6 +283,7 @@ function wireBoard() {
   board.oncontextmenu = e => {
     if (!st.board) return;
     e.preventDefault();
+    if (e.pointerType === 'touch' || Date.now() - (st.touchAt || 0) < 1500) return; // touch screens use press and hold (below)
     const tokEl = e.target.closest('[data-tok]'), p = e.clientX || e.clientY ? pos(e) : null;
     if (tokEl) { const t = st.tokens.find(x => x.id === tokEl.dataset.tok); const r = tokEl.getBoundingClientRect();
       return mapMenu(e.clientX || r.left + r.width / 2, e.clientY || r.top + r.height / 2, { kind: 'token', id: tokEl.dataset.tok, at: p || (t && { x: t.x, y: t.y }) }); }
@@ -284,16 +291,20 @@ function wireBoard() {
   };
   board.onpointerdown = e => {
     if (e.button !== 0 || e.ctrlKey) return;
+    if (e.pointerType === 'touch' && touches.size > 1) return; // a second finger pinches (below)
     const p = pos(e);
     if (st.tool === 'ping' || e.altKey) { ping(p); return; }
-    if (st.preview) return; // previewing: look, don't edit
     const tokEl = e.target.closest('[data-tok]');
-    if (st.tool === 'move' && tokEl) {
-      const t = st.tokens.find(x => x.id === tokEl.dataset.tok);
-      if (!t || !(st.gm || t.member_user === S.user.id)) return;
+    const t = tokEl && st.tokens.find(x => x.id === tokEl.dataset.tok);
+    if (st.preview || !(st.tool === 'move' && t && (st.gm || t.member_user === S.user.id))) {
+      if (e.pointerType === 'touch' && (st.tool === 'move' || st.preview)) panStart(e); // a finger on the map moves the view
+      if (st.preview || st.tool === 'move') return; // previewing: look, don't edit
+    }
+    if (st.tool === 'move' && t) {
       e.preventDefault(); board.setPointerCapture(e.pointerId);
-      st.drag = { id: t.id, sent: 0, moved: false };
-      board.onpointermove = ev => { const q2 = pos(ev); t.x = q2.x; t.y = q2.y; st.drag.moved = true; drawTokens();
+      st.drag = { id: t.id, sent: 0, moved: false, x0: t.x, y0: t.y, cx: e.clientX, cy: e.clientY };
+      board.onpointermove = ev => { if (!st.drag.moved && ev.pointerType === 'touch' && Math.hypot(ev.clientX - st.drag.cx, ev.clientY - st.drag.cy) < 8) return;
+        const q2 = pos(ev); t.x = q2.x; t.y = q2.y; st.drag.moved = true; drawTokens();
         if (Date.now() - st.drag.sent > 120) { st.drag.sent = Date.now(); st.rt?.send({ type: 'broadcast', event: 'drag', payload: { id: t.id, x: t.x, y: t.y } }); } };
       board.onpointerup = async () => { board.onpointermove = st.gm ? brushCursor : null; board.onpointerup = null; const moved = st.drag.moved; st.drag = null;
         if (!moved) { if (st.gm) tokenDialog(t); return; }
@@ -331,6 +342,67 @@ function wireBoard() {
         saveFog(r); };
     }
   };
+
+  // ---- touch screens: one finger on the map pans, two fingers pinch to zoom, press and hold opens the menu
+  // (draw() wires the board again for every map, so the listeners below are added only once per table.)
+  const touches = st.touches ||= new Map(), sc = $('#vscroll', st.m);
+  const idle = () => { board.onpointermove = st.gm ? brushCursor : null; board.onpointerup = null; };
+  function panStart(e) {
+    board.setPointerCapture(e.pointerId);
+    const x0 = e.clientX, y0 = e.clientY, l0 = sc.scrollLeft, t0 = sc.scrollTop;
+    board.onpointermove = ev => { sc.scrollLeft = l0 - (ev.clientX - x0); sc.scrollTop = t0 - (ev.clientY - y0); };
+    board.onpointerup = idle;
+  }
+  // Stop whatever one finger started (a token drag, a fog stroke or box) when a second finger lands or a menu opens.
+  function abandon() {
+    if (st.drag) { const t = st.tokens.find(x => x.id === st.drag.id);
+      if (t && st.drag.moved) { t.x = st.drag.x0; t.y = st.drag.y0; drawTokens(); st.rt?.send({ type: 'broadcast', event: 'drag', payload: { id: t.id, x: t.x, y: t.y } }); }
+      st.drag = null; }
+    if (st.stroke) { st.stroke = null; drawFog(); }
+    const sel = $('#vsel', board); if (sel) sel.hidden = true;
+    const cur = $('#vbcur', board); if (cur) cur.hidden = true;
+    idle();
+  }
+  if (board.dataset.touch) return;
+  board.dataset.touch = '1';
+  let hold = null, pinch = null, raf = 0;
+  const stopHold = () => { clearTimeout(hold?.t); hold = null; };
+  board.addEventListener('pointerdown', e => {
+    if (e.pointerType !== 'touch') return;
+    st.touchAt = Date.now(); touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (touches.size === 2) {
+      stopHold(); abandon();
+      const [a, b] = [...touches.values()], r = board.getBoundingClientRect(), mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
+      pinch = { d0: Math.hypot(a.x - b.x, a.y - b.y) || 1, z0: st.zoom, fx: (mx - r.left) / r.width, fy: (my - r.top) / r.height };
+      return;
+    }
+    if (touches.size > 2 || !st.board) return;
+    if (!(st.preview || st.tool === 'move' || st.tool === 'ping')) return; // painting fog: holding still is part of painting
+    const el = e.target;
+    hold = { x: e.clientX, y: e.clientY, t: setTimeout(() => {
+      const h = hold; hold = null; if (!h) return;
+      abandon(); navigator.vibrate?.(12);
+      const r = $('#vin', board)?.getBoundingClientRect(); if (!r || !st.board) return;
+      const tokEl = el.closest?.('[data-tok]'), at = { x: Math.max(0, Math.min(1, (h.x - r.left) / r.width)), y: Math.max(0, Math.min(1, (h.y - r.top) / r.height)) };
+      mapMenu(h.x + 6, h.y + 6, tokEl ? { kind: 'token', id: tokEl.dataset.tok, at } : { kind: 'map', at });
+    }, 550) };
+  }, true);
+  board.addEventListener('pointermove', e => {
+    if (e.pointerType !== 'touch' || !touches.has(e.pointerId)) return;
+    touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (hold && Math.hypot(e.clientX - hold.x, e.clientY - hold.y) > 10) stopHold();
+    if (!pinch || touches.size < 2) return;
+    e.stopImmediatePropagation();
+    cancelAnimationFrame(raf); raf = requestAnimationFrame(() => {
+      if (!pinch) return;
+      const [a, b] = [...touches.values()], mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
+      st.zoom = Math.max(0.4, Math.min(4, pinch.z0 * Math.hypot(a.x - b.x, a.y - b.y) / pinch.d0)); layout();
+      const r = board.getBoundingClientRect(); // keep the spot between the fingers under the fingers
+      sc.scrollLeft += r.left + pinch.fx * r.width - mx; sc.scrollTop += r.top + pinch.fy * r.height - my;
+    });
+  }, true);
+  const lift = e => { if (e.pointerType !== 'touch') return; touches.delete(e.pointerId); stopHold(); if (touches.size < 2 && pinch) { pinch = null; idle(); } };
+  board.addEventListener('pointerup', lift, true); board.addEventListener('pointercancel', lift, true);
 }
 
 // The brush outline under the DM's pointer.
@@ -431,7 +503,10 @@ function showMenu(cx, cy, title, items) {
   m.innerHTML = `<div class="vctx-t">${esc(title)}</div>` + items.map((it, i) => it === '-' ? '<hr>' : `<button type="button" role="menuitem" data-i="${i}" class="${it.danger ? 'danger' : ''}">${esc(it.label)}</button>`).join('');
   document.body.append(m);
   place(m, cx, cy);
-  $$('[data-i]', m).forEach(b => b.onclick = async () => { const it = items[+b.dataset.i]; if (!it.keep) closeMenu(); try { await it.run(b); } catch (x) { fail(x); } });
+  // After a press and hold the lifted finger sends a click to whatever is under it, which may be the
+  // new menu: an item only counts once a press started inside the menu (keyboard use always counts).
+  let armed = false; m.addEventListener('pointerdown', () => { armed = true; });
+  $$('[data-i]', m).forEach(b => b.onclick = async e => { if (!armed && e.detail) return; const it = items[+b.dataset.i]; if (!it.keep) closeMenu(); try { await it.run(b); } catch (x) { fail(x); } });
   addEventListener('pointerdown', menuAway, true); addEventListener('keydown', menuKey, true);
   $('[role=menuitem]', m)?.focus();
   return m;

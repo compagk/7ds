@@ -1,0 +1,68 @@
+// Play tools for the column beside the tabletop and in session mode (chat lives in the docked bar).
+//   dice:  the roller, one-tap rolls from the player's sheet, and the campaign's recent rolls
+//   turn:  the active fight's turn order with Next turn (DM)
+//   notes: a GM note to jot in while playing, saved as you type (DM; gm_notes is GM-only on the server)
+import { sb, S, $, $$, esc, q, fail, on, isGM, route } from './core.js';
+import { rollerPanel, wireRoller, rollCard, myCharacter, quickRolls } from './dice.js';
+
+const NAMES = { dice: '🎲 Dice', turn: '⚔️ Turn order', notes: '📝 Notes' };
+const DRAW = { dice, turn, notes };
+
+export function toolsPanel(el, tabs, opts = {}) {
+  const k = '7ds-tools-tab', saved = localStorage.getItem(k);
+  el.innerHTML = `${tabs.length > 1 ? `<nav class="tabs vtt-rtabs" role="tablist">${tabs.map(t => `<a href="#" role="tab" data-tt="${t}">${NAMES[t]}</a>`).join('')}</nav>` : ''}
+    ${tabs.map(t => `<div class="tool-pane" data-tp="${t}" hidden></div>`).join('')}`;
+  const show = t => {
+    localStorage.setItem(k, t);
+    $$('[data-tt]', el).forEach(a => { a.classList.toggle('on', a.dataset.tt === t); a.setAttribute('aria-selected', a.dataset.tt === t); });
+    $$('[data-tp]', el).forEach(p => { p.hidden = p.dataset.tp !== t; });
+    const p = $(`[data-tp="${t}"]`, el);
+    if (!p.dataset.ready) { p.dataset.ready = '1'; DRAW[t](p, opts).catch(fail); }
+  };
+  $$('[data-tt]', el).forEach(a => a.onclick = e => { e.preventDefault(); show(a.dataset.tt); });
+  show(tabs.includes(saved) ? saved : tabs[0]);
+}
+
+async function dice(p, { asName } = {}) {
+  const c = isGM() ? null : await myCharacter().catch(() => null);
+  p.innerHTML = `${rollerPanel({ compact: true })}
+    ${c ? `<details class="x"><summary>⚡ One-tap rolls for ${esc(c.name)}</summary>${quickRolls(c)}</details>` : ''}
+    <h4 class="tool-h">Recent rolls</h4><div class="tool-feed"><div class="loading"></div></div>`;
+  const feed = $('.tool-feed', p);
+  const list = await q(sb.from('dice_rolls').select('*').eq('campaign_id', S.camp.id).order('created_at', { ascending: false }).limit(20));
+  const draw = () => { feed.innerHTML = list.length ? list.slice(0, 20).map(rollCard).join('') : '<p class="muted">No rolls yet.</p>'; };
+  const add = r => { if (list.some(x => x.id === r.id)) return; list.unshift(r); draw(); };
+  draw();
+  wireRoller(p, { ...(asName ? { asName } : {}), onRolled: add });
+  on('dice_rolls', e => { if (e.eventType === 'INSERT') add(e.new); });
+}
+
+async function turn(p) {
+  const { drawEnc } = await import('./live.js');
+  await drawEnc(p);
+  let t; const again = () => { clearTimeout(t); t = setTimeout(() => drawEnc(p), 300); };
+  on('encounters', again); on('combatants', again);
+}
+
+async function notes(p) {
+  const list = await q(sb.from('gm_notes').select('id,title,body,updated_at').eq('campaign_id', S.camp.id).eq('subject_type', 'campaign').order('updated_at', { ascending: false }));
+  const k = '7ds-tools-note-' + S.camp.id;
+  let cur = list.find(n => n.id === localStorage.getItem(k)) || list[0] || null;
+  const draw = () => {
+    p.innerHTML = `<div class="row"><select aria-label="Note" style="flex:1;width:auto">${list.map(n => `<option value="${n.id}" ${n === cur ? 'selected' : ''}>${esc(n.title || 'Untitled')}</option>`).join('') || '<option value="">Session notes (new)</option>'}</select><button type="button" class="small" data-new>+ New</button></div>
+      <textarea rows="14" style="margin-top:8px" aria-label="Note text" placeholder="Jot down names, loot, what the party promised…">${esc(cur?.body || '')}</textarea>
+      <div class="row"><span class="note" data-st>${cur ? 'Saved' : ''}</span><span class="spacer"></span><a class="note" href="${route('notes', cur?.id)}">All GM notes</a></div>
+      <p class="note">Only Dungeon Masters can read these.</p>`;
+    $('select', p).onchange = e => { cur = list.find(n => n.id === e.target.value) || null; localStorage.setItem(k, cur?.id || ''); draw(); };
+    $('[data-new]', p).onclick = async () => { try { cur = await q(sb.from('gm_notes').insert({ campaign_id: S.camp.id, subject_type: 'campaign', title: 'Session notes ' + new Date().toLocaleDateString() }).select().single()); list.unshift(cur); localStorage.setItem(k, cur.id); draw(); $('textarea', p).focus(); } catch (x) { fail(x); } };
+    let t; const ta = $('textarea', p), stl = $('[data-st]', p);
+    ta.oninput = () => { stl.textContent = 'Saving…'; clearTimeout(t); t = setTimeout(async () => {
+      try {
+        if (!cur) { cur = await q(sb.from('gm_notes').insert({ campaign_id: S.camp.id, subject_type: 'campaign', title: 'Session notes ' + new Date().toLocaleDateString(), body: ta.value }).select().single()); list.unshift(cur); localStorage.setItem(k, cur.id); }
+        else await q(sb.from('gm_notes').update({ body: ta.value }).eq('id', cur.id));
+        cur.body = ta.value; stl.textContent = 'Saved';
+      } catch (x) { stl.textContent = 'Not saved: ' + x.message; }
+    }, 600); };
+  };
+  draw();
+}

@@ -308,7 +308,33 @@ export async function open3d(wrap, ctx) {
   });
 
   // A double-click on linked scenery follows the link (the tabletop decides who may).
-  renderer.domElement.addEventListener('dblclick', e => { const t = pick(e.clientX, e.clientY); if (t?.kind === 'prop') ctx.followLink?.(t.id); });
+  let followed = 0;
+  const follow = (cx, cy) => { const t = pick(cx, cy); if (t?.kind !== 'prop' || Date.now() - followed < 800) return; followed = Date.now(); ctx.followLink?.(t.id); };
+  renderer.domElement.addEventListener('dblclick', e => follow(e.clientX, e.clientY));
+
+  // Touch screens: press and hold opens the menu, a double tap follows a link. (One finger turns the
+  // camera and two fingers zoom and pan, from the camera controls.)
+  let hold = null, fingers = 0, tap = null;
+  renderer.domElement.addEventListener('pointerdown', e => {
+    if (e.pointerType !== 'touch') return;
+    fingers++; clearTimeout(hold?.t); hold = null;
+    if (fingers > 1) return;
+    hold = { x: e.clientX, y: e.clientY, moved: false, t: setTimeout(() => {
+      const h = hold; if (!h || h.moved) return; h.fired = true;
+      if (drag) { drag = null; controls.enabled = true; syncPieces(); } // the menu, not a tap on the piece
+      navigator.vibrate?.(12);
+      ctx.contextMenu?.(h.x + 6, h.y + 6, pick(h.x, h.y));
+    }, 550) };
+  }, { capture: true });
+  renderer.domElement.addEventListener('pointermove', e => { if (e.pointerType === 'touch' && hold && Math.hypot(e.clientX - hold.x, e.clientY - hold.y) > 10) { hold.moved = true; clearTimeout(hold.t); } });
+  const lift = e => {
+    if (e.pointerType !== 'touch') return;
+    fingers = Math.max(0, fingers - 1); const h = hold; hold = null; if (!h) return; clearTimeout(h.t);
+    if (e.type !== 'pointerup' || h.moved || h.fired) { tap = null; return; }
+    if (tap && Date.now() - tap.at < 350 && Math.hypot(e.clientX - tap.x, e.clientY - tap.y) < 30) { tap = null; follow(e.clientX, e.clientY); }
+    else tap = { x: e.clientX, y: e.clientY, at: Date.now() };
+  };
+  renderer.domElement.addEventListener('pointerup', lift); renderer.domElement.addEventListener('pointercancel', lift);
 
   // ---------------------------------------------------------------- pings
   const pings = [];

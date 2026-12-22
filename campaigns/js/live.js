@@ -3,8 +3,7 @@ import { sb, S, $, $$, esc, q, toast, fail, act, dialog, closeDialog, on, route,
 import { scenePanel } from './adventure.js';
 import { loadSheets, adjust, rewardDialog } from './party.js';
 import { hpMax, hp, ac } from './rules.js';
-import { rollerPanel, wireRoller, rollCard } from './dice.js';
-import { chatPage } from './chat.js';
+import { toolsPanel } from './tools.js';
 import { sessionDialog } from './records.js';
 import { setChrome } from './main.js';
 
@@ -14,7 +13,7 @@ export async function livePage(m, sessionId) {
   if (!s) {
     setChrome({ nav: true, campName: S.camp.name }); m.classList.remove('full');
     const next = sessions.filter(x => x.status === 'scheduled');
-    m.innerHTML = `<div class="pagehead"><div><h1>⚓ Start a session</h1><p>Session mode puts the Adventure Guide, encounters, the party, dice and chat on one screen, and saves your place for next time.</p></div></div>
+    m.innerHTML = `<div class="pagehead"><div><h1>⚓ Start a session</h1><p>Session mode puts the Adventure Guide, encounters, the party, dice and your notes on one screen, and saves your place for next time.</p></div></div>
       <section class="card">${next.length ? `<h2>Which session is this?</h2><ul class="list">${next.map(x => `<li><div class="main"><div class="t">${x.number ? 'Session ' + x.number + ': ' : ''}${esc(x.title || 'Untitled')}</div><div class="note">${x.starts_at ? new Date(x.starts_at).toLocaleString() : 'No date'}</div></div><button class="primary small" data-go="${x.id}">Start</button></li>`).join('')}</ul>` : '<p class="muted">No session is scheduled.</p>'}
       <button id="quick" style="margin-top:10px">Start an unscheduled session now</button></section>`;
     const start = async id => {
@@ -34,9 +33,10 @@ export async function livePage(m, sessionId) {
     <section aria-label="Adventure"><div class="row" style="margin-bottom:8px"><h2 style="margin:0">⚓ ${s.number ? 'Session ' + s.number : 'Live session'}${s.title ? ': ' + esc(s.title) : ''}</h2><span class="spacer"></span><a class="btn small" href="${route('home')}">Leave session mode</a><button class="small primary" id="endsess">End session</button></div>
      ${s.objectives ? `<div class="tip prose"><b>Objectives:</b> ${esc(s.objectives)}</div>` : ''}<div id="scene"><div class="loading"></div></div></section>
     <section aria-label="Combat and party"><div id="enc"></div><h2>Party</h2><div id="mini"></div></section>
-    <section class="chatcol" aria-label="Chat and dice"><details class="x" style="margin:8px"><summary>🎲 Dice</summary><div>${rollerPanel({ compact: true })}<div id="lastroll"></div></div></details><div id="chat" style="flex:1;min-height:0"></div></section></div>`;
-  await Promise.all([scenePanel($('#scene', m)), drawEnc($('#enc', m)), drawMini($('#mini', m)), chatPage($('#chat', m), S.channels.find(c => c.key === 'general')?.id, { compact: true })]);
-  wireRoller($('.chatcol', m), { asName: () => '', onRolled: r => { $('#lastroll', m).innerHTML = rollCard(r); } });
+    <section class="toolcol" aria-label="Dice and notes"><div id="ltools" class="vtt-toolbox"></div></section></div>`;
+  // Chat is in the docked bar along the bottom; this column holds the dice and GM notes.
+  toolsPanel($('#ltools', m), ['dice', 'notes'], { asName: () => '' });
+  await Promise.all([scenePanel($('#scene', m)), drawEnc($('#enc', m)), drawMini($('#mini', m))]);
   let t1, t2;
   on('encounters', () => { clearTimeout(t1); t1 = setTimeout(() => drawEnc($('#enc', m)), 300); });
   on('combatants', () => { clearTimeout(t1); t1 = setTimeout(() => drawEnc($('#enc', m)), 300); });
