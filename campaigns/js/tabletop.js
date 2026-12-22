@@ -675,7 +675,7 @@ async function saveFog(shape) {
 
 // Saves a token's new spot (snapped to the grid). Players move only their own token, through the server.
 async function saveMove(t) {
-  const sn = snap(t); t.x = sn.x; t.y = sn.y; drawTokens();
+  const sn = t.onDeck ? t : snap(t); delete t.onDeck; t.x = sn.x; t.y = sn.y; drawTokens();
   try {
     if (st.gm) await savePiece('tokens', t.id, { x: t.x, y: t.y });
     else { const my = st, mark = () => { my.wrote.set(t.id, Date.now()); bump('tokens', my); }; mark(); try { await q(sb.rpc('vtt_move', { p_token: t.id, p_x: t.x, p_y: t.y })); } finally { mark(); } }
@@ -700,9 +700,12 @@ function ctx3d() {
     selectedProp: () => st.selProp,
     canMoveToken: t => !st.preview && (st.gm || t.member_user === S.user.id),
     canEditProps: () => st.gm && !st.preview,
-    dragToken(t, x, y) {
+    // onDeck: the 3D view already lined the token up with the squares of the ship (or other piece)
+    // it stands on, which need not match the map's squares.
+    dragToken(t, x, y, onDeck) {
       st.drag = st.drag || { id: t.id, sent: 0, moved: true };
-      ({ x, y } = snap({ x, y, size: t.size })); t.x = x; t.y = y; drawTokens();
+      if (onDeck) t.onDeck = true; else { delete t.onDeck; ({ x, y } = snap({ x, y, size: t.size })); }
+      t.x = x; t.y = y; drawTokens();
       if (Date.now() - st.drag.sent > 120) { st.drag.sent = Date.now(); st.rt?.send({ type: 'broadcast', event: 'drag', payload: { id: t.id, x, y } }); }
     },
     dropToken(t) { st.drag = null; saveMove(t); },

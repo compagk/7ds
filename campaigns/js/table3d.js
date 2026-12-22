@@ -139,19 +139,23 @@ export async function open3d(wrap, ctx) {
   // A piece that is hidden in fog casts no shadow for players while the board has fog, so its
   // shadow can't give it away.
   const noShadow = () => fogU.uFogOn.value > 0.5 && !ctx.dmView();
-  const gridded = new WeakMap();
-  function patched(mt, grid, mode) {
+  // Each piece draws its own grid, lined up with its biggest flat top (a ship's deck, a roof, a
+  // stage) and turning with it, so whole squares fill that top edge to edge. pu holds the piece's
+  // grid: uLP its centre on the table, uLR its turn (cos, sin), uLO where its squares start and uLS
+  // the square size, both in the piece's own frame.
+  function patched(mt, grid, mode, pu) {
     if (!mt || !mt.isMeshStandardMaterial) return mt;
     const key = (grid ? 'g' : '') + mode;
-    let cache = gridded.get(mt); if (!cache) gridded.set(mt, cache = {});
+    let cache = pu.mats.get(mt); if (!cache) pu.mats.set(mt, cache = {});
     if (cache[key]) return cache[key];
     const g = mt.clone();
     g.onBeforeCompile = sh => {
-      Object.assign(sh.uniforms, gridU, fogU);
+      Object.assign(sh.uniforms, gridU, fogU, pu.u);
       sh.vertexShader = FOG_VS[0] + sh.vertexShader.replace('#include <worldpos_vertex>', FOG_VS[1]);
-      sh.fragmentShader = 'uniform float uGridOn;\nuniform float uGridS;\nuniform vec2 uGridO;\n' + FOG_FS + 'varying vec3 vGW;\nvarying vec3 vGN;\n' + fogAt + sh.fragmentShader.replace('#include <dithering_fragment>', `#include <dithering_fragment>
+      sh.fragmentShader = 'uniform float uGridOn;\nuniform vec2 uLP;\nuniform vec2 uLR;\nuniform vec2 uLO;\nuniform vec2 uLS;\n' + FOG_FS + 'varying vec3 vGW;\nvarying vec3 vGN;\n' + fogAt + sh.fragmentShader.replace('#include <dithering_fragment>', `#include <dithering_fragment>
         ${grid ? `if (uGridOn > 0.5 && normalize(vGN).y > 0.6) {
-          vec2 gc = (vGW.xz - uGridO) / uGridS, gd = abs(fract(gc - 0.5) - 0.5) / max(1.5 * fwidth(gc), vec2(1e-4));
+          vec2 d = vGW.xz - uLP, lc = vec2(d.x * uLR.x - d.y * uLR.y, d.x * uLR.y + d.y * uLR.x);
+          vec2 gc = (lc - uLO) / uLS, gd = abs(fract(gc - 0.5) - 0.5) / max(1.5 * fwidth(gc), vec2(1e-4));
           gl_FragColor.rgb *= 1.0 - 0.72 * (1.0 - min(min(gd.x, gd.y), 1.0));
         }` : ''}
         float fa = fogA();
@@ -170,6 +174,35 @@ export async function open3d(wrap, ctx) {
     const holder = new T.Group(); obj.position.set(-mid.x, -box.min.y, -mid.z); holder.add(obj); holder.scale.setScalar(k);
     if (see < 1) holder.traverse(o => { if (o.isMesh) { o.material = (Array.isArray(o.material) ? o.material : [o.material]).map(mt => { const c = mt.clone(); c.transparent = true; c.opacity = see; return c; }); if (o.material.length === 1) o.material = o.material[0]; } });
     return holder;
+  }
+  // The piece's biggest flat top: upward-facing faces grouped by height, the height with the most
+  // area wins, and its outline (in the piece's own frame) sets the squares: as many whole squares as
+  // fit across it, stretched or squeezed a little so they meet both edges.
+  function deckGrid(m, cell) {
+    m.updateMatrixWorld(true);
+    const bins = new Map(), a = new T.Vector3(), b = new T.Vector3(), c = new T.Vector3(), ab = new T.Vector3(), ac = new T.Vector3();
+    const box = new T.Box3().setFromObject(m), bin = Math.max(0.02, (box.max.y - box.min.y) / 200);
+    m.traverse(o => {
+      if (!o.isMesh || !o.geometry?.attributes?.position) return;
+      const pos = o.geometry.attributes.position, idx = o.geometry.index, n = idx ? idx.count : pos.count;
+      for (let i = 0; i + 2 < n; i += 3) {
+        const [i0, i1, i2] = idx ? [idx.getX(i), idx.getX(i + 1), idx.getX(i + 2)] : [i, i + 1, i + 2];
+        a.fromBufferAttribute(pos, i0).applyMatrix4(o.matrixWorld); b.fromBufferAttribute(pos, i1).applyMatrix4(o.matrixWorld); c.fromBufferAttribute(pos, i2).applyMatrix4(o.matrixWorld);
+        ab.subVectors(b, a); ac.subVectors(c, a); ab.cross(ac); const area2 = ab.length(); if (area2 < 1e-9) continue;
+        if (Math.abs(ab.y) / area2 < 0.95) continue; // flat enough to stand on
+        const k = Math.round((a.y + b.y + c.y) / 3 / bin);
+        let e = bins.get(k); if (!e) bins.set(k, e = { area: 0, x0: Infinity, x1: -Infinity, z0: Infinity, z1: -Infinity });
+        e.area += area2 / 2;
+        for (const v of [a, b, c]) { e.x0 = Math.min(e.x0, v.x); e.x1 = Math.max(e.x1, v.x); e.z0 = Math.min(e.z0, v.z); e.z1 = Math.max(e.z1, v.z); }
+      }
+    });
+    let best = null, bk = 0;
+    for (const [k, e] of bins) { const near = (bins.get(k - 1)?.area || 0) + (bins.get(k + 1)?.area || 0); if (!best || e.area + near > best.score) { best = { score: e.area + near }; bk = k; } }
+    const r = { x0: box.min.x, x1: box.max.x, z0: box.min.z, z1: box.max.z };
+    if (best) { r.x0 = r.z0 = Infinity; r.x1 = r.z1 = -Infinity; for (const k of [bk - 1, bk, bk + 1]) { const e = bins.get(k); if (!e) continue; r.x0 = Math.min(r.x0, e.x0); r.x1 = Math.max(r.x1, e.x1); r.z0 = Math.min(r.z0, e.z0); r.z1 = Math.max(r.z1, e.z1); } }
+    const fit = (lo, hi) => { const w = hi - lo, n = Math.max(1, Math.round(w / cell)), sz = Math.abs(w / n - cell) <= cell * 0.25 ? w / n : cell; return [(lo + hi) / 2 - n * sz / 2, sz]; };
+    const [ox, sx] = fit(r.x0, r.x1), [oz, sz] = fit(r.z0, r.z1);
+    return { ox, oz, sx, sz };
   }
   function label(text, color = '#f6ecd3') {
     const cv = Object.assign(document.createElement('canvas'), { width: 256, height: 64 }), g = cv.getContext('2d');
@@ -220,18 +253,22 @@ export async function open3d(wrap, ctx) {
       let o = propObjs.get(p.id);
       if (!o || o.userData.sig !== sig) {
         if (o) propsG.remove(o);
-        o = new T.Group(); o.userData = { kind: 'prop', id: p.id, sig }; propObjs.set(p.id, o); propsG.add(o);
+        o = new T.Group(); o.userData = { kind: 'prop', id: p.id, sig, grid: p.grid !== false }; propObjs.set(p.id, o); propsG.add(o);
         const across = Math.max(0.2, p.size * cellW);
         // A clickable footprint so the DM can grab it before (or without) the model.
         const pad = new T.Mesh(new T.CylinderGeometry(across / 2, across / 2, 0.08, 40), new T.MeshBasicMaterial({ color: 0xe0b24f, transparent: true, opacity: 0, depthWrite: false }));
         pad.position.y = 0.06; pad.userData.pad = true; o.add(pad);
         if (link) { const tg = label('🚪 ' + link, '#ffe7a6'); tg.position.y = across * 0.9 + cellW; tg.scale.set(cellW * 4, cellW, 1); tg.userData.linkTag = true; o.add(tg); }
-        const mode = p.fog_mode === 'shape' ? 'shape' : 'hide', grid = p.grid !== false, fix = mt => patched(mt, grid, mode);
+        const mode = p.fog_mode === 'shape' ? 'shape' : 'hide', grid = p.grid !== false;
+        const pu = o.userData.pu = { mats: new WeakMap(), u: { uLP: { value: new T.Vector2() }, uLR: { value: new T.Vector2(1, 0) }, uLO: { value: new T.Vector2() }, uLS: { value: new T.Vector2(cellW, cellW) } } };
+        const fix = mt => patched(mt, grid, mode, pu);
         placeModel(p.model_id, across, p.hidden ? 0.45 : 1).then(m => { if (m && propObjs.get(p.id) === o) { m.userData.body = true;
+          const dg = o.userData.deck = deckGrid(m, cellW); pu.u.uLO.value.set(dg.ox, dg.oz); pu.u.uLS.value.set(dg.sx, dg.sz);
           m.traverse(c => { if (c.isMesh) { c.material = Array.isArray(c.material) ? c.material.map(fix) : fix(c.material); if (mode === 'hide') { c.userData.fogHide = true; c.castShadow = !noShadow(); } } }); o.add(m); if (o.userData.solid) syncPieces(); redraw(); } });
       }
       const [x, z] = toWorld(p.x, p.y);
       o.position.set(x, p.lift * cellW, z); o.rotation.y = -p.turn * Math.PI / 180; o.userData.solid = !!p.solid;
+      if (o.userData.pu) { o.userData.pu.u.uLP.value.set(x, z); o.userData.pu.u.uLR.value.set(Math.cos(o.rotation.y), Math.sin(o.rotation.y)); }
       const pad = o.children.find(c => c.userData.pad); if (pad) pad.material.opacity = sel === p.id ? 0.45 : 0;
     }
     for (const [id, o] of propObjs) if (!seenP.has(id)) { propsG.remove(o); propObjs.delete(id); }
@@ -344,9 +381,20 @@ export async function open3d(wrap, ctx) {
     drag.moved = true; pointer(e);
     const onTop = drag.k === 'token' && ray.intersectObjects(solidBodies(), true)[0];
     if (onTop) hit.copy(onTop.point); else if (!ray.ray.intersectPlane(plane, hit)) return;
+    const deck = onTop && gridU.uGridOn.value > 0.5 && onDeck(owner(onTop.object), hit, drag.item.size);
     const [x, y] = toMap(hit.x, hit.z);
-    if (drag.k === 'token') ctx.dragToken(drag.item, x, y); else { const at = ctx.snapProp ? ctx.snapProp(drag.item, x, y) : { x, y }; drag.item.x = at.x; drag.item.y = at.y; syncPieces(); }
+    if (drag.k === 'token') ctx.dragToken(drag.item, x, y, !!deck); else { const at = ctx.snapProp ? ctx.snapProp(drag.item, x, y) : { x, y }; drag.item.x = at.x; drag.item.y = at.y; syncPieces(); }
   });
+  // A token over a piece's top snaps to that piece's own squares (moves `at` in place).
+  function onDeck(o, at, size) {
+    const g = o?.userData.deck, pu = o?.userData.pu; if (!g || !pu || o.userData.grid === false) return false;
+    const th = o.rotation.y, cs = Math.cos(th), sn = Math.sin(th), dx = at.x - o.position.x, dz = at.z - o.position.z;
+    let lx = dx * cs - dz * sn, lz = dx * sn + dz * cs;
+    const odd = Math.round(size || 1) % 2 === 1, f = (l, o0, s) => odd ? o0 + (Math.floor((l - o0) / s) + 0.5) * s : o0 + Math.round((l - o0) / s) * s;
+    lx = f(lx, g.ox, g.sx); lz = f(lz, g.oz, g.sz);
+    at.x = o.position.x + lx * cs + lz * sn; at.z = o.position.z - lx * sn + lz * cs;
+    return true;
+  }
   const up = () => {
     if (!drag) return; const d = drag; drag = null; controls.enabled = true;
     if (d.k === 'token') { if (d.moved) ctx.dropToken(d.item); else ctx.clickToken(d.item); }
