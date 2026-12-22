@@ -293,10 +293,65 @@ details.x>div{padding:0 12px 12px}
 /* Virtual tabletop */
 .vtt{display:grid;grid-template-columns:300px minmax(0,1fr) 340px;gap:10px;height:calc(100vh - 60px);padding:10px}
 .vtt.player{grid-template-columns:minmax(0,1fr) 420px}
+.vtt.gm{grid-template-columns:minmax(0,1fr)}.vtt.gm.panel-open{grid-template-columns:320px minmax(0,1fr)}
+@media(min-width:901px){.vtt.gm:not(.panel-open)>.vtt-side{display:none}}
 .vtt>aside,.vtt>section{background:var(--paper);border:1px solid var(--line);border-radius:12px;min-height:0}
 .vtt-side{overflow:auto;padding:10px}
-.vtt-tabs{margin-bottom:8px}.vtt-tabs a{padding:8px 8px;font-size:14px}
-.vtt-tabs{flex-wrap:wrap;overflow:visible;row-gap:2px}
+.vtt-sidehead{margin-bottom:6px}.vtt-sidehead h2{margin:0;font-size:18px}
+/* the map fills the stage; the DM's buttons, dice and creature card lie over its edges */
+.vtt-map{flex:1;min-height:0;position:relative;display:flex;flex-direction:column}
+.vtt-tabs{position:absolute;left:8px;top:8px;z-index:4;display:flex;flex-direction:column;gap:4px;max-height:calc(100% - 16px);overflow:auto;scrollbar-width:none}
+.vtt-tabs button{width:58px;min-height:46px;padding:4px 2px;font-size:11px;font-weight:700;line-height:1.2;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;border-radius:10px;background:var(--paper);box-shadow:0 2px 8px rgba(0,0,0,.35)}
+.vtt-tabs button span{font-size:18px}
+.vtt-tabs button.on{background:var(--sea);color:#f6ecd3;border-color:var(--gold)}
+.vtt.gm .vtt-scroll{padding-left:74px}
+.vtt.gm .v3d-ui{left:74px}
+.vtt.gm .vtt-map:has(.fcard:not([hidden]):not(.folded)) .vtt-scroll{padding-bottom:190px}
+/* turn order along the top */
+.fstrip{display:flex;align-items:center;gap:8px;padding:6px 8px;border-bottom:1px solid var(--line);background:var(--paper2)}
+.fstrip[hidden],.fcard[hidden]{display:none}
+.fstrip>button{flex:none}
+.fs-round{flex:none;font-size:13px;color:var(--mute);line-height:1.1;text-align:center}.fs-round b{display:block;font:700 20px Cinzel,Georgia,serif;color:var(--ink)}
+.fs-list{flex:1;min-width:0;display:flex;gap:6px;align-items:center;overflow-x:auto;scrollbar-width:thin;padding:2px}
+.fs-c{position:relative;flex:none;display:flex;align-items:center;gap:6px;min-height:38px;max-width:190px;padding:4px 8px 7px;border-radius:9px;background:var(--paper);overflow:hidden;font-weight:600}
+.fs-c .fs-i{font-size:12px;color:var(--mute)}.fs-c .fs-n{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.fs-c .fs-h{font-size:12px;font-weight:700}
+.fs-c i{position:absolute;left:0;bottom:0;height:4px;background:linear-gradient(90deg,#a3271f,#d4553f)}
+.fs-c.pc i,.fs-c.ally i{background:linear-gradient(90deg,#236b4a,#3f9d70)}
+.fs-c.sel{outline:2px dashed var(--brass);outline-offset:-2px}
+.fs-c.cur{border:2px solid var(--gold);background:var(--brassbg);box-shadow:0 0 0 2px #c8962f33}
+.fs-c.down{opacity:.5}.fs-c.down .fs-n{text-decoration:line-through}
+.fs-hid{flex:none;white-space:nowrap}
+/* the card for whoever is acting, or was tapped */
+.fcard{position:absolute;left:50%;bottom:10px;transform:translateX(-50%);z-index:4;width:min(600px,calc(100% - 168px));background:var(--paper);border:1px solid var(--gold);border-radius:12px;box-shadow:0 8px 30px rgba(0,0,0,.45);padding:6px 10px 8px}
+.fcard.folded{width:min(420px,calc(100% - 168px))}
+.fc-head{display:flex;align-items:center;gap:6px}
+.fc-t{flex:1;min-width:0;display:flex;align-items:center;gap:8px;background:none;border:0;padding:2px 0;min-height:32px;text-align:left}
+.fc-t>b{font-size:17px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.fc-hp{margin-left:auto;white-space:nowrap}.fc-hp>b{font-size:19px}
+.fc-row{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.fc-row input{width:72px;min-height:36px;padding:4px 8px}.fc-row select{width:auto;min-height:36px;padding:2px 6px}.fc-row button{min-height:36px}
+.fc-conds{margin-top:4px}
+.fc-d{margin-top:6px;border-top:1px solid var(--line);padding-top:4px}.fc-d>summary{cursor:pointer;font-weight:700;font-size:14px}
+.fc-stats{max-height:min(210px,28vh);overflow:auto;margin-top:4px}
+.fc-text{white-space:pre-wrap;font-size:14px;line-height:1.55}
+.fc-abil{display:flex;gap:6px;align-items:center;margin-bottom:4px;font-size:14px}.fc-abil>span{flex:1}
+.sbroll{display:inline;min-height:0;padding:0 5px;border-radius:5px;font:inherit;font-weight:700;line-height:1.35;color:var(--red);background:var(--brassbg);border:1px solid var(--brass);cursor:pointer}
+/* the fight list in the drawer */
+.fd-h{margin:0 0 8px}.fd-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:4px}
+.fd-list li{display:flex;align-items:center;gap:6px;border:1px solid var(--line);border-radius:8px;padding:3px 5px;background:var(--paper2)}
+.fd-list li.cur{border:2px solid var(--gold);background:var(--brassbg)}.fd-list li.down{opacity:.55}.fd-list li.hidden-c{border-style:dashed}
+.fd-list .fd-ini{width:46px;min-height:34px;padding:2px;text-align:center;flex:none}
+.fd-n{flex:1;min-width:0;background:none;border:0;padding:2px;text-align:left;min-height:34px;display:flex;flex-direction:column;align-items:flex-start;line-height:1.25}
+.fd-b{margin-top:10px}
+/* the DM's dice */
+.vdice{position:absolute;right:10px;top:8px;z-index:4;width:290px;max-height:calc(100% - 20px);display:flex;flex-direction:column;background:var(--paper);border:1px solid var(--line);border-radius:12px;box-shadow:0 4px 18px rgba(0,0,0,.4)}
+.vd-head{display:flex;align-items:center;gap:6px;padding:5px 6px}.vd-head button{min-height:32px;padding:2px 8px;flex:none}
+.vd-last{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px}.vd-last b{font-size:17px}
+.vd-vis{font-size:12px}.vd-vis.secret{background:var(--brassbg);border-color:var(--brass)}
+.vdice .tool-pane{padding:0 8px 8px}
+.vdice.line .roller>:not(:nth-child(2)),.vdice.line .tool-h,.vdice.line .tool-feed{display:none}
+.vdice.line .roller>:nth-child(2){margin-top:0!important}
+.vdice.mini{width:auto}.vdice.mini .vtt-toolbox,.vdice.mini .vd-vis,.vdice.mini [data-dmore],.vdice.mini .vd-last{display:none}
 .vfold{border:1px solid var(--line);border-radius:8px;margin:6px 0;background:var(--paper)}
 .vfold>summary{cursor:pointer;padding:7px 10px;font-weight:700;list-style:none;display:flex;gap:6px;align-items:center}
 .vfold>summary::-webkit-details-marker{display:none}
@@ -351,7 +406,7 @@ details.x>div{padding:0 12px 12px}
 .vtt-chat{display:flex;flex-direction:column;overflow:hidden}
 .vtt.previewing .vtt-stage{outline:3px solid var(--gold);outline-offset:-3px}
 .vtt.previewing .vtok{cursor:default}
-@media(max-width:1200px){.vtt,.vtt.player{grid-template-columns:1fr;height:auto}.vtt-stage{height:75vh}.vtt-chat{height:60vh}.vtt-side{max-height:none}}
+@media(max-width:1200px){.vtt.player{grid-template-columns:1fr;height:auto}.vtt.player .vtt-stage{height:75vh}.vtt-chat{height:60vh}}
 #vfogshape[hidden],.vbsize[hidden]{display:none}
 
 /* 3D dice overlay */
@@ -383,20 +438,23 @@ body.vtt-app .vtt{height:100vh}
 
 /* Phones and tablets */
 .vtt-board{-webkit-touch-callout:none;-webkit-user-select:none}
-#vpanelbtn,#vpanelx{display:none}
 @media(max-width:900px){
-  .vtt{padding:6px;gap:6px}
-  .vtt-stage{order:-1;height:calc(100dvh - 76px)}
-  body.vtt-app .vtt-stage{height:calc(100dvh - 12px)}
+  .vtt,.vtt.gm.panel-open{padding:6px;gap:6px;grid-template-columns:minmax(0,1fr);height:auto}
+  .vtt-stage,.vtt.player .vtt-stage{order:-1;height:calc(100dvh - 76px)}
+  body.vtt-app .vtt .vtt-stage,body.vtt-app .vtt.player .vtt-stage{height:calc(100dvh - 12px)}
   .vtt-bar{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;touch-action:pan-x}
   .vtt-bar::-webkit-scrollbar{display:none}
   .vtt-bar>*,.vtt-bar .seg button{flex:none;white-space:nowrap}
   .vtt-bar .seg{display:flex;flex:none}
   .vtt-bar .spacer{display:none}
-  #vpanelbtn,#vpanelx{display:inline-flex}
+  .vtt-tabs{position:static;flex-direction:row;padding:4px 6px;max-height:none;flex:none;order:-1}
+  .vtt-tabs button{flex:1 0 50px;width:auto;min-height:44px;box-shadow:none}
+  .vtt.gm .vtt-scroll{padding-left:8px}.vtt.gm .v3d-ui{left:8px}
+  .vdice{top:62px;right:8px}
+  .fcard,.fcard.folded{width:calc(100% - 16px)}
+  .fstrip{flex-wrap:wrap}.fs-list{order:2;flex:1 0 100%}.fs-round b{display:inline;font-size:16px}.fstrip [data-next]{margin-left:auto}
   .vtt.gm .vtt-side{position:fixed;left:0;right:0;bottom:0;height:min(62dvh,600px);max-height:none;z-index:58;transform:translateY(105%);transition:transform .2s;border-radius:14px 14px 0 0;box-shadow:0 -8px 30px #0007;visibility:hidden}
   .vtt.gm.panel-open .vtt-side{transform:none;visibility:visible}
-  .vtt.gm.panel-open #vpanelbtn{background:var(--sea);color:#f6ecd3}
 }
 @media(pointer:coarse){
   .vctx [role=menuitem]{padding:11px 12px}
