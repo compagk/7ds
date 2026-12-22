@@ -15,7 +15,7 @@ export async function tablePage(m) {
   setChrome({ nav: false, campName: S.camp.name + ' · table', full: true });
   m.classList.add('full');
   if (st) { st.t3?.close(); st.t3 = null; st.ro?.disconnect(); } // drawn again without leaving: drop the old 3D view
-  st = { m, gm, boards: [], board: null, tokens: [], state: null, editId: null, tool: 'move', rt: null, mapUrl: '', lastSpot: null, zoom: 1, props: [], models: [], selProp: null, view3d: false, t3: null };
+  st = { m, gm, boards: [], board: null, tokens: [], state: null, editId: null, tool: 'move', rt: null, mapUrl: '', lastSpot: null, zoom: 1, props: [], models: [], selProp: null, view3d: false, t3: null, cursors: new Map() };
   m.innerHTML = `<div class="vtt ${gm ? 'gm' : 'player'}">
    ${gm ? `<aside class="vtt-side" aria-label="Table controls">
      <div class="row" style="margin-bottom:6px"><a class="btn small" href="${route('home')}">‹ Leave table</a><span class="spacer"></span><a class="btn small" href="${route('live')}">⚓ Session</a><button class="small" id="vpanelx" aria-label="Close the controls">✕</button></div>
@@ -54,6 +54,8 @@ export async function tablePage(m) {
   }
   if (gm) $('#vprev', m).onclick = () => { st.preview = !st.preview; const b = $('#vprev', m); b.setAttribute('aria-pressed', st.preview); b.classList.toggle('primary', st.preview); m.querySelector('.vtt').classList.toggle('previewing', st.preview); draw(); };
   act($('#v3d', m), () => toggle3d(!st.view3d));
+  $('#v3dwrap', m).addEventListener('pointermove', e => shareCursor(st.t3?.mapAt(e.clientX, e.clientY) || null));
+  $('#v3dwrap', m).addEventListener('pointerleave', () => shareCursor(null));
   $('#vfs', m).onclick = () => fullScreen(!document.body.classList.contains('vtt-app'));
   act($('#zin', m), () => { st.zoom = Math.min(4, st.zoom * 1.25); layout(); });
   act($('#zout', m), () => { st.zoom = Math.max(0.4, st.zoom / 1.25); layout(); });
@@ -114,6 +116,7 @@ async function connect() {
       const n = p.new; if (p.eventType === 'UPDATE' && n && st.board && n.board_id === st.board.id && !st.drag) { const i = st.tokens.findIndex(x => x.id === n.id); if (i >= 0 && !n.hidden === !st.tokens[i].hidden) { st.tokens[i] = n; drawTokens(); return; } } later(); })
     .on('broadcast', { event: 'sync' }, () => { if (!st.gm) later(); })
     .on('broadcast', { event: 'ping' }, ({ payload }) => showPing(payload))
+    .on('broadcast', { event: 'cursor' }, ({ payload }) => cursorIn(payload))
     .on('broadcast', { event: 'drag' }, ({ payload }) => { const tk = st.tokens.find(x => x.id === payload.id); if (tk && st.drag?.id !== tk.id) { tk.x = payload.x; tk.y = payload.y; drawTokens(); } })
     .subscribe();
   on('handouts', () => { if (st.gm && current() === 'handouts') panel('handouts'); });
@@ -208,6 +211,7 @@ function layout() {
   for (const c of [$('#vgrid', board), $('#vfog', board)]) { c.width = Math.round(w); c.height = Math.round(h); c.style.width = w + 'px'; c.style.height = h + 'px'; }
   drawGrid(); drawFog(); drawTokens();
   if (st.view3d) { $('#v3dwrap', st.m).style.top = $('#vscroll', st.m).offsetTop + 'px'; st.t3?.update(); }
+  if (st.cursors?.size) drawCursors();
 }
 
 function cell() { const { w } = mapSize(); return st.board.grid ? w / st.board.grid : w / 25; }
@@ -260,11 +264,78 @@ function drawTokens() {
   const el = $('#vtokens', st.m); if (!el || !st.board) return;
   const { w, h } = mapSize(), s = cell();
   el.innerHTML = st.tokens.filter(t => dmView() || !t.hidden).map(t => { const d = Math.max(18, t.size * s); const mine = t.member_user === S.user.id;
-    return `<button class="vtok ${t.hidden ? 'hid' : ''} ${mine ? 'mine' : ''}" data-tok="${t.id}" style="left:${t.x * w - d / 2}px;top:${t.y * h - d / 2}px;width:${d}px;height:${d}px;background:${esc(t.color)};font-size:${Math.max(9, Math.min(16, d / 3))}px" title="${esc(t.label)}${t.hidden ? ' (hidden from players)' : ''}" aria-label="${esc(t.label)}">${esc(initials(t.label))}<span>${esc(t.label)}</span></button>`; }).join('');
+    const glow = litColor(t);
+    return `<button class="vtok ${t.hidden ? 'hid' : ''} ${mine ? 'mine' : ''} ${glow ? 'lit' : ''}" data-tok="${t.id}" style="${glow ? `--c:${glow};` : ''}left:${t.x * w - d / 2}px;top:${t.y * h - d / 2}px;width:${d}px;height:${d}px;background:${esc(t.color)};font-size:${Math.max(9, Math.min(16, d / 3))}px" title="${esc(t.label)}${t.hidden ? ' (hidden from players)' : ''}" aria-label="${esc(t.label)}">${esc(initials(t.label))}<span>${esc(t.label)}</span></button>`; }).join('');
   st.t3?.update('pieces');
 }
 // (drawTokens ends by refreshing the 3D pieces too)
 const initials = n => String(n).split(/\s+/).map(x => x[0]).join('').slice(0, 3).toUpperCase();
+
+// ------------------------------------------------------------------ live pointers
+// Each person's pointer on the map is sent to the rest of the table (only on the board that is on
+// the table, so the DM looking at another board shows nothing), and drawn there with their name.
+// A player's character lights up while their pointer is on the map.
+const CUR_COLORS = ['#2b6cb0', '#2f855a', '#b83280', '#6b46c1', '#c05621', '#0f766e', '#9b2c2c'];
+function myCursorColor() {
+  if (st.gm) return '#b7791f';
+  const t = st.tokens.find(x => x.member_user === S.user.id && /^#[0-9a-f]{6}$/i.test(x.color));
+  if (t) return t.color;
+  let h = 0; for (const ch of S.user.id) h = (h * 31 + ch.charCodeAt(0)) >>> 0; return CUR_COLORS[h % CUR_COLORS.length];
+}
+let curSent = 0, curTimer = 0, curLast = null;
+// Someone can have the table open in more than one place (a phone and a computer), so each open
+// table has its own pointer, while the character lights up for any of them.
+const TAB = Math.random().toString(36).slice(2, 10);
+function shareCursor(p) {
+  if (!st?.board || !st.rt || st.state?.board_id !== st.board.id) return;
+  const inside = p && p.x >= 0 && p.x <= 1 && p.y >= 0 && p.y <= 1;
+  if (!inside && (!curLast || curLast.gone)) return;
+  const r4 = v => Math.round(v * 1e4) / 1e4;
+  curLast = inside ? { u: S.user.id, tab: TAB, b: st.board.id, x: r4(p.x), y: r4(p.y), name: st.gm ? 'DM' : (S.me.char_name || S.profile?.display_name || 'Player').slice(0, 40), color: myCursorColor() } : { u: S.user.id, tab: TAB, b: st.board.id, gone: true };
+  // My own character lights up on my screen too.
+  if (inside) st.cursors.set('me', { ...curLast, self: true, at: Date.now() }); else st.cursors.delete('me');
+  litChanged();
+  const send = () => { curSent = Date.now(); curTimer = 0; st?.rt?.send({ type: 'broadcast', event: 'cursor', payload: curLast }); };
+  if (!inside) { clearTimeout(curTimer); send(); return; }
+  if (Date.now() - curSent > 150) send(); else if (!curTimer) curTimer = setTimeout(send, 150); // about 6 a second, under the live service's limits
+}
+function cursorIn(c) {
+  if (!st || !c || typeof c.u !== 'string' || c.u === S.user.id) return; // (my own other devices aren't drawn)
+  const key = c.u + ':' + String(c.tab || '').slice(0, 12);
+  if (c.gone) { st.cursors.delete(key); drawCursors(); return; }
+  if (!(c.x >= 0 && c.x <= 1 && c.y >= 0 && c.y <= 1)) return;
+  st.cursors.set(key, { k: key, u: c.u, b: c.b, x: +c.x, y: +c.y, name: String(c.name || '').slice(0, 40), color: /^#[0-9a-f]{6}$/i.test(c.color) ? c.color : '#2b6cb0', at: Date.now() });
+  drawCursors();
+}
+function activeCursors() {
+  const now = Date.now();
+  for (const [u, c] of st.cursors) if (now - c.at > (c.self ? 60000 : 5000)) st.cursors.delete(u);
+  return [...st.cursors.values()].filter(c => st.board && c.b === st.board.id);
+}
+function litColor(t) {
+  if (!t.member_user || !st.cursors) return '';
+  for (const c of st.cursors.values()) if (c.u === t.member_user && st.board && c.b === st.board.id) return c.color;
+  return '';
+}
+let litKey = '';
+function litChanged() {
+  const m = new Map(); for (const t of st.tokens) { const c = litColor(t); if (c) m.set(t.id, c); }
+  const k = [...m].join(); if (k === litKey) return; litKey = k;
+  drawTokens(); st.t3?.highlight(m);
+}
+function drawCursors() {
+  if (!st?.m) return;
+  const list = activeCursors(), others = list.filter(c => !c.self);
+  const inner = $('#vin', st.m);
+  if (inner) {
+    let box = $('#vcursors', inner); if (!box) { box = Object.assign(document.createElement('div'), { id: 'vcursors' }); inner.append(box); }
+    const { w, h } = mapSize();
+    box.innerHTML = others.map(c => `<div class="vcur" style="left:${c.x * w}px;top:${c.y * h}px;--c:${c.color}"><svg viewBox="0 0 16 20" aria-hidden="true"><path d="M1 1 L1 16 L5 12 L8 19 L11 18 L8 11 L14 11 Z"/></svg><span>${esc(c.name)}</span></div>`).join('');
+  }
+  st.t3?.cursors(others);
+  litChanged();
+}
+setInterval(() => { if (st?.cursors?.size) { const n = st.cursors.size; activeCursors(); if (st.cursors.size !== n) drawCursors(); } }, 1000);
 
 // Links to a handout (the chat's "Open handout") open it on the table instead of another page.
 function openHere(e) {
@@ -365,6 +436,9 @@ function wireBoard() {
   }
   if (board.dataset.touch) return;
   board.dataset.touch = '1';
+  // Live pointer: the rest of the table sees where this person points.
+  board.addEventListener('pointermove', e => { const r = $('#vin', board)?.getBoundingClientRect(); if (r) shareCursor({ x: (e.clientX - r.left) / r.width, y: (e.clientY - r.top) / r.height }); });
+  board.addEventListener('pointerleave', () => shareCursor(null));
   let hold = null, pinch = null, raf = 0;
   const stopHold = () => { clearTimeout(hold?.t); hold = null; };
   board.addEventListener('pointerdown', e => {
@@ -479,7 +553,7 @@ async function toggle3d(on) {
   if (on && st.tool !== 'move') { st.tool = 'move'; $$('[data-tool]', m).forEach(x => x.classList.toggle('on', x.dataset.tool === 'move')); fogBar(); }
   if (on) {
     wrap.style.top = sc.offsetTop + 'px'; wrap.hidden = false; sc.style.visibility = 'hidden';
-    try { const { open3d } = await import('./table3d.js'); if (!st.view3d) return; st.t3?.close(); st.t3 = await open3d(wrap, ctx3d()); wrap.__t3 = st.t3; await st.t3.update(); }
+    try { const { open3d } = await import('./table3d.js'); if (!st.view3d) return; st.t3?.close(); st.t3 = await open3d(wrap, ctx3d()); wrap.__t3 = st.t3; await st.t3.update(); drawCursors(); }
     catch (x) { fail(new Error('The 3D view could not start on this device: ' + x.message)); toggle3d(false); }
   } else { st.t3?.close(); st.t3 = null; wrap.hidden = true; sc.style.visibility = ''; }
 }

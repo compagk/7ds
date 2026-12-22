@@ -199,6 +199,7 @@ export async function open3d(wrap, ctx) {
       o.visible = t.x >= crop.x - 1e-6 && t.x <= crop.x + crop.w + 1e-6 && t.y >= crop.y - 1e-6 && t.y <= crop.y + crop.h + 1e-6;
     }
     for (const [id, o] of tokObjs) if (!seen.has(id)) { tokensG.remove(o); tokObjs.delete(id); }
+    applyLit();
     // scenery
     const props = ctx.props(), seenP = new Set();
     for (const p of props) {
@@ -355,6 +356,47 @@ export async function open3d(wrap, ctx) {
     if (pings.length) dirty = true;
   }
 
+  // ---------------------------------------------------------------- live pointers
+  // Other people's pointers: a small marker with their name, and a glowing ring under the
+  // character of anyone whose pointer is on the table.
+  const curObjs = new Map(); let lit = new Map();
+  function cursors(list) {
+    const seen = new Set();
+    for (const c of list) {
+      const id = c.k || c.u; seen.add(id);
+      let g = curObjs.get(id);
+      if (!g || g.userData.sig !== c.name + c.color) {
+        if (g) scene.remove(g);
+        g = new T.Group(); g.userData.sig = c.name + c.color;
+        const cone = new T.Mesh(new T.CylinderGeometry(0, cellW * 0.22, cellW * 0.6, 16), new T.MeshBasicMaterial({ color: c.color, depthTest: false, transparent: true }));
+        cone.rotation.x = Math.PI; cone.position.y = cellW * 0.3; cone.renderOrder = 7; g.add(cone);
+        const tg = label(c.name, '#ffffff'); tg.position.y = cellW * 1.05; tg.scale.set(cellW * 2.4, cellW * 0.6, 1); g.add(tg);
+        curObjs.set(id, g); scene.add(g);
+      }
+      const [x, z] = toWorld(c.x, c.y); g.position.set(x, standY(x, z, cellW * 0.2) + 0.1, z);
+    }
+    for (const [u, g] of curObjs) if (!seen.has(u)) { scene.remove(g); curObjs.delete(u); }
+    redraw();
+  }
+  function applyLit() {
+    for (const [id, o] of tokObjs) {
+      const want = lit.get(id); let ring = o.children.find(c => c.userData.glow);
+      if (ring && (!want || ring.userData.color !== want)) { o.remove(ring); ring = null; }
+      if (want && !ring) {
+        const t = ctx.tokens().find(x => x.id === id), across = Math.max(0.6, (t?.size || 1) * cellW);
+        ring = new T.Mesh(new T.CylinderGeometry(across * 0.62, across * 0.62, Math.max(0.3, across * 0.12), 40, 1, true), new T.MeshBasicMaterial({ color: want, transparent: true, opacity: 0.85, side: T.DoubleSide, depthTest: false }));
+        ring.userData = { glow: true, color: want }; ring.renderOrder = 6; ring.position.y = 0.15; o.add(ring);
+      }
+    }
+    redraw();
+  }
+  // The spot of the map under a point of the screen, or null off the map.
+  function mapAt(cx, cy) {
+    pointer({ clientX: cx, clientY: cy });
+    if (!ground.visible || !ray.ray.intersectPlane(plane, hit) || Math.abs(hit.x) > W / 2 || Math.abs(hit.z) > D / 2) return null;
+    const [x, y] = toMap(hit.x, hit.z); return { x, y };
+  }
+
   // ---------------------------------------------------------------- loop
   let raf = 0;
   const loop = () => { raf = requestAnimationFrame(loop); if (pings.length) stepPings(performance.now()); if (!dirty) return; dirty = false; renderer.render(scene, camera); };
@@ -362,7 +404,9 @@ export async function open3d(wrap, ctx) {
 
   return {
     async update(what = 'all') { if (dead) return; if (what === 'fog') { drawFog(); syncPieces(); return; } if (what === 'pieces') { syncPieces(); return; } if (!ctx.board()) { ground.visible = fog.visible = false; mapKey = ''; syncPieces(); return; } ground.visible = true; await buildGround(); drawFog(); syncPieces(); },
-    ping, pick,
+    ping, pick, cursors, mapAt,
+    cursorCount: () => curObjs.size, // (used by the browser tests)
+    highlight(m) { lit = m; applyLit(); },
     // Slide this person's view across the table (keyboard panning). x = right, y = forward, in
     // screen terms; the step grows with how far the camera is from what it looks at.
     pan(x, y, dt) {
