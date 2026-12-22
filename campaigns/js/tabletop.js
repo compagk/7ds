@@ -10,6 +10,7 @@ import { turnBar } from './turnbar.js';
 import { fightTable, tokenLabel } from './fight.js';
 import { diceBox } from './dicebox.js';
 import { makeRoom } from './makeroom.js';
+import { openScreen } from './screenwin.js';
 
 const COLORS = { pc: '#2b6cb0', npc: '#2f855a', monster: '#9b2c2c', marker: '#b7791f' };
 let st = null; // page state
@@ -28,6 +29,7 @@ export async function tablePage(m) {
        ${gm ? `<div class="seg" role="group" aria-label="Tool"><button data-tool="move" class="on" title="Move tokens">✋ <span class="lbl">Move</span></button><button data-tool="reveal" title="Drag to reveal part of the map">☀ <span class="lbl">Reveal</span></button><button data-tool="cover" title="Drag to hide part of the map again">☁ <span class="lbl">Hide</span></button><button data-tool="ping" title="Click to point something out">📍 <span class="lbl">Ping</span></button><button data-tool="crop" title="Drag a box: players see only that part of the map">✂️ <span class="lbl">Crop view</span></button></div><span class="seg" id="vfogshape" hidden role="group" aria-label="Fog shape"><button data-shape="box" class="on" title="Drag a box">▭ <span class="lbl">Box</span></button><button data-shape="brush" title="Paint freely, like an eraser (Reveal) or a brush (Hide)">🖌 <span class="lbl">Brush</span></button><label class="vbsize" title="Brush size"><span class="sr">Brush size</span><input type="range" id="vbsize" min="1" max="20" value="4" aria-label="Brush size"></label></span>`
          : `<button class="small" data-tool="ping" title="Click the map to point something out">📍 Ping</button>${!gm ? `<a class="btn small" href="${route('home')}">‹ Leave</a>` : ''}`}
        ${gm ? '<button class="small" id="vrot" hidden title="Turn the map a quarter turn clockwise for everyone (fog, crop and tokens turn with it)">↻ <span class="lbl">Rotate</span></button><button class="small" id="vwhole" hidden title="Switch between the cropped part and the whole map">🗺 Whole map</button><button class="small" id="vprev" aria-pressed="false" title="See the map the way players see it">👁 <span class="lbl">Preview as players</span></button>' : ''}
+       ${gm ? '<button class="small" id="vscreen" title="Your own reference screen, in a window you can put on another monitor">🖥 <span class="lbl">GM screen</span></button>' : ''}
        <button class="small" id="v3d" aria-pressed="false" title="Show the table in 3D">🧊 3D</button>
        <button class="small" id="zout" aria-label="Zoom out">−</button><button class="small" id="zin" aria-label="Zoom in">+</button><button class="small" id="vfs" aria-pressed="false" title="Fill the whole screen with the table">⛶ <span class="lbl">Full screen</span></button></div>
      ${gm ? '<div class="fstrip" id="vfight" role="group" aria-label="Turn order" hidden></div>' : '<div class="turnbar" id="vturn" hidden></div>'}
@@ -54,6 +56,7 @@ export async function tablePage(m) {
   else toolsPanel($('#vtools', m), ['dice']);
   if (gm) $('#vwhole', m).onclick = () => { st.gmWhole = !st.gmWhole; layout(); };
   if (gm) act($('#vrot', m), rotateBoard);
+  if (gm) act($('#vscreen', m), openScreen);
   $$('[data-tool]', m).forEach(b => b.onclick = () => { st.tool = st.tool === b.dataset.tool && !gm ? 'move' : b.dataset.tool; if (b.dataset.tool === 'crop' && !st.gmWhole) { st.gmWhole = true; layout(); } $$('[data-tool]', m).forEach(x => x.classList.toggle('on', x.dataset.tool === st.tool)); fogBar(); });
   if (gm) {
     st.fogShape = localStorage.getItem('7ds-vtt-fogshape') === 'brush' ? 'brush' : 'box';

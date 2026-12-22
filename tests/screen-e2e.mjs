@@ -1,0 +1,138 @@
+// Browser check of the GM screen: its own window, adding, removing, moving and resizing cards, pages,
+// notes and pictures of the DM's own, and following the table. Needs the local stack and web server only;
+// it adds a small book of its own to the library with psql.
+//   SB_KEY=<local key> NODE_PATH=$(npm root -g) node screen-e2e.mjs
+import { createRequire } from 'node:module';
+import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import assert from 'node:assert/strict';
+import { createClient } from '@supabase/supabase-js';
+const { chromium } = createRequire(import.meta.url)('playwright');
+const BASE = process.env.BASE || 'http://127.0.0.1:8080', SHOTS = process.env.SHOTS || '/tmp/shots';
+const CFG = { url: process.env.SB_URL || 'http://127.0.0.1:54321', key: process.env.SB_KEY };
+const DB = process.env.SB_DB || 'postgresql://postgres:postgres@127.0.0.1:54322/postgres';
+fs.mkdirSync(SHOTS, { recursive: true });
+const run = Date.now().toString(36), errors = [], PASS = 'correct-horse-9', pages = [];
+const ok = r => { if (r.error) throw r.error; return r.data; };
+const step = async (label, fn) => { process.stdout.write(label + ' … '); try { await fn(); console.log('ok'); } catch (e) { console.log('FAILED\n' + errors.join('\n')); for (const [i, p] of pages.entries()) await p.screenshot({ path: `${SHOTS}/screen-fail-${i}.png` }).catch(() => {}); await browser.close(); throw e; } };
+const account = async name => { const sb = createClient(CFG.url, CFG.key, { auth: { persistSession: false } }), email = `${name.toLowerCase()}-${run}@example.com`; const r = ok(await sb.auth.signUp({ email, password: PASS, options: { data: { display_name: name } } })); return { sb, email, id: r.user.id }; };
+
+execFileSync('psql', [DB, '-qc', `insert into public.library_docs (doc, title, audience, sort) values ('test-book', 'Test Book', 'player', 99) on conflict (doc) do nothing;
+  insert into public.library_sections (doc, id, ord, title, page, pages, html, body) values
+  ('test-book', 'knots', 0, 'Knots', 4, '{4}', '<section class="pg" data-page="4"><h2>Knots</h2><p>All about zanzibar knots.</p><h4>Bowline</h4><p>The rabbit and the hole. See <a class="xref" data-page="5">page 5</a>.</p><h4>Sheet bend</h4><p>Two ropes.</p></section>', 'All about zanzibar knots. Bowline Sheet bend'),
+  ('test-book', 'tides', 1, 'Tides', 5, '{5}', '<section class="pg" data-page="5"><p>High and low.</p></section>', 'High and low.') on conflict do nothing;`]);
+const gm = await account('Keeper'), mara = await account('Mara');
+const cid = ok(await gm.sb.rpc('create_campaign', { p_name: 'Screen test', p_description: '', p_settings: { starting_level: 3, max_level: 20, allow_import: true, godshards: true } }));
+const inv = ok(await gm.sb.from('campaign_invites').insert({ campaign_id: cid, label: '' }).select().single());
+ok(await mara.sb.rpc('join_campaign', { p_code: inv.code }));
+const npc = ok(await gm.sb.from('codex').insert({ campaign_id: cid, kind: 'npc', name: 'Old Pike', summary: 'Mends nets.' }).select().single());
+ok(await gm.sb.from('monsters').insert({ campaign_id: cid, name: 'Dock rat', data: { ac: 11, hp: 4, cr: '0', text: 'Bite +2.' } }));
+const node = async (kind, title, parent_id, content = {}) => ok(await gm.sb.from('adventure_nodes').insert({ campaign_id: cid, kind, title, parent_id, sort: 0, content }).select().single());
+const adv = await node('adventure', 'Trial', null), s1 = await node('scene', 'The quay', adv.id, { summary: 'Fog on the water.', encounters: [{ name: 'Brawl', foes: [{ name: 'Bruiser', ac: 12, hp: 20, text: 'Fists +4.' }] }] }), s2 = await node('scene', 'The hold', adv.id, { summary: 'Dark below.' });
+ok(await gm.sb.from('campaigns').update({ current_node: s1.id }).eq('id', cid));
+
+const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
+const watch = (p, who) => { pages.push(p); p.on('pageerror', e => errors.push(`[${who}] ${e.message}`)); return p; };
+async function open(who) {
+  const c = await browser.newContext({ viewport: { width: 1360, height: 860 } }); await c.addInitScript(cfg => { window.SEVENDS_CONFIG = cfg; }, CFG);
+  const p = watch(await c.newPage(), who.email);
+  await p.goto(BASE + '/campaigns/'); await p.fill('#authform input[name=email]', who.email); await p.fill('#authform input[name=password]', PASS); await p.click('#authform button[type=submit]'); await p.waitForSelector('.ctile');
+  return p;
+}
+const go = (p, page) => p.goto(`${BASE}/campaigns/#/c/${cid}/${page}`);
+const layout = async () => { const r = ok(await gm.sb.from('gm_notes').select('body').eq('campaign_id', cid).eq('subject_type', 'member')); assert.ok(r.length <= 1, 'one saved layout'); return r[0] ? JSON.parse(r[0].body) : null; };
+const until = async (what, f) => { for (let i = 0; i < 40; i++) { if (await f()) return; await new Promise(r => setTimeout(r, 200)); } throw new Error('Never happened: ' + what); };
+const names = p => p.$$eval('.gs-card', els => els.sort((a, b) => a.style.order - b.style.order).map(e => e.querySelector('.gs-t').textContent));
+const card = (p, title) => p.locator('.gs-card', { has: p.locator('.gs-t', { hasText: title }) });
+const G = await open(gm), M = await open(mara); let W;
+
+await step('the GM screen opens from the table in its own window, and only once', async () => {
+  await go(G, 'table'); await G.waitForSelector('#vscreen');
+  [W] = await Promise.all([G.waitForEvent('popup'), G.click('#vscreen')]); watch(W, 'screen'); await W.setViewportSize({ width: 1840, height: 1300 });
+  await W.waitForSelector('.gs-card.k-party .gs-pc'); await W.waitForSelector('.gs-card.k-scene .gs-scene');
+  assert.equal(await W.locator('#bar').isVisible(), false); assert.equal(await W.locator('#cdock').count(), 0);
+  await W.evaluate(() => { window.stillHere = 1; }); const n = G.context().pages().length;
+  await G.click('#vscreen'); await G.waitForTimeout(800); assert.equal(G.context().pages().length, n); assert.equal(await W.evaluate(() => window.stillHere), 1);
+});
+await step('players have no GM screen', async () => {
+  await go(M, 'home'); await M.waitForSelector('.banner h1'); assert.equal(await M.locator('#nav a[href$="/screen"]').count(), 0);
+  await go(M, 'screen'); await M.waitForSelector('text=That page is for the Dungeon Master'); await go(M, 'home');
+});
+await step('cards are added from the drawer: campaign entries, creatures, one part of a book page', async () => {
+  await W.click('[data-add]'); await W.waitForSelector('.gs-items');
+  await W.fill('.gs-drawer input[type=search]', 'pike'); await W.click('[aria-label="Add Old Pike"]'); await card(W, 'Old Pike').locator('text=Mends nets.').waitFor();
+  await W.fill('.gs-drawer input[type=search]', 'dock rat'); await W.click('[aria-label="Add Dock rat"]'); await card(W, 'Dock rat').locator('text=Bite +2.').waitFor();
+  await W.fill('.gs-drawer input[type=search]', 'bruiser'); await W.click('[aria-label="Add Bruiser"]'); await card(W, 'Bruiser').locator('text=Fists +4.').waitFor();
+  await W.fill('.gs-drawer input[type=search]', 'zanzibar'); await W.click('.gs-item:has-text("Knots")'); await W.waitForSelector('#dlg .gs-hit');
+  await W.click('#dlg [data-part="Bowline"]'); await W.keyboard.press('Escape');
+  await card(W, 'Bowline').locator('text=The rabbit').waitFor(); assert.doesNotMatch(await card(W, 'Bowline').textContent(), /Two ropes|zanzibar/);
+  await card(W, 'Bowline').locator('a.xref').click(); await W.waitForSelector('#dlg:has-text("High and low.")'); await W.keyboard.press('Escape');
+  assert.match(W.url(), /\/screen$/);
+  await until('saved', async () => (await layout())?.pages[0].cards.some(c => c.part === 'Bowline'));
+});
+await step('a card is removed, and Undo brings it back to the same place', async () => {
+  const before = await names(W); await card(W, 'Dock rat').locator('.gs-x').click(); assert.ok(!(await names(W)).includes('Dock rat'));
+  await W.click('[data-undo]'); await card(W, 'Dock rat').locator('text=Bite +2.').waitFor(); assert.deepEqual(await names(W), before);
+  await W.click('[data-close]');
+});
+await step('cards are dragged to a new place and resized, and stay that way after a reload', async () => {
+  const mouse = async (from, to) => { await W.mouse.move(...from); await W.mouse.down(); await W.mouse.move(from[0] + 12, from[1] + 12); await W.mouse.move(...to, { steps: 6 }); await W.mouse.up(); };
+  const a = await card(W, 'Old Pike').locator('.gs-head').boundingBox(), b = await W.locator('.gs-card.k-party').boundingBox();
+  await mouse([a.x + a.width / 2, a.y + 10], [b.x + 20, b.y + 40]); assert.equal((await names(W))[0], 'Old Pike');
+  await W.locator('.gs-scroll').evaluate(e => { e.scrollTop = 0; });
+  const box = await card(W, 'Old Pike').boundingBox(); await mouse([box.x + box.width - 6, box.y + box.height - 6], [box.x + box.width * 1.9, box.y + box.height + 120]);
+  const now = await card(W, 'Old Pike').boundingBox(); assert.ok(now.width > box.width * 1.8 && now.height > box.height + 70, 'larger');
+  await until('saved', async () => { const c = (await layout()).pages[0].cards[0]; return c.ref === npc.id && c.w === 2 && c.h; });
+  await W.reload(); await card(W, 'Old Pike').locator('text=Mends nets.').waitFor(); assert.equal((await names(W))[0], 'Old Pike');
+  const again = await card(W, 'Old Pike').boundingBox(); assert.ok(Math.abs(again.width - now.width) < 4 && Math.abs(again.height - now.height) < 4);
+});
+await step('the arrow keys move and resize a card too', async () => {
+  await card(W, 'Old Pike').locator('.gs-grip').focus(); await W.keyboard.press('ArrowRight'); assert.equal((await names(W))[1], 'Old Pike');
+  await card(W, 'Old Pike').locator('.gs-size').focus(); await W.keyboard.press('ArrowLeft'); await until('narrower', async () => (await layout()).pages[0].cards[1].w === 1);
+});
+await step('pages: a new one, a card dragged onto its tab, renaming and deleting', async () => {
+  await W.click('[data-newpage]'); await W.fill('#gspf input', 'Town'); await W.click('#gspf .primary'); await W.waitForSelector('.gs-pages .on:has-text("Town")'); await W.waitForSelector('.gs-empty:visible'); await W.click('[data-close]');
+  await W.click('.gs-pages button:has-text("Main")'); await card(W, 'Old Pike').locator('text=Mends nets.').waitFor();
+  await card(W, 'Old Pike').locator('.gs-grip').scrollIntoViewIfNeeded();
+  const a = await card(W, 'Old Pike').locator('.gs-grip').boundingBox(), t = await W.locator('.gs-pages button:has-text("Town")').boundingBox();
+  await W.mouse.move(a.x + 8, a.y + 8); await W.mouse.down(); await W.mouse.move(a.x + 30, a.y + 30); await W.mouse.move(t.x + 15, t.y + 10, { steps: 5 }); await W.mouse.up();
+  assert.ok(!(await names(W)).includes('Old Pike')); await W.click('.gs-pages button:has-text("Town")'); await card(W, 'Old Pike').locator('text=Mends nets.').waitFor();
+  await W.click('.gs-pages .on'); await W.fill('#gspf input', 'Bellhaven'); await W.click('#gspf .primary'); await W.waitForSelector('.gs-pages .on:has-text("Bellhaven")');
+});
+await step('the DM\'s own note and picture; the note stays in step with the one at the table', async () => {
+  await W.click('[data-add]'); await W.click('[data-write]'); await W.fill('#gsnf input', 'Prices'); await W.click('#gsnf .primary');
+  await W.fill('.gs-note', 'Rope 1 Crown'); await card(W, 'Prices').locator('text=Saved').waitFor();
+  await G.click('[data-tab=notes]'); await G.waitForSelector('#vpanel textarea'); assert.equal(await G.inputValue('#vpanel textarea'), 'Rope 1 Crown');
+  await G.fill('#vpanel textarea', 'Rope 2 Crowns'); await W.waitForFunction(() => document.querySelector('.gs-note').value === 'Rope 2 Crowns');
+  await W.fill('.gs-note', 'Rope 3 Crowns'); await G.waitForFunction(() => document.querySelector('#vpanel textarea').value === 'Rope 3 Crowns');
+  await W.setInputFiles('.gs-drawer input[type=file]', new URL('../assets/art/map.jpg', import.meta.url).pathname); await W.waitForFunction(() => document.querySelector('.gs-img')?.naturalWidth > 0);
+  const h = ok(await mara.sb.from('handouts').select('id').eq('campaign_id', cid)); assert.equal(h.length, 0, 'players do not see it'); await W.click('[data-close]');
+});
+await step('"Add to GM screen" on the library page puts the page on the open screen at once', async () => {
+  const L = watch(await G.context().newPage(), 'library'); await go(L, 'library/test-book/tides'); await L.click('#pin'); await L.waitForSelector('.toast:has-text("on your GM screen")');
+  await card(W, 'Tides').locator('text=High and low.').waitFor(); await L.close();
+});
+await step('two devices changing the screen at the same time both keep their change', async () => {
+  const D2 = watch(await open(gm), 'second device'); await go(D2, 'screen'); await card(D2, 'Tides').waitFor();
+  await card(W, 'Tides').locator('.gs-x').click(); await until('saved', async () => !JSON.stringify(await layout()).includes('tides'));
+  await card(D2, 'Prices').locator('.gs-grip').focus(); await D2.keyboard.press('ArrowRight');
+  await until('merged', async () => { const p = (await layout()).pages.find(x => x.name === 'Bellhaven'); return p.cards.at(-1).t === 'Prices' && !p.cards.some(c => c.sec === 'tides'); });
+  await D2.context().close();
+});
+await step('the scene card follows the scene chosen at the table', async () => {
+  await W.click('.gs-pages button:has-text("Main")'); await W.waitForSelector('.k-scene:has-text("Fog on the water.")'); assert.equal(await W.locator('.k-scene button.primary').count(), 0);
+  await G.click('[data-tab=scene]'); await G.selectOption('#scenepick', s2.id); await W.waitForSelector('.k-scene:has-text("Dark below.")');
+});
+await step('the fight card follows the fight, with the stat block of whoever is acting', async () => {
+  const e = ok(await gm.sb.from('encounters').insert({ campaign_id: cid, name: 'Dock fight', status: 'prepared' }).select().single());
+  const f = (name, initiative, text) => ({ encounter_id: e.id, campaign_id: cid, name, kind: 'monster', init_bonus: 0, hp: 10, hp_max: 10, ac: 12, initiative, hidden: false, statblock: { text } });
+  ok(await gm.sb.from('combatants').insert([f('Thug', 12, 'Club +3.'), f('Archer', 8, 'Bow +5.')])); ok(await gm.sb.from('encounters').update({ status: 'active', round: 1, turn: 0, started_at: new Date().toISOString() }).eq('id', e.id));
+  await W.waitForSelector('.k-fight .cur:has-text("Thug")'); await W.waitForSelector('.k-fight .prose:has-text("Club +3.")');
+  ok(await gm.sb.from('encounters').update({ turn: 1 }).eq('id', e.id)); await W.waitForSelector('.k-fight .prose:has-text("Bow +5.")');
+  await W.click('.k-fight [data-c]:has-text("Thug")'); await W.waitForSelector('.k-fight .prose:has-text("Club +3.")');
+  ok(await gm.sb.from('encounters').update({ status: 'ended' }).eq('id', e.id)); await W.waitForSelector('.k-fight:has-text("No fight right now")');
+});
+await step('a player cannot read the saved screen', async () => { assert.equal(ok(await mara.sb.from('gm_notes').select('id')).length, 0); });
+await W.setViewportSize({ width: 390, height: 800 }).catch(() => {});
+await step('no page errors', async () => { assert.deepEqual(errors, []); });
+await browser.close();

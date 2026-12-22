@@ -1,0 +1,524 @@
+// The GM screen: a page of cards the DM puts together, made for a second monitor beside the table.
+// Each card shows something from the campaign or the books. Cards are for reading: hit points, turns
+// and scene progress are changed at the table and show here at once. (Notes can be written in.)
+// The layout and how it is saved are in screenwin.js.
+import { sb, S, $, $$, esc, q, toast, fail, act, dialog, closeDialog, confirmBox, on, route, fmt, clean, uid, sg, keptFile, fileUrl, uploadFile, tell } from './core.js';
+import { screenStore, cardKey, pageAt, addCard, addPage, inScreenWindow } from './screenwin.js';
+import { loadDocs, loadToc, enhanceBook, dropTitle, QUICK } from './library.js';
+import { sceneView } from './adventure.js';
+import { loadSheets } from './party.js';
+import { fightModel, activePlayers, isDown } from './fightmodel.js';
+import { hpMax, hp, ac, PB, M, passive, saveBonus, skillBonus, weaponAttack, rCap, dCap, ABIL, SKILLS, UNBOUND_RANKS, GODSHARD_RANKS, CONDITION_TEXT } from './rules.js';
+
+const ROW = 38;                 // height of one grid row, gap included (see .gs-grid)
+const SIZE = '7ds-screen-text'; // text size, per browser: it depends on the monitor
+const SIZES = [0.85, 1, 1.15, 1.3, 1.5];
+
+let gs = null; // the open screen
+
+export async function screenPage(m) {
+  gs?.cards.forEach(c => c.end());
+  const store = screenStore();
+  const my = gs = { m, store, cards: new Map(), index: null, find: '', cat: '' };
+  await store.load();
+  if (!m.isConnected) return;
+  document.title = `GM screen · ${S.camp.name}`;
+  m.innerHTML = `<div class="gs">
+    <header class="gs-bar">${inScreenWindow() ? '' : `<a class="btn small" href="${route('home')}">‹ Campaign</a>`}<b class="gs-camp">${esc(S.camp.name)}</b>
+      <nav class="gs-pages" aria-label="Pages of the screen"></nav><span class="spacer"></span>
+      <button class="small" data-size="-1" aria-label="Smaller text" title="Smaller text">A−</button><button class="small" data-size="1" aria-label="Larger text" title="Larger text">A+</button>
+      <button class="small" data-fs title="Fill the whole monitor">⛶ <span class="lbl">Full screen</span></button>
+      <button class="small primary" data-add aria-expanded="false">➕ Add</button></header>
+    <div class="gs-main"><div class="gs-scroll"><div class="gs-grid"></div><p class="gs-empty muted" hidden>This page is empty. Press ➕ Add and pick what you want to see here.</p></div>
+      <aside class="gs-drawer" aria-label="Add to the screen" hidden></aside></div></div>`;
+  const size = by => { const i = Math.max(0, Math.min(SIZES.length - 1, (SIZES.indexOf(+localStorage.getItem(SIZE) || 1) + SIZES.length) % SIZES.length + by)); localStorage.setItem(SIZE, SIZES[i]); $('.gs-grid', m).style.setProperty('--gs-text', SIZES[i]); refit(); };
+  $$('[data-size]', m).forEach(b => b.onclick = () => size(+b.dataset.size)); size(0);
+  $('[data-fs]', m).onclick = () => (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen()).catch(fail);
+  $('[data-add]', m).onclick = () => drawer($('.gs-drawer', m).hidden);
+  dragging($('.gs-grid', m));
+  const ro = new ResizeObserver(() => { if (!m.isConnected) return ro.disconnect(); refit(); }); ro.observe($('.gs-scroll', m));
+  // Something was added elsewhere on the site, or changed on another device.
+  const again = async () => { if (gs !== my || !m.isConnected || store.busy()) return; const was = JSON.stringify(store.data); await store.load(); if (gs === my && JSON.stringify(store.data) !== was) draw(); };
+  on('win:screen', () => again().catch(fail));
+  const focus = () => { if (gs !== my || !m.isConnected) return removeEventListener('focus', focus); again().catch(console.warn); };
+  addEventListener('focus', focus);
+  draw();
+}
+
+const page = () => pageAt(gs.store.data);
+// Makes a change to the layout, shows it, and saves it.
+function change(f) {
+  let saved; try { saved = gs.store.do(f); } catch (x) { fail(x); return; }
+  saved.catch(fail); draw();
+}
+
+// ---------------------------------------------------------------- pages and grid
+const cols = () => getComputedStyle($('.gs-grid', gs.m)).gridTemplateColumns.split(' ').length;
+
+function draw() {
+  drawPages();
+  const grid = $('.gs-grid', gs.m), list = page().cards, keep = new Set(list.map(c => c.id));
+  for (const [id, c] of gs.cards) if (!keep.has(id)) { c.end(); c.el.remove(); gs.cards.delete(id); }
+  list.forEach((card, i) => {
+    let c = gs.cards.get(card.id);
+    if (!c) { c = makeCard(card); gs.cards.set(card.id, c); grid.append(c.el); c.load(); }
+    c.card = card; c.el.style.order = i; fit(c);
+  });
+  $('.gs-empty', gs.m).hidden = !!list.length;
+  marks();
+}
+
+function drawPages() {
+  const nav = $('.gs-pages', gs.m), at = page().id;
+  nav.innerHTML = gs.store.data.pages.map(p => `<button type="button" class="small ${p.id === at ? 'on' : ''}" data-page="${esc(p.id)}" ${p.id === at ? 'aria-current="page" title="Press again to rename or delete this page"' : ''}>${esc(p.name)}${p.id === at ? ' <span aria-hidden="true">✎</span>' : ''}</button>`).join('') + '<button type="button" class="small ghost" data-newpage aria-label="New page" title="New page">＋</button>';
+  $$('[data-page]', nav).forEach(b => b.onclick = () => { const id = b.dataset.page; if (id === at) pageDialog(page()); else { change(d => { d.at = id; }); $('.gs-scroll', gs.m).scrollTop = 0; } });
+  $('[data-newpage]', nav).onclick = () => pageDialog(null);
+}
+
+function pageDialog(p) {
+  const only = gs.store.data.pages.length < 2;
+  const d = dialog(`<form id="gspf"><h2>${p ? 'This page' : 'New page'}</h2><label class="fld"><span>Name</span><input name="name" maxlength="40" required value="${esc(p?.name || '')}" placeholder="Sea travel"></label>
+    <div class="row end">${p && !only ? '<button type="button" class="danger" id="gspdel">Delete page</button><span class="spacer"></span>' : ''}<button type="button" onclick="this.closest('dialog').close()">Cancel</button><button class="primary">${p ? 'Save' : 'Create'}</button></div></form>`);
+  $('#gspf', d).onsubmit = e => {
+    e.preventDefault(); const name = e.target.name.value.trim(); if (!name) return;
+    const id = p?.id || uid(); closeDialog();
+    change(p ? x => { const y = x.pages.find(z => z.id === id); if (y) y.name = name; } : x => addPage(x, { id, name, cards: [] }));
+    if (!p) drawer(true);
+  };
+  act($('#gspdel', d), async () => {
+    if (!await confirmBox(`Delete the page “${esc(p.name)}” and its ${p.cards.length} card${p.cards.length === 1 ? '' : 's'}? What the cards show stays in the campaign.`, 'Delete page', true)) return;
+    closeDialog(); change(x => { if (x.pages.length > 1) x.pages = x.pages.filter(y => y.id !== p.id); if (x.at === p.id) x.at = x.pages[0].id; });
+  });
+}
+
+// A card without a height of its own is as tall as its content, up to a limit.
+function fit(c) {
+  const k = KINDS[c.card.k], w = Math.min(c.card.w || k.w || 1, cols());
+  let h = c.card.h;
+  if (!h) {
+    const b = $('.gs-body', c.el), in1 = b.firstElementChild;
+    h = Math.max(3, Math.min(k.max || 13, Math.ceil(((in1?.getBoundingClientRect().height || 60) + $('.gs-head', c.el).offsetHeight + 34) / ROW)));
+  }
+  c.el.style.gridColumn = 'span ' + w; c.el.style.gridRow = 'span ' + h;
+}
+function refit() { gs?.cards.forEach(fit); }
+
+function remove(id) {
+  const p = page(), at = p.cards.findIndex(c => c.id === id), card = p.cards[at], pid = p.id; if (!card) return;
+  change(d => { const x = d.pages.find(y => y.id === pid); if (x) x.cards = x.cards.filter(c => c.id !== id); });
+  toast(`${esc(titleOf(card))} removed from the screen. <button type="button" class="small" data-undo>Undo</button>`, { ms: 7000 });
+  const t = $('#toasts').lastElementChild;
+  $('[data-undo]', t).onclick = () => { t.remove(); change(d => { const x = d.pages.find(y => y.id === pid) || pageAt(d); if (!x.cards.some(c => c.id === id)) x.cards.splice(at, 0, card); }); };
+}
+
+const titleOf = card => card.t || KINDS[card.k]?.title || 'Card';
+
+function makeCard(card) {
+  const k = KINDS[card.k], el = document.createElement('section');
+  el.className = 'gs-card k-' + (k ? card.k : 'none'); el.dataset.id = card.id; el.setAttribute('aria-label', titleOf(card));
+  el.innerHTML = `<header class="gs-head" title="Drag to move"><button type="button" class="gs-grip" aria-label="Move ${esc(titleOf(card))}. Use the arrow keys." title="Drag to move, or use the arrow keys">⠿</button><h3><span aria-hidden="true">${k?.icon || '❔'}</span> <span class="gs-t">${esc(titleOf(card))}</span></h3><span class="gs-tools"></span><button type="button" class="gs-x" aria-label="Remove ${esc(titleOf(card))}" title="Remove from the screen">✕</button></header>
+    <div class="gs-body" tabindex="0"><div class="gs-in"><div class="loading"></div></div></div>
+    <button type="button" class="gs-size" aria-label="Resize ${esc(titleOf(card))}. Use the arrow keys." title="Drag to resize. Double-click to fit the content."></button>`;
+  const offs = [], c = { card, el, dead: false };
+  c.end = () => { c.dead = true; offs.forEach(f => f?.()); offs.length = 0; };
+  const inner = $('.gs-in', el);
+  const ctx = {
+    card, tools: $('.gs-tools', el), body: $('.gs-body', el),
+    alive: () => !c.dead && el.isConnected,
+    on: (t, f) => offs.push(on(t, x => { if (!c.dead) f(x); })),
+    title: t => { $('.gs-t', el).textContent = t; },
+    fit: () => { if (!c.dead) fit(c); },
+  };
+  c.load = async () => {
+    try { if (!k) throw new Error('This card needs a newer version of the site. Reload the page.'); await k.draw(inner, ctx); }
+    catch (x) { inner.innerHTML = `<p class="err">${esc(x.message)}</p>`; }
+    ctx.fit();
+  };
+  inner.addEventListener('load', ctx.fit, true); inner.addEventListener('toggle', ctx.fit, true); // pictures arriving, folds opening
+  $('.gs-x', el).onclick = () => remove(card.id);
+  el.addEventListener('click', links);
+  return c;
+}
+
+// Links inside a card open over the screen instead of leaving it.
+function links(e) {
+  const a = e.target.closest('a[href^="#"]'); if (!a || a.target === '_blank' || e.defaultPrevented) return;
+  e.preventDefault();
+  const m = /\/library\/([^/]+)\/([^/]+)$/.exec(a.getAttribute('href'));
+  if (m) peek(decodeURIComponent(m[1]), decodeURIComponent(m[2])).catch(fail);
+  else window.open(a.href, '_blank', 'noopener');
+}
+
+// ---------------------------------------------------------------- moving and resizing
+function dragging(grid) {
+  const place = (id, before) => change(d => {
+    const p = pageAt(d), i = p.cards.findIndex(c => c.id === id); if (i < 0) return;
+    const [c] = p.cards.splice(i, 1), j = before ? p.cards.findIndex(x => x.id === before) : -1;
+    p.cards.splice(j < 0 ? p.cards.length : j, 0, c);
+  });
+  const resize = (id, w, h) => change(d => { const c = pageAt(d).cards.find(x => x.id === id); if (c) { c.w = w; if (h) c.h = h; else delete c.h; } });
+  const spans = el => ({ w: +el.style.gridColumn.replace(/\D/g, '') || 1, h: +el.style.gridRow.replace(/\D/g, '') || 4 });
+  const clearMarks = () => $$('.gs-drop,.gs-before,.gs-after', gs.m).forEach(x => x.classList.remove('gs-drop', 'gs-before', 'gs-after'));
+
+  grid.addEventListener('pointerdown', e => {
+    const el = e.target.closest('.gs-card'); if (!el || e.button) return;
+    const corner = e.target.closest('.gs-size'), head = e.target.closest('.gs-head');
+    if (!corner && (!head || (e.target.closest('button,select,a,input') && !e.target.closest('.gs-grip')))) return;
+    if (e.pointerType !== 'mouse' && !corner && !e.target.closest('.gs-grip')) return; // a finger on the title scrolls the page
+    const id = el.dataset.id, x0 = e.clientX, y0 = e.clientY, box = el.getBoundingClientRect(), n = cols();
+    let on = false, to = null, size = null;
+    const move = ev => {
+      if (!on && Math.hypot(ev.clientX - x0, ev.clientY - y0) < 6) return;
+      if (!on) { on = true; el.classList.add(corner ? 'gs-sizing' : 'gs-moving'); document.body.classList.add('gs-busy'); }
+      ev.preventDefault();
+      if (corner) {
+        const col = grid.clientWidth / n;
+        size = { w: Math.max(1, Math.min(n, Math.round((box.width + ev.clientX - x0) / col))), h: Math.max(3, Math.min(40, Math.round((box.height + ev.clientY - y0) / ROW))) };
+        el.style.gridColumn = 'span ' + size.w; el.style.gridRow = 'span ' + size.h; return;
+      }
+      const sc = $('.gs-scroll', gs.m), s = sc.getBoundingClientRect();
+      if (ev.clientY > s.bottom - 50) sc.scrollTop += 18; else if (ev.clientY < s.top + 40) sc.scrollTop -= 18;
+      clearMarks(); to = null;
+      const under = document.elementFromPoint(ev.clientX, ev.clientY), tab = under?.closest('[data-page]'), other = under?.closest('.gs-card');
+      if (tab && tab.dataset.page !== page().id) { tab.classList.add('gs-drop'); to = { page: tab.dataset.page }; }
+      else if (other && other !== el) {
+        const r = other.getBoundingClientRect(), first = ev.clientX < r.left + r.width / 2, list = page().cards.filter(c => c.id !== id), i = list.findIndex(c => c.id === other.dataset.id);
+        other.classList.add(first ? 'gs-before' : 'gs-after'); to = { before: (first ? list[i] : list[i + 1])?.id || null };
+      } else if (!other && under && grid.contains(under)) to = { before: null };
+    };
+    const up = ev => {
+      removeEventListener('pointermove', move); removeEventListener('pointerup', up); removeEventListener('pointercancel', up);
+      el.classList.remove('gs-moving', 'gs-sizing'); document.body.classList.remove('gs-busy'); clearMarks();
+      if (!on) return;
+      if (ev.type === 'pointercancel') return draw();
+      if (size) return resize(id, size.w, size.h);
+      if (to?.page) {
+        const pid = to.page, name = gs.store.data.pages.find(p => p.id === pid)?.name;
+        change(d => { const a = pageAt(d), b = d.pages.find(p => p.id === pid), c = a.cards.find(x => x.id === id); if (!b || !c) return; addCard(d, c, pid); a.cards = a.cards.filter(x => x.id !== id); });
+        toast(`Moved to ${esc(name)}.`);
+      } else if (to) place(id, to.before);
+    };
+    addEventListener('pointermove', move); addEventListener('pointerup', up); addEventListener('pointercancel', up);
+  });
+  grid.addEventListener('dblclick', e => { const el = e.target.closest('.gs-size')?.closest('.gs-card'); if (el) resize(el.dataset.id, spans(el).w, 0); });
+  grid.addEventListener('keydown', e => {
+    const b = e.target.closest('.gs-grip,.gs-size'), step = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key]; if (!b || !step) return;
+    e.preventDefault();
+    const el = b.closest('.gs-card'), id = el.dataset.id, list = page().cards, i = list.findIndex(c => c.id === id);
+    if (b.classList.contains('gs-size')) { const s = spans(el); resize(id, Math.max(1, Math.min(cols(), s.w + step[0])), Math.max(3, Math.min(40, s.h + step[1]))); return; }
+    const by = step[0] + step[1]; if (by < 0 && i > 0) place(id, list[i - 1].id); else if (by > 0 && i < list.length - 1) place(id, list[i + 2]?.id || null);
+  });
+}
+
+// ---------------------------------------------------------------- book pages
+const pages = new Map(); // doc/section → its text, for as long as the window is open
+async function bookPage(doc, sec) {
+  const k = doc + '/' + sec;
+  if (!pages.has(k)) pages.set(k, q(sb.from('library_sections').select('id,title,page,html,body').eq('doc', doc).eq('id', sec).maybeSingle()).catch(e => { pages.delete(k); throw e; }));
+  const s = await pages.get(k); if (!s) throw new Error('This page is not in the installed books any more.');
+  const box = document.createElement('div'); box.className = 'book';
+  box.innerHTML = s.html ? dropTitle(clean(s.html), s.title) : `<p class="prose">${esc(s.body)}</p>`;
+  return { ...s, box };
+}
+// A heading and what belongs to it can be a card of its own. It is found again by its words,
+// and by its number among headings with the same words.
+const words = h => h.textContent.replace(/\s+/g, ' ').trim();
+function headings(box) {
+  const seen = new Map();
+  return $$('h2,h3,h4,h5', box).map(h => { const t = words(h), n = seen.get(t) || 0; seen.set(t, n + 1); return { h, t, n }; }).filter(x => x.t);
+}
+function under(h) {
+  const out = [h];
+  for (let n = h.nextElementSibling; n && !(/^H[2-5]$/.test(n.tagName) && n.tagName <= h.tagName) && !n.matches('nav.pnav'); n = n.nextElementSibling) out.push(n);
+  return out;
+}
+const plain = t => t.replace(/^[A-Z]-\d+\s*[·•—–-]\s*/, '');
+// The six ability scores of a creature run together in the book's text; they read better as boxes.
+function scores(box) {
+  for (const b of $$('b', box)) {
+    const m = /^\s*STR DEX CON INT WIS CHA\s+((?:\d+ \([+−-]\d+\)\s*){6})$/.exec(b.textContent); if (!m) continue;
+    const v = m[1].match(/\d+ \([+−-]\d+\)/g), d = document.createElement('span'); d.className = 'gs-abil';
+    d.innerHTML = ABIL.map((a, i) => `<span><small>${a}</small><b>${esc(v[i].split(' ')[1].slice(1, -1))}</b><small>${esc(v[i].split(' ')[0])}</small></span>`).join('');
+    b.replaceWith(d);
+  }
+}
+
+// Shows a page of a book over the screen; the whole page or any part of it can be added.
+async function peek(doc, sec, find = '') {
+  const s = await bookPage(doc, sec), name = (await loadDocs()).find(d => d.doc === doc)?.title || '';
+  const heads = headings(s.box);
+  for (const { h, t, n } of heads) { const b = Object.assign(document.createElement('button'), { type: 'button', className: 'small gs-part', textContent: '➕' }); b.dataset.part = t; b.dataset.n = n; b.title = 'Add only this part'; b.setAttribute('aria-label', `Add only “${t}”`); h.append(' ', b); }
+  const d = dialog(`<div class="row"><span class="note">${esc(name)}${s.page ? ' · page ' + esc(s.page) : ''}</span><span class="spacer"></span><button class="primary small" data-whole>➕ Add this page</button><button class="small" onclick="this.closest('dialog').close()">Close</button></div><h2 style="margin-top:8px">${esc(s.title)}</h2>${heads.length ? '<p class="note">➕ beside a heading adds only that part.</p>' : ''}<div class="gs-peek"></div>`, { wide: true });
+  $('.gs-peek', d).append(s.box); d.scrollTop = 0;
+  const add = card => { put(card); toast(`${esc(card.t)} added.`); };
+  $('[data-whole]', d).onclick = () => add({ k: 'book', doc, sec, t: s.title });
+  $$('[data-part]', d).forEach(b => b.onclick = e => { e.preventDefault(); add({ k: 'book', doc, sec, part: b.dataset.part, n: +b.dataset.n, t: plain(b.dataset.part) }); });
+  s.box.addEventListener('click', links);
+  await enhanceBook(s.box, doc, S.camp.id);
+  if (find) {
+    const f = find.toLowerCase(), all = $$('h2,h3,h4,h5,p,td', s.box), hit = all.find(x => /^H/.test(x.tagName) && x.textContent.toLowerCase().includes(f)) || all.find(x => x.textContent.toLowerCase().includes(f)) || all.find(x => x.textContent.toLowerCase().includes(f.split(/\s+/)[0]));
+    if (hit) { hit.classList.add('gs-hit'); hit.scrollIntoView({ block: 'center' }); }
+  }
+}
+
+// ---------------------------------------------------------------- what cards can show
+const bar = (n, max) => `<div class="hpbar"><i style="width:${max ? Math.max(0, Math.min(100, n / max * 100)) : 0}%"></i></div>`;
+const conds = list => (list || []).map(c => `<span class="cond">${esc(c)}</span>`).join('');
+const later = (f, ms = 250) => { let t; return () => { clearTimeout(t); t = setTimeout(() => f().catch(fail), ms); }; };
+const gone = (el, what) => { el.innerHTML = `<p class="muted">This ${what} is no longer in the campaign.</p>`; };
+const statText = f => `<div class="note">AC ${esc(f.ac ?? '–')} · HP ${esc(f.hp ?? '–')}${f.cr != null && f.cr !== '' ? ' · CR ' + esc(f.cr) : ''}</div>${f.text ? `<div class="prose">${esc(f.text)}</div>` : '<p class="muted">No stat block written.</p>'}${(f.abilities || []).length ? `<p class="note">Limited: ${esc(f.abilities.map(a => a.name + (a.max ? ` (${a.max})` : '')).join(', '))}</p>` : ''}`;
+
+const KINDS = {
+  party: { icon: '👥', title: 'Party', max: 14, draw: partyCard },
+  fight: { icon: '⚔️', title: 'Fight', max: 16, draw: fightCard },
+  scene: { icon: '📖', title: 'Current scene', max: 16, draw: sceneCard },
+  conditions: { icon: '🩹', title: 'Conditions', max: 14, draw: async el => { el.innerHTML = `<dl class="gs-dl">${CONDITION_TEXT.map(([n, t]) => `<div><dt>${esc(n)}</dt><dd>${esc(t)}</dd></div>`).join('')}</dl>`; } },
+  char: { icon: '🧑', title: 'Character', max: 16, draw: charCard },
+  book: { icon: '📚', title: 'Book page', max: 14, draw: bookCard },
+  foe: { icon: '🐙', title: 'Creature', max: 14, draw: async (el, { card }) => {
+    const r = await q(sb.from('monsters').select('name,data').eq('id', card.ref).maybeSingle()); if (!r) return gone(el, 'creature'); el.innerHTML = statText(r.data || {}); } },
+  scenefoe: { icon: '🐙', title: 'Creature', max: 14, draw: async (el, { card }) => {
+    const r = await q(sb.from('adventure_nodes').select('encounters:content->encounters').eq('id', card.ref).maybeSingle());
+    const f = (r?.encounters || []).flatMap(x => x.foes || []).find(x => x.name === card.part); if (!f) return gone(el, 'creature'); el.innerHTML = statText(f); } },
+  codex: { icon: '🏝', title: 'Entry', max: 12, draw: codexCard },
+  hand: { icon: '🖼', title: 'Handout', max: 14, draw: handCard },
+  note: { icon: '📝', title: 'Note', max: 9, draw: noteCard },
+};
+
+async function partyCard(el, ctx) {
+  const draw = async () => {
+    const players = activePlayers(), sheets = await loadSheets(players); if (!ctx.alive()) return;
+    el.innerHTML = players.map(p => {
+      const d = sheets.get(p.user_id); if (!d) return `<div class="gs-pc"><b>${esc(p.display_name)}</b> <span class="note">no character yet</span></div>`;
+      const sk = n => 10 + skillBonus(d, SKILLS.find(s => s[0] === n));
+      return `<div class="gs-pc"><div class="row"><b class="gs-n">${esc(d.name)}</b><span class="note">${esc(p.display_name)}</span><span class="spacer"></span><span>AC <b>${ac(d)}</b></span><span><b>${hp(d)}</b>/${hpMax(d)}${d.temp ? ` <span class="note">+${esc(d.temp)}</span>` : ''}</span></div>${bar(hp(d), hpMax(d))}
+        <div class="note">Passive: Perception <b>${passive(d)}</b> · Insight <b>${sk('Insight')}</b> · Investigation <b>${sk('Investigation')}</b></div>
+        <div class="note">Saves: ${ABIL.map(a => `${a} <b>${sg(saveBonus(d, a))}</b>`).join(' · ')}</div>
+        <div class="note">Resolve <b>${d.resolve ?? 0}/${rCap(d)}</b>${d.godshard?.bound ? ` · Divine Reserve <b>${d.reserve ?? 0}/${dCap(d)}</b>` : ''}${d.strain ? ` · Strain <b>${esc(d.strain)}</b>` : ''}</div>
+        ${conds([...(d.conditions || []), ...(d.exhaustion ? ['Exhaustion ' + d.exhaustion] : [])])}</div>`;
+    }).join('') || '<p class="muted">No players yet.</p>';
+    ctx.fit();
+  };
+  const again = later(draw); ctx.on('characters', again); ctx.on('campaign_members', later(draw, 900));
+  await draw();
+}
+
+async function charCard(el, ctx) {
+  const u = ctx.card.ref;
+  const draw = async () => {
+    const p = S.party.find(x => x.user_id === u), d = p && (await loadSheets([p])).get(u); if (!ctx.alive()) return;
+    if (!d) { el.innerHTML = '<p class="muted">This player has no character in the campaign right now.</p>'; return; }
+    ctx.title(d.name); const g = d.godshard;
+    el.innerHTML = `<p class="note">${esc(p.display_name)} · ${esc(d.people)} level ${esc(d.level)} · proficiency ${sg(PB(d.level))}</p>
+      <div class="row"><span>AC <b>${ac(d)}</b></span><span>HP <b>${hp(d)}</b>/${hpMax(d)}</span><span>Resolve <b>${d.resolve ?? 0}/${rCap(d)}</b></span>${g?.bound ? `<span>Reserve <b>${d.reserve ?? 0}/${dCap(d)}</b></span>` : ''}</div>${bar(hp(d), hpMax(d))}${conds(d.conditions)}
+      <div class="gs-abil">${ABIL.map(a => `<span><small>${a}</small><b>${sg(M(d, a))}</b><small>save ${sg(saveBonus(d, a))}</small></span>`).join('')}</div>
+      <p><b>Skills:</b> ${SKILLS.map(s => `<span class="${d.skills?.[s[0]] ? 'gs-prof' : ''}">${s[0]} ${sg(skillBonus(d, s))}</span>`).join(', ')}</p>
+      ${(d.weapons || []).length ? `<p><b>Weapons:</b> ${d.weapons.map(w => { const x = weaponAttack(d, w); return `${esc(w.name)} ${sg(x.hit)}, ${esc(x.dmg)} ${esc(x.type)}`; }).join('; ')}</p>` : ''}
+      ${(d.disciplines || []).map(x => `<p><b>${esc(x.name)}</b> <span class="note">${UNBOUND_RANKS[+x.rank || 1] || ''}</span><br>${esc((x.known || []).join(', '))}</p>`).join('')}
+      ${g?.bound ? `<p><b>Godshard:</b> ${esc(g.relic || 'Unnamed relic')}, ${esc(g.domain || '')} <span class="note">${GODSHARD_RANKS[+g.rank || 1]}</span><br>${esc((g.techs || []).join(', '))}</p>` : ''}
+      ${(d.gear || []).length ? `<p><b>Gear:</b> ${esc(d.gear.map(x => x.item + (+x.qty > 1 ? ' ×' + x.qty : '')).join(', '))}</p>` : ''}
+      ${d.story?.dream1 || d.story?.dream2 ? `<p><b>Dreams:</b> ${esc([d.story.dream1, d.story.dream2].filter(Boolean).join(' / '))}</p>` : ''}`;
+    ctx.fit();
+  };
+  ctx.on('characters', later(draw));
+  await draw();
+}
+
+async function fightCard(el, ctx) {
+  let picked = null, turn = '', seq = 0;
+  const load = async () => {
+    const n = ++seq, e = (await q(sb.from('encounters').select('*').eq('campaign_id', S.camp.id).eq('status', 'active').order('started_at', { ascending: false, nullsFirst: false }).limit(1)))[0];
+    const f = e && fightModel(e); if (f) await f.load();
+    if (n === seq && ctx.alive()) draw(f);
+  };
+  const draw = f => {
+    if (!f) { ctx.title('Fight'); el.innerHTML = '<p class="muted">No fight right now. When you start one at the table, the turn order and the stat block of whoever is acting show here.</p>'; ctx.fit(); return; }
+    ctx.title(`${f.enc.name} · round ${f.enc.round}`);
+    const now = f.acting(), at = f.enc.round + '/' + now?.id; if (at !== turn) { turn = at; picked = null; }
+    const sel = f.cs.find(c => c.id === picked) || now, hid = f.cs.filter(c => c.hidden), st = sel?.statblock || {};
+    const li = c => `<li class="${c === now ? 'cur' : ''} ${c === sel ? 'sel' : ''} ${isDown(c) ? 'down' : ''}"><button type="button" data-c="${esc(c.id)}"><span class="gs-i">${c.initiative ?? '–'}</span><span class="gs-n">${esc(c.name)}${conds(c.conditions)}</span><span class="note">AC ${c.ac ?? '–'}</span><span><b>${c.hp ?? '–'}</b>/${c.hp_max ?? '–'}</span></button></li>`;
+    const top = ctx.body.scrollTop;
+    el.innerHTML = `<ol class="gs-order">${f.ordered().map(li).join('')}</ol>${hid.length ? `<p class="note">Hidden from players</p><ol class="gs-order">${hid.map(li).join('')}</ol>` : ''}
+      ${sel ? `<h4>${esc(sel.name)}${sel === now ? ' <span class="tag ok">Acting</span>' : ''}</h4>${sel.kind === 'pc' ? '<p class="muted">A player character. Add their card for the full numbers.</p>' : `${(st.abilities || []).map((a, i) => `<div class="note">${esc(a.name)}${a.max ? `: ${+(sel.uses?.[i] || 0)}/${esc(a.max)} used` : ''}</div>`).join('')}<div class="prose">${st.text ? esc(st.text) : '<span class="muted">No stat block written.</span>'}</div>`}` : ''}`;
+    $$('[data-c]', el).forEach(b => b.onclick = () => { picked = b.dataset.c; draw(f); });
+    ctx.fit(); ctx.body.scrollTop = top;
+  };
+  const again = later(load); for (const t of ['encounters', 'combatants', 'characters']) ctx.on(t, again);
+  await load();
+}
+
+async function sceneCard(el, ctx) {
+  let look = ctx.card.ref || null; const pinned = !!look; // a card can also stay on one scene
+  const show = async id => {
+    const n = await sceneView(el, id, x => { look = x; show(x).then(() => { ctx.body.scrollTop = 0; }, fail); }); if (!n) return;
+    ctx.title(n.title);
+    const home = pinned ? ctx.card.ref : S.camp.current_node, away = home && n.id !== home;
+    ctx.tools.innerHTML = away ? `<button type="button" class="small">↩ ${pinned ? 'Back' : 'Current scene'}</button>` : '';
+    if (away) $('button', ctx.tools).onclick = () => { look = pinned ? ctx.card.ref : null; show(look).then(() => { ctx.body.scrollTop = 0; }, fail); };
+    ctx.fit();
+  };
+  if (!pinned) ctx.on('win:scene', () => { look = null; show(null).then(() => { ctx.body.scrollTop = 0; }, fail); });
+  await show(look);
+}
+
+async function bookCard(el, ctx) {
+  const { doc, sec, part, n = 0, t } = ctx.card, s = await bookPage(doc, sec);
+  if (part) {
+    const x = headings(s.box).find(y => y.t === part && y.n === n) || headings(s.box).find(y => y.t === part);
+    if (x) { const keep = under(x.h); keep.shift(); s.box.replaceChildren(...keep); } // (else the book was reworded: the whole page is shown)
+  }
+  if (t) ctx.title(t);
+  scores(s.box); el.replaceChildren(s.box);
+  if (s.page != null) { ctx.tools.innerHTML = `<button type="button" class="small ghost" title="Read the whole page">p. ${esc(s.page)}</button>`; $('button', ctx.tools).onclick = () => peek(doc, sec, part || '').catch(fail); }
+  await enhanceBook(s.box, doc, S.camp.id);
+}
+
+async function codexCard(el, ctx) {
+  const id = ctx.card.ref;
+  const draw = async () => {
+    const [r, note] = await Promise.all([q(sb.from('codex').select('*').eq('id', id).maybeSingle()), q(sb.from('gm_notes').select('body').eq('campaign_id', S.camp.id).eq('subject_type', 'codex').eq('subject_id', id).limit(1))]);
+    if (!ctx.alive()) return; if (!r) return gone(el, 'entry');
+    ctx.title(r.name);
+    el.innerHTML = `${r.status ? `<span class="tag">${esc(r.status)}</span> ` : ''}<span class="tag ${r.audience === 'gm' ? 'gm' : 'ok'}">${r.audience === 'gm' ? 'Players don’t know this' : 'Shared with players'}</span><div class="prose">${fmt(r.summary) || '<span class="muted">Nothing written yet.</span>'}</div>${note[0]?.body ? `<div class="secret prose">${fmt(note[0].body)}</div>` : ''}`;
+    ctx.fit();
+  };
+  ctx.on('codex', later(draw)); await draw();
+}
+
+async function handCard(el, ctx) {
+  const r = await q(sb.from('handouts').select('*').eq('id', ctx.card.ref).maybeSingle()); if (!r) return gone(el, 'handout');
+  ctx.title(r.title);
+  const pdf = /\.pdf$/i.test(r.file_path || ''), url = r.file_path ? await (pdf ? fileUrl : keptFile)(r.file_path) : '';
+  if (!ctx.alive()) return;
+  if (pdf && !ctx.card.h) ctx.body.closest('.gs-card').dataset.tall = '1';
+  el.innerHTML = !r.file_path ? `<div class="prose">${fmt(r.body)}</div>` : !url ? '<p class="muted">The file is not available.</p>'
+    : pdf ? `<iframe class="gs-pdf" src="${esc(url)}" title="${esc(r.title)}"></iframe>` : `<a href="${esc(url)}" target="_blank" rel="noopener" title="Open full size"><img class="gs-img" src="${esc(url)}" alt="${esc(r.title)}"></a>`;
+}
+
+async function noteCard(el, ctx) {
+  const id = ctx.card.ref, r = await q(sb.from('gm_notes').select('id,title,body').eq('id', id).maybeSingle()); if (!r) return gone(el, 'note');
+  ctx.title(r.title || 'Note');
+  el.innerHTML = `<textarea class="gs-note" maxlength="50000" aria-label="${esc(r.title || 'Note')}" placeholder="Write anything here. Only Dungeon Masters can read it.">${esc(r.body)}</textarea>`;
+  const ta = $('textarea', el); let t = 0;
+  if (gs.write === id) { gs.write = null; ta.focus(); ta.scrollIntoView({ block: 'nearest' }); }
+  const st = s => { ctx.tools.innerHTML = `<span class="note">${esc(s)}</span>`; };
+  const save = async () => { t = 0; const body = ta.value; try { await q(sb.from('gm_notes').update({ body }).eq('id', id)); tell('note', { id, title: r.title, body }); if (!t) st('Saved'); } catch (x) { st('Not saved'); fail(x); } };
+  ta.oninput = () => { st('Saving…'); clearTimeout(t); t = setTimeout(save, 600); };
+  ctx.on('win:note', n => { if (n.id !== id) return; if (n.gone) { gone(el, 'note'); return; } r.title = n.title; ctx.title(n.title || 'Note'); if (!t) ta.value = n.body; });
+}
+
+// ---------------------------------------------------------------- the ➕ Add drawer
+const CATS = [['live', '⚡ Live'], ['books', '📚 Books'], ['foes', '🐙 Creatures'], ['codex', '🏝 People & places'], ['hand', '🖼 Handouts & maps'], ['char', '🧑 Characters'], ['scene', '📖 Scenes'], ['note', '📝 Notes']];
+const CODEX = { quest: 'Quest', npc: 'NPC', faction: 'Faction', location: 'Location', event: 'Event', item: 'Item', lore: 'Lore' };
+const FOE_PAGES = ['Encounter support', 'Humanoid profiles']; // GM Reference Manual sections with full creature profiles
+
+function put(card) { change(d => addCard(d, card)); }
+const fresh = card => ({ id: uid(), ...card });
+
+// Everything that can be added from this campaign, by name. Read when the drawer opens.
+async function buildIndex() {
+  const cid = S.camp.id, from = (t, c) => sb.from(t).select(c).eq('campaign_id', cid);
+  const [codex, hand, notes, foes, nodes] = await Promise.all([
+    q(from('codex', 'id,kind,name').order('kind').order('name')), q(from('handouts', 'id,title,kind,body').order('title')),
+    q(from('gm_notes', 'id,title').eq('subject_type', 'campaign').order('updated_at', { ascending: false })), q(from('monsters', 'id,name').order('name')),
+    q(from('adventure_nodes', 'id,title,kind,encounters:content->encounters').in('kind', ['location', 'scene']).order('sort'))
+  ]);
+  const seen = new Set(), sceneFoes = [];
+  for (const n of nodes) for (const e of n.encounters || []) for (const f of e.foes || []) { const k = f.name + '|' + (f.text || ''); if (seen.has(k)) continue; seen.add(k); sceneFoes.push({ cat: 'foes', t: f.name, sub: n.title, card: { k: 'scenefoe', ref: n.id, part: f.name, t: f.name } }); }
+  return [
+    ...['party', 'fight', 'scene', 'conditions'].map(k => ({ cat: 'live', t: KINDS[k].title, sub: { party: 'hit points, AC, passives, saves', fight: 'turn order and stat blocks', scene: 'follows the scene you are playing', conditions: 'what each one does' }[k], card: { k } })),
+    ...foes.map(x => ({ cat: 'foes', t: x.name, sub: 'Your bestiary', card: { k: 'foe', ref: x.id, t: x.name } })), ...sceneFoes, ...await bookFoes(),
+    ...codex.map(x => ({ cat: 'codex', t: x.name, sub: CODEX[x.kind] || '', card: { k: 'codex', ref: x.id, t: x.name } })),
+    ...hand.map(x => ({ cat: 'hand', t: x.title, sub: /^(.{1,40}?) · Adventure Book, page \d+/.exec(x.body || '')?.[1] || x.kind, card: { k: 'hand', ref: x.id, t: x.title } })),
+    ...activePlayers().filter(p => p.char_id).map(p => ({ cat: 'char', t: p.char_name, sub: p.display_name, card: { k: 'char', ref: p.user_id, t: p.char_name } })),
+    ...nodes.filter(n => n.kind === 'scene').map(x => ({ cat: 'scene', t: x.title, sub: '', card: { k: 'scene', ref: x.id, t: x.title } })),
+    ...notes.map(x => ({ cat: 'note', t: x.title || 'Untitled', sub: '', card: { k: 'note', ref: x.id, t: x.title || 'Note' } })),
+  ];
+}
+async function bookFoes() {
+  if (!(await loadDocs()).some(d => d.doc === 'gm-manual')) return [];
+  const out = [];
+  for (const s of (await loadToc('gm-manual')).filter(x => FOE_PAGES.includes(x.title))) {
+    const { box } = await bookPage('gm-manual', s.id);
+    for (const { t, n } of headings(box)) if (/^[A-Z]-\d+\s*·/.test(t)) out.push({ cat: 'foes', t: plain(t), sub: 'GM Reference Manual', card: { k: 'book', doc: 'gm-manual', sec: s.id, part: t, n, t: plain(t) } });
+  }
+  return out;
+}
+
+async function drawer(open) {
+  const el = $('.gs-drawer', gs.m); el.hidden = !open; $('[data-add]', gs.m).setAttribute('aria-expanded', open);
+  if (!open) return;
+  el.innerHTML = `<div class="row"><h2>Add to this page</h2><span class="spacer"></span><button class="small" data-close aria-label="Close">✕</button></div>
+    <div class="row"><button class="small" data-write>📝 Write a note</button><label class="btn small">📎 Picture or PDF<input type="file" accept="image/*,application/pdf" hidden></label></div>
+    <input type="search" placeholder="Search the books and the campaign…" aria-label="Search the books and the campaign" value="${esc(gs.find)}">
+    <div class="gs-cats">${CATS.map(([k, l]) => `<button type="button" class="small" data-cat="${k}">${l}</button>`).join('')}</div>
+    <div class="gs-list" aria-live="polite"><div class="loading"></div></div>`;
+  $('[data-close]', el).onclick = () => { drawer(false); $('[data-add]', gs.m).focus(); };
+  $$('[data-cat]', el).forEach(b => b.onclick = () => { gs.cat = b.dataset.cat; gs.find = ''; $('input[type=search]', el).value = ''; list().catch(fail); });
+  const s = $('input[type=search]', el); let t; s.oninput = () => { gs.find = s.value.trim(); clearTimeout(t); t = setTimeout(() => list().catch(fail), 250); };
+  act($('[data-write]', el), writeNote);
+  $('input[type=file]', el).onchange = async e => {
+    const f = e.target.files[0], lab = e.target.closest('label'); if (!f) return; e.target.value = '';
+    lab.classList.add('gs-wait');
+    try {
+      if (!/^image\/|^application\/pdf$/.test(f.type)) throw new Error('Choose a picture or a PDF.');
+      const title = (f.name.replace(/\.[^.]+$/, '').trim() || 'Picture').slice(0, 160);
+      const path = await uploadFile(f, 'gm'), h = await q(sb.from('handouts').insert({ campaign_id: S.camp.id, kind: 'image', title, file_path: path }).select('id,title').single());
+      put(fresh({ k: 'hand', ref: h.id, t: h.title })); toast(`${esc(h.title)} added. It is also under Handouts & maps, visible only to you.`); await reindex();
+    } catch (x) { fail(x); } finally { lab.classList.remove('gs-wait'); }
+  };
+  if (matchMedia('(pointer:fine)').matches) s.focus();
+  await reindex();
+}
+async function reindex() { const my = gs; const i = await buildIndex(); if (gs !== my) return; gs.index = i; await list(); }
+
+async function writeNote() {
+  const d = dialog(`<form id="gsnf"><h2>New note</h2><label class="fld"><span>Title</span><input name="title" maxlength="160" required placeholder="Prices in Bellhaven"></label><p class="note">You write in the note on the screen itself. It is also kept under GM notes.</p><div class="row end"><button type="button" onclick="this.closest('dialog').close()">Cancel</button><button class="primary">Add</button></div></form>`);
+  $('#gsnf', d).onsubmit = async e => {
+    e.preventDefault(); const b = $('.primary', d); b.disabled = true;
+    try {
+      const n = await q(sb.from('gm_notes').insert({ campaign_id: S.camp.id, subject_type: 'campaign', title: e.target.title.value.trim() || 'Note' }).select('id,title,body').single());
+      closeDialog(); tell('note', n); gs.write = n.id; put(fresh({ k: 'note', ref: n.id, t: n.title })); await reindex();
+    } catch (x) { b.disabled = false; fail(x); }
+  };
+}
+
+let asked = 0;
+async function list() {
+  const el = $('.gs-list', gs.m); if (!el || !gs.index) return;
+  const n = ++asked, f = gs.find.toLowerCase(), cat = gs.cat || 'live';
+  $$('[data-cat]', gs.m).forEach(b => b.setAttribute('aria-pressed', !f && b.dataset.cat === cat));
+  const items = [], row = x => `<li><button type="button" class="gs-item" data-i="${items.push(x) - 1}">${esc(x.t)}${x.sub ? `<small class="note">${esc(x.sub)}</small>` : ''}${x.snip ? `<small>${x.snip}</small>` : ''}</button><button type="button" class="small" data-put="${items.length - 1}"></button></li>`;
+  const ul = a => `<ul class="gs-items">${a.map(row).join('')}</ul>`;
+  const sec = (doc, s) => ({ t: s.title, sub: s.page != null ? 'page ' + s.page : '', look: [doc, s.id], card: { k: 'book', doc, sec: s.id, t: s.title } });
+  let html = '';
+  if (f) {
+    for (const [k, l] of CATS) { const a = gs.index.filter(x => x.cat === k && (x.t + ' ' + x.sub).toLowerCase().includes(f)); if (a.length) html += `<h4>${l}</h4>${ul(a.slice(0, 12))}${a.length > 12 ? `<p class="note">${a.length - 12} more. Type more of the name.</p>` : ''}`; }
+    if (f.length > 1) {
+      const [docs, hits] = await Promise.all([loadDocs(), q(sb.rpc('library_search', { p_query: gs.find, p_doc: null }))]); if (n !== asked) return;
+      if (hits.length) html += `<h4>📚 In the books</h4>${ul(hits.slice(0, 25).map(r => ({ ...sec(r.doc, r), sub: `${docs.find(d => d.doc === r.doc)?.title || ''}${r.page != null ? ' · page ' + r.page : ''}`, snip: esc(r.snippet || '').replace(/&lt;(\/?)mark&gt;/g, '<$1mark>'), find: gs.find })))}`;
+    }
+    html ||= '<p class="muted">Nothing found. Try fewer or different words.</p>';
+  } else if (cat === 'books') {
+    const docs = await loadDocs(), tocs = await Promise.all(docs.map(d => loadToc(d.doc))); if (n !== asked) return;
+    html = docs.map((d, i) => {
+      const quick = (QUICK[d.doc] || []).map(t => tocs[i].find(s => s.title.toLowerCase() === t.toLowerCase())).filter(Boolean);
+      return `<details class="x"><summary>${esc(d.title)}</summary>${quick.length ? `<h4>Used most at the table</h4>${ul(quick.map(s => sec(d.doc, s)))}<h4>All pages</h4>` : ''}${ul(tocs[i].map(s => sec(d.doc, s)))}</details>`;
+    }).join('') || '<p class="muted">The books are not installed on this site.</p>';
+  } else {
+    const a = gs.index.filter(x => x.cat === cat);
+    html = a.length ? ul(a) : `<p class="muted">${{ char: 'No player has chosen a character yet.', note: 'No notes yet. Write one with the button above.', scene: 'No adventure is loaded in this campaign.', hand: 'No handouts yet. Add a picture or PDF with the button above.' }[cat] || 'Nothing here yet.'}</p>`;
+  }
+  const open = new Set($$('details[open]>summary', el).map(s => s.textContent)), top = el.scrollTop;
+  el.innerHTML = html; gs.items = items;
+  $$('details', el).forEach(d => { if (open.has($('summary', d).textContent)) d.open = true; }); el.scrollTop = top;
+  $$('[data-put]', el).forEach(b => b.onclick = () => toggle(items[b.dataset.put]));
+  $$('[data-i]', el).forEach(b => b.onclick = () => { const x = items[b.dataset.i]; if (x.look) peek(...x.look, x.find || '').catch(fail); else toggle(x); });
+  marks();
+}
+function toggle(x) { const on = page().cards.find(c => cardKey(c) === cardKey(x.card)); if (on) remove(on.id); else put(fresh(x.card)); }
+// Which rows of the drawer are already on this page.
+function marks() {
+  const have = new Set(page().cards.map(cardKey));
+  $$('.gs-list [data-put]', gs.m).forEach(b => { const x = gs.items[b.dataset.put], on = have.has(cardKey(x.card)); b.textContent = on ? '✓' : '➕'; b.classList.toggle('on', on); b.title = on ? 'On this page. Press to remove it.' : 'Add to this page'; b.setAttribute('aria-label', `${on ? 'Remove' : 'Add'} ${x.t}`); });
+}
