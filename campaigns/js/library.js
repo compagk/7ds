@@ -52,7 +52,9 @@ export async function page(m, parts, cid) {
   $('#docpick', m).onchange = e => location.hash = link(cid, e.target.value);
   $('#sf', m).onsubmit = e => { e.preventDefault(); const v = $('#sq', m).value.trim(); if (v) location.hash = link(cid, 'search', v); };
   $('#tf', m).oninput = e => { const v = e.target.value.trim().toLowerCase(); $$('#tocl li', m).forEach(li => li.hidden = !!v && !li.dataset.t.includes(v)); };
-  $('#tocl .on', m)?.scrollIntoView({ block: 'center' });
+  // Show the open section in the contents without moving the page (on a phone the contents sit
+  // above the text, and scrolling the page to them would hide what you came to read).
+  { const tree = $('.tree', m), on = $('#tocl .on', m); if (tree && on) tree.scrollTop = on.offsetTop - tree.offsetTop - tree.clientHeight / 2; }
   const body = $('#docbody', m);
   const sec = await q(sb.from('library_sections').select('*').eq('doc', docId).eq('id', cur.id).single());
   body.innerHTML = `<div class="row"><span class="note">${esc(doc.title)}${sec.page ? ' · page ' + sec.page : ''}</span><span class="spacer"></span>
