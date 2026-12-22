@@ -15,6 +15,7 @@ export async function tablePage(m) {
   const gm = isGM();
   setChrome({ nav: false, campName: S.camp.name + ' · table', full: true });
   m.classList.add('full');
+  if (st) { st.t3?.close(); st.t3 = null; st.ro?.disconnect(); } // drawn again without leaving: drop the old 3D view
   st = { m, gm, boards: [], board: null, tokens: [], state: null, editId: null, tool: 'move', rt: null, mapUrl: '', lastSpot: null, zoom: 1, props: [], models: [], selProp: null, view3d: false, t3: null };
   m.innerHTML = `<div class="vtt ${gm ? 'gm' : 'player'}">
    ${gm ? `<aside class="vtt-side" aria-label="Table controls">
@@ -27,7 +28,7 @@ export async function tablePage(m) {
          : `<button class="small" data-tool="ping" title="Click the map to point something out">📍 Ping</button>${!gm ? `<a class="btn small" href="${route('home')}">‹ Leave</a>` : ''}`}
        ${gm ? '<button class="small" id="vrot" hidden title="Turn the map a quarter turn clockwise for everyone (fog, crop and tokens turn with it)">↻ Rotate</button><button class="small" id="vwhole" hidden title="Switch between the cropped part and the whole map">🗺 Whole map</button><button class="small" id="vprev" aria-pressed="false" title="See the map the way players see it">👁 Preview as players</button>' : ''}
        <button class="small" id="v3d" aria-pressed="false" title="Show the table in 3D">🧊 3D</button>
-       <button class="small" id="zout" aria-label="Zoom out">−</button><button class="small" id="zin" aria-label="Zoom in">+</button></div>
+       <button class="small" id="zout" aria-label="Zoom out">−</button><button class="small" id="zin" aria-label="Zoom in">+</button><button class="small" id="vfs" aria-pressed="false" title="Fill the whole screen with the table">⛶ Full screen</button></div>
      <div class="vtt-scroll" id="vscroll"><div class="vtt-board" id="vboard"></div></div>
      <div class="vtt-3d" id="v3dwrap" hidden></div>
      <div class="vtt-view" id="vview" hidden role="region" aria-label="Handout"></div>
@@ -51,6 +52,7 @@ export async function tablePage(m) {
   }
   if (gm) $('#vprev', m).onclick = () => { st.preview = !st.preview; const b = $('#vprev', m); b.setAttribute('aria-pressed', st.preview); b.classList.toggle('primary', st.preview); m.querySelector('.vtt').classList.toggle('previewing', st.preview); draw(); };
   act($('#v3d', m), () => toggle3d(!st.view3d));
+  $('#vfs', m).onclick = () => fullScreen(!document.body.classList.contains('vtt-app'));
   act($('#zin', m), () => { st.zoom = Math.min(4, st.zoom * 1.25); layout(); });
   act($('#zout', m), () => { st.zoom = Math.max(0.4, st.zoom / 1.25); layout(); });
   if (gm) $$('[data-tab]', m).forEach(a => a.onclick = e => { e.preventDefault(); $$('[data-tab]', m).forEach(x => x.classList.toggle('on', x === a)); panel(a.dataset.tab); });
@@ -63,9 +65,11 @@ export async function tablePage(m) {
   });
   await reload();
   if (gm) panel('boards');
-  connect();
+  connect().catch(fail);
   if (localStorage.getItem('7ds-vtt-3d') === '1') toggle3d(true);
   addEventListener('resize', layout);
+  // The map fits the space it has; buttons wrapping onto another row (or full screen) change that space.
+  let raf = 0; st.ro = new ResizeObserver(() => { cancelAnimationFrame(raf); raf = requestAnimationFrame(() => layout()); }); st.ro.observe($('#vscroll', m));
   addEventListener('resize', () => st?.fitView?.());
 }
 
@@ -92,8 +96,16 @@ async function reload() {
   if (st.lastSpot === null) st.lastSpot = (st.state.spotlight_at || '') + JSON.stringify(st.state.spotlight_crop || null);
 }
 
-function connect() {
-  const cid = S.camp.id;
+async function connect() {
+  const cid = S.camp.id, my = st;
+  // supabase-js hands back a channel that already exists for the same topic, so if the table was
+  // open a moment ago (or is drawn twice) the old, already-joined channel would come back and the
+  // listeners below could not be added. Close any old one first and wait until it is gone.
+  for (const c of sb.getChannels().filter(c => c.topic === 'realtime:vtt-' + cid)) {
+    await sb.removeChannel(c).catch(() => {});
+    if (sb.getChannels().includes(c)) { c.teardown?.(); sb.realtime?._remove?.(c); }
+  }
+  if (st !== my) return; // the table was closed or opened again meanwhile
   let t;
   const later = () => { clearTimeout(t); t = setTimeout(() => reload().then(() => st.gm && panel(current())).catch(fail), 150); };
   st.rt = sb.channel('vtt-' + cid, { config: { broadcast: { self: false } } })
@@ -115,7 +127,7 @@ function connect() {
   on('combatants', () => { if (st.gm && current() === 'enc') panel('enc'); });
   on('encounters', () => { if (st.gm && current() === 'enc') panel('enc'); });
   // leaving the page closes the channel
-  const stop = () => { st?.t3?.close(); if (st) st.t3 = null; if (st?.rt) { sb.removeChannel(st.rt); st.rt = null; } removeEventListener('hashchange', stop); removeEventListener('resize', layout); };
+  const stop = () => { fullScreen(false); st?.ro?.disconnect(); st?.t3?.close(); if (st) st.t3 = null; if (st?.rt) { sb.removeChannel(st.rt); st.rt = null; } removeEventListener('hashchange', stop); removeEventListener('resize', layout); };
   addEventListener('hashchange', stop);
 }
 // Rows a player can no longer see send them no change event, so the DM nudges players to reload.
@@ -501,6 +513,19 @@ function modelPicker(cx, cy, at) {
     } catch (x) { fail(x); }
   });
 }
+
+// Full screen: the browser's own full screen where it has one, and the site's header hidden so
+// the table fills the screen like an app. Esc (or the button) brings everything back.
+function fullScreen(on) {
+  document.body.classList.toggle('vtt-app', on);
+  const b = $('#vfs'); if (b) { b.setAttribute('aria-pressed', on); b.classList.toggle('primary', on); b.textContent = on ? '⛶ Exit full screen' : '⛶ Full screen'; }
+  const el = document.documentElement, fsEl = document.fullscreenElement || document.webkitFullscreenElement;
+  if (on && !fsEl) (el.requestFullscreen || el.webkitRequestFullscreen)?.call(el)?.catch?.(() => {});
+  if (!on && fsEl) (document.exitFullscreen || document.webkitExitFullscreen)?.call(document)?.catch?.(() => {});
+  setTimeout(() => { if (st) { layout(); st.fitView?.(); } }, 60);
+}
+const fsOff = () => { if (!(document.fullscreenElement || document.webkitFullscreenElement) && document.body.classList.contains('vtt-app')) fullScreen(false); };
+document.addEventListener('fullscreenchange', fsOff); document.addEventListener('webkitfullscreenchange', fsOff);
 
 function snap(t) {
   if (!st.board.grid) return t;
