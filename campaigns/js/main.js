@@ -111,7 +111,7 @@ async function router() {
   const parts = h.split('/').filter(Boolean).map(decodeURIComponent);
   closeDialog();
   $('#nav').classList.remove('open');
-  if (parts[0] !== 'c') { clearHandlers(); if (S.rt) { sb.removeChannel(S.rt); S.rt = null; } S.camp = null; import('./dock.js').then(d => d.removeDock()).catch(() => {}); }
+  if (parts[0] !== 'c') { clearHandlers(); if (S.rt) { sb.removeChannel(S.rt); S.rt = null; } S.camp = null; document.body.classList.remove('gs-on'); import('./dock.js').then(d => d.removeDock()).catch(() => {}); }
   const view = document.createElement('div');
   $('#main').replaceChildren(view);
   try {

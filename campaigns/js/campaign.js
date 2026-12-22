@@ -1,7 +1,8 @@
 // Campaign shell: navigation, overview, character choice, crew and invitations, settings.
 import { sb, S, $, $$, esc, q, toast, fail, dialog, closeDialog, act, ago, when, artUrl, uploadArt, clearHandlers, connectRealtime, on, ART, avatar, isGM, route, confirmBox, peopleArt, nameOf, PEOPLES, go } from './core.js';
 import { setChrome, fillSwitcher } from './main.js';
-import { mountDock, dockBadge, popMessage, showing } from './dock.js';
+import { mountDock, removeDock, dockBadge, popMessage, showing } from './dock.js';
+import { openScreen } from './screenwin.js';
 
 let loadedFor = null;
 
@@ -12,7 +13,7 @@ const NAV_PLAYER = [
   ['Reference', [['library', '📖', 'Reference library']]]
 ];
 const NAV_GM = [
-  ['Command deck', [['home', '🧭', 'Overview'], ['table', '⚓', 'Run the game'], ['party', '👥', 'Party overview'], ['adventure', '🗺', 'Adventure guide'], ['encounters', '⚔️', 'Encounters']]],
+  ['Command deck', [['home', '🧭', 'Overview'], ['table', '⚓', 'Run the game'], ['party', '👥', 'Party overview'], ['adventure', '🗺', 'Adventure guide'], ['encounters', '⚔️', 'Encounters'], ['screen', '🖥', 'GM screen ↗']]],
   ['The world', [['quests', '📜', 'Quests'], ['codex', '🏝', 'NPCs, factions & places'], ['notes', '🔒', 'GM notes'], ['journal', '📓', 'Campaign journal'], ['handouts', '🖼', 'Handouts & maps']]],
   ['Sessions', [['sessions', '📅', 'Sessions & recaps']]],
   ['At the table', [['dice', '🎲', 'Dice roller'], ['chat', '💬', 'Campaign chat'], ['messages', '✉️', 'Private messages']]],
@@ -57,6 +58,8 @@ export function renderNav(page) {
    <p class="role">${isGM() ? '<span class="tag gm">Dungeon Master</span>' : `<span class="tag">Player</span> ${S.me.char_name ? '· ' + esc(S.me.char_name) : ''}`}</p>
    ${groups.map(([g, items]) => `<h4>${g}</h4>${items.map(([k, ic, label]) => `<a href="${route(k)}" class="${k === page ? 'on' : ''}" ${k === page ? 'aria-current="page"' : ''}><span class="ic" aria-hidden="true">${ic}</span>${label}${badge(k)}</a>`).join('')}${g === 'Command deck' && isGM() && S.admin ? `<a href="${GM_ASSISTANT}" target="_blank" rel="noopener" id="gmassist" title="Your private Claude page for running the game (opens in a new tab)"><span class="ic" aria-hidden="true">🧙</span>GM assistant ↗</a>` : ''}`).join('')}
    <h4>Elsewhere</h4><a href="#/"><span class="ic" aria-hidden="true">⛵</span>All campaigns</a>`;
+  const gs = $(`a[href="${route('screen')}"]`, nav);
+  if (gs) { gs.title = 'Your own reference screen, in a window you can put on another monitor'; gs.onclick = e => { if (e.ctrlKey || e.metaKey || e.shiftKey) return; e.preventDefault(); openScreen().catch(fail); }; }
   dockBadge();
 }
 export const refreshNav = () => renderNav(currentPage);
@@ -82,7 +85,7 @@ function hookGlobal() {
     // Counted as unread and popped up unless that channel is open on screen right now.
     if (!showing(`[data-chview="${m.channel_id}"]`)) {
       S.unread.channels[m.channel_id] = (S.unread.channels[m.channel_id] || 0) + 1;
-      if (S.channels.find(c => c.id === m.channel_id)?.key !== 'dice') popMessage(m);
+      if (S.channels.find(c => c.id === m.channel_id)?.key !== 'dice' && currentPage !== 'screen') popMessage(m); // (the GM screen leaves this to the main window)
     }
     renderNav(currentPage);
   });
@@ -90,7 +93,7 @@ function hookGlobal() {
     if (p.eventType !== 'INSERT' || p.new.author === S.user.id) return;
     if (!showing(`[data-dmview="${p.new.thread_id}"]`)) {
       S.unread.dms[p.new.thread_id] = (S.unread.dms[p.new.thread_id] || 0) + 1;
-      popMessage(p.new, { dm: true });
+      if (currentPage !== 'screen') popMessage(p.new, { dm: true });
     }
     renderNav(currentPage);
   });
@@ -104,13 +107,15 @@ export async function open(cid, parts, view) {
   clearHandlers(); hookGlobal();
   currentPage = page;
   fillSwitcher(cid);
-  const full = page === 'live' || page === 'table' || (SHEET_TABS[page] && S.me.char_id && !isGM());
-  setChrome({ nav: page !== 'live' && page !== 'table', campName: S.camp.name, full: !!full });
+  const screen = page === 'screen' && isGM();
+  document.body.classList.toggle('gs-on', screen); // no site header, menu or chat around the GM screen
+  const full = screen || page === 'live' || page === 'table' || (SHEET_TABS[page] && S.me.char_id && !isGM());
+  setChrome({ nav: !screen && page !== 'live' && page !== 'table', campName: S.camp.name, full: !!full });
   renderNav(page);
-  mountDock(page);
+  if (screen) removeDock(); else mountDock(page);
   const m = view;
   if (!full) m.innerHTML = '<div class="loading">Loading…</div>';
-  const gmOnly = ['live', 'adventure', 'encounters', 'codex', 'notes', 'sessions', 'crew', 'settings'];
+  const gmOnly = ['live', 'screen', 'adventure', 'encounters', 'codex', 'notes', 'sessions', 'crew', 'settings'];
   if (gmOnly.includes(page) && !isGM()) { m.innerHTML = '<div class="empty">That page is for the Dungeon Master.</div>'; return; }
   const sub = parts.slice(1);
   switch (page) {
@@ -131,6 +136,7 @@ export async function open(cid, parts, view) {
     case 'encounters': return (await import('./combat.js')).encountersPage(m, sub[0]);
     case 'adventure': return (await import('./adventure.js')).guidePage(m, sub[0]);
     case 'live': return (await import('./live.js')).livePage(m, sub[0]);
+    case 'screen': return (await import('./gmscreen.js')).screenPage(m);
     case 'table': return (await import('./tabletop.js')).tablePage(m);
     case 'library': return (await import('./library.js')).page(m, sub, S.camp.id);
     default: m.innerHTML = '<div class="empty">Page not found.</div>';
