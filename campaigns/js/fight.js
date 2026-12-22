@@ -82,14 +82,14 @@ export async function fightTable({ strip, card, api }) {
     const cur = acting(), sbk = c.statblock || {}, abil = sbk.abilities || [], stats = sbk.text || abil.length;
     card.classList.toggle('folded', folded);
     card.innerHTML = `<div class="fc-head"><button type="button" class="fc-t" data-fold aria-expanded="${!folded}" title="${folded ? 'Open' : 'Fold'} this card"><b>${esc(c.name)}</b>${c === cur ? '<span class="tag ok">Acting</span>' : ''}${c.hidden ? '<span class="tag gm">Hidden</span>' : ''}${isDown(c) ? '<span class="tag warn">Down</span>' : ''}<span class="note">AC ${c.ac ?? '–'}</span><span class="fc-hp"><b>${c.hp ?? '–'}</b>/${c.hp_max ?? '–'}${c.temp ? ` <span class="note">+${c.temp} temp</span>` : ''}</span><span aria-hidden="true">${folded ? '▴' : '▾'}</span></button>${picked && cur && c !== cur ? '<button class="small" data-back title="Back to whoever is acting">↩ Acting</button>' : ''}</div>
-      <div class="hpbar"><i style="width:${pct(c)}%"></i></div>
+      <div class="fc-body"><div class="hpbar"><i style="width:${pct(c)}%"></i></div>
       ${folded ? '' : `<div class="fc-row"><input type="number" min="0" inputmode="numeric" placeholder="HP" data-amt aria-label="Amount for ${esc(c.name)}" value="${esc(amt0)}"><button class="small danger" data-hit>Hit</button><button class="small" data-heal>Heal</button>
         <select data-cond aria-label="Add condition"><option value="">+ Condition</option>${CONDITIONS.map(x => `<option>${x}</option>`).join('')}</select>
         ${c.kind !== 'pc' ? `<button class="small" data-hide title="${c.hidden ? 'Players see it in the turn order and on the map' : 'Take it off the players\' turn order and map'}">${c.hidden ? '👁 Reveal' : '🙈 Hide'}</button>` : ''}<button class="small" data-down>${c.defeated ? 'Revive' : 'Defeated'}</button>${c.kind !== 'pc' ? '<button class="small ghost" data-edit aria-label="Edit creature" title="Edit creature">✏️</button>' : ''}</div>
       ${(c.conditions || []).length ? `<div class="fc-conds">${c.conditions.map(x => `<button class="cond" data-rmcond="${esc(x)}" title="Remove ${esc(x)}">${esc(x)} ✕</button>`).join('')}</div>` : ''}
       ${stats ? `<details class="fc-d" ${statsOpen ? 'open' : ''}><summary>Attacks and stat block <span class="note" data-last>${lastRoll}</span></summary><div class="fc-stats">
         ${abil.map((a, i) => { const used = +(c.uses?.[i] || 0); return `<div class="fc-abil"><span>${esc(a.name)} ${a.max ? `<span class="note">${used}/${a.max} used</span>` : ''}</span>${a.max ? `<button class="small" data-use="${i}" ${used >= a.max ? 'disabled' : ''}>Use</button><button class="small ghost" data-unuse="${i}" ${used ? '' : 'disabled'} aria-label="Take back one use of ${esc(a.name)}">↺</button>` : ''}</div>`; }).join('')}
-        <div class="fc-text">${diceText(sbk.text || '')}</div></div></details>` : ''}`}`;
+        <div class="fc-text">${diceText(sbk.text || '')}</div></div></details>` : ''}`}</div>`;
     if ($('.fc-stats', card)) $('.fc-stats', card).scrollTop = top;
     if (typing) $('[data-amt]', card)?.focus();
     const then = (sel, fn) => act($(sel, card), async () => { await fn(); draw(); });
