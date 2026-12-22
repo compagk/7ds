@@ -12,10 +12,10 @@ const NAV_PLAYER = [
   ['Reference', [['library', '📖', 'Reference library']]]
 ];
 const NAV_GM = [
-  ['Command deck', [['home', '🧭', 'Overview'], ['live', '⚓', 'Start session'], ['party', '👥', 'Party overview'], ['adventure', '🗺', 'Adventure guide'], ['encounters', '⚔️', 'Encounters']]],
+  ['Command deck', [['home', '🧭', 'Overview'], ['table', '⚓', 'Run the game'], ['party', '👥', 'Party overview'], ['adventure', '🗺', 'Adventure guide'], ['encounters', '⚔️', 'Encounters']]],
   ['The world', [['quests', '📜', 'Quests'], ['codex', '🏝', 'NPCs, factions & places'], ['notes', '🔒', 'GM notes'], ['journal', '📓', 'Campaign journal'], ['handouts', '🖼', 'Handouts & maps']]],
   ['Sessions', [['sessions', '📅', 'Sessions & recaps']]],
-  ['At the table', [['table', '🗺', 'Virtual tabletop'], ['dice', '🎲', 'Dice roller'], ['chat', '💬', 'Campaign chat'], ['messages', '✉️', 'Private messages']]],
+  ['At the table', [['dice', '🎲', 'Dice roller'], ['chat', '💬', 'Campaign chat'], ['messages', '✉️', 'Private messages']]],
   ['Manage', [['crew', '🗝', 'Crew & invitations'], ['settings', '⚙️', 'Campaign settings']]],
   ['Reference', [['library', '📖', 'Reference library']]]
 ];
@@ -155,9 +155,9 @@ async function overview(m) {
   m.innerHTML = `<section class="banner" style="background-image:linear-gradient(90deg,#0b2433f2 30%,#0b243344),url(${esc(art)})">
    <p class="sub">${isGM() ? 'You are the Dungeon Master' : 'Your campaign'}</p><h1>${esc(S.camp.name)}</h1>
    ${S.camp.description ? `<p>${esc(S.camp.description)}</p>` : ''}
-   <div class="row" style="margin-top:10px">${onTable ? `<a class="btn primary" id="gotable" href="${route('table')}">🗺 Go to the table</a>` : ''}${isGM() ? `<a class="btn ${onTable ? '' : 'primary'}" href="${route('live')}">⚓ Start session</a><a class="btn" href="${route('adventure')}">Adventure guide</a><a class="btn" href="${route('crew')}">Invite players</a>`
+   <div class="row" style="margin-top:10px">${onTable || isGM() ? `<a class="btn primary" id="gotable" href="${route('table')}">${isGM() ? '⚓ Run the game' : '🗺 Go to the table'}</a>` : ''}${isGM() ? `<a class="btn" href="${route('adventure')}">Adventure guide</a><a class="btn" href="${route('crew')}">Invite players</a>`
      : `<a class="btn ${onTable ? '' : 'primary'}" href="${route('character')}">Open my character</a><a class="btn" href="${route('chat')}">Campaign chat</a><a class="btn" href="${route('dice')}">Roll dice</a>`}</div></section>
-  ${encs.length ? `<div class="card" style="border-color:var(--red)"><h3>⚔️ Combat in progress: ${esc(encs[0].name)}</h3><a class="btn" href="${route(isGM() ? 'encounters' : onTable ? 'table' : 'party')}">${isGM() ? 'Open the tracker' : 'See initiative'}</a></div>` : ''}
+  ${encs.length ? `<div class="card" style="border-color:var(--red)"><h3>⚔️ Combat in progress: ${esc(encs[0].name)}</h3><a class="btn" href="${route(isGM() || onTable ? 'table' : 'party')}">${isGM() ? 'Run the fight' : 'See initiative'}</a></div>` : ''}
   ${!isGM() && !S.me.char_id ? `<div class="card" style="border-color:var(--brass)"><h3>Choose your character</h3><p>Bring a sailor you've built, or make a new one for this campaign.</p><a class="btn primary" href="${route('character')}">Choose a character</a></div>` : ''}
   ${isGM() && pending.length ? `<div class="card" style="border-color:var(--brass)"><h3>${pending.length} sailor${pending.length > 1 ? 's' : ''} waiting to join</h3><a class="btn primary" href="${route('crew')}">Review</a></div>` : ''}
   <div class="cols"><div>
