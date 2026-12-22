@@ -81,12 +81,13 @@ export async function open3d(wrap, ctx) {
       g.drawImage(img, 0, 0);
       // The grid is drawn into the map picture, so fog covers it like the rest of the map.
       if (b.grid) {
-        g.setTransform(1, 0, 0, 1, 0, 0); g.strokeStyle = 'rgba(0,0,0,.28)'; g.lineWidth = Math.max(1, cv.width / 900);
+        g.setTransform(1, 0, 0, 1, 0, 0); const lw = Math.max(1.25, cv.width / 700);
         const step = dw / b.grid * k, ox = ((-crop.x * dw * k) % step + step) % step, oy = ((-crop.y * dh * k) % step + step) % step;
         g.beginPath();
         for (let x = ox; x <= cv.width; x += step) { g.moveTo(x, 0); g.lineTo(x, cv.height); }
         for (let y = oy; y <= cv.height; y += step) { g.moveTo(0, y); g.lineTo(cv.width, y); }
-        g.stroke();
+        g.strokeStyle = 'rgba(255,255,255,.22)'; g.lineWidth = lw * 2.4; g.stroke();
+        g.strokeStyle = 'rgba(0,0,0,.5)'; g.lineWidth = lw; g.stroke();
       }
       const tex = new T.CanvasTexture(cv); tex.colorSpace = T.SRGBColorSpace; tex.anisotropy = renderer.capabilities.getMaxAnisotropy();
       ground.material.map?.dispose(); ground.material.map = tex; ground.material.color.set(0xffffff);
@@ -142,7 +143,7 @@ export async function open3d(wrap, ctx) {
       sh.fragmentShader = 'uniform float uGridOn;\nuniform float uGridS;\nuniform vec2 uGridO;\nvarying vec3 vGW;\nvarying vec3 vGN;\n' + sh.fragmentShader.replace('#include <dithering_fragment>', `#include <dithering_fragment>
         if (uGridOn > 0.5 && normalize(vGN).y > 0.6) {
           vec2 gc = (vGW.xz - uGridO) / uGridS, gd = abs(fract(gc - 0.5) - 0.5) / max(1.5 * fwidth(gc), vec2(1e-4));
-          gl_FragColor.rgb *= 1.0 - 0.6 * (1.0 - min(min(gd.x, gd.y), 1.0));
+          gl_FragColor.rgb *= 1.0 - 0.72 * (1.0 - min(min(gd.x, gd.y), 1.0));
         }`);
     };
     g.customProgramCacheKey = () => 'grid-top';

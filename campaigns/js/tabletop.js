@@ -219,10 +219,12 @@ function cell() { const { w } = mapSize(); return st.board.grid ? w / st.board.g
 function drawGrid() {
   const c = $('#vgrid', st.m); if (!c) return; const g = c.getContext('2d'); g.clearRect(0, 0, c.width, c.height);
   if (!st.board.grid) return;
-  const s = c.width / st.board.grid; g.strokeStyle = 'rgba(0,0,0,.28)'; g.lineWidth = 1; g.beginPath();
+  // A faint light edge beside each dark line keeps the grid readable on dark maps (night, deep water) too.
+  const s = c.width / st.board.grid; g.beginPath();
   for (let x = 0; x <= c.width + 1; x += s) { g.moveTo(Math.round(x) + .5, 0); g.lineTo(Math.round(x) + .5, c.height); }
   for (let y = 0; y <= c.height + 1; y += s) { g.moveTo(0, Math.round(y) + .5); g.lineTo(c.width, Math.round(y) + .5); }
-  g.stroke();
+  g.strokeStyle = 'rgba(255,255,255,.22)'; g.lineWidth = 3; g.stroke();
+  g.strokeStyle = 'rgba(0,0,0,.5)'; g.lineWidth = 1.25; g.stroke();
 }
 
 // Reveal and Hide work with a dragged box or a free brush. The box/brush choice shows only with them.
@@ -375,7 +377,7 @@ function wireBoard() {
       e.preventDefault(); board.setPointerCapture(e.pointerId);
       st.drag = { id: t.id, sent: 0, moved: false, x0: t.x, y0: t.y, cx: e.clientX, cy: e.clientY };
       board.onpointermove = ev => { if (!st.drag.moved && ev.pointerType === 'touch' && Math.hypot(ev.clientX - st.drag.cx, ev.clientY - st.drag.cy) < 8) return;
-        const q2 = pos(ev); t.x = q2.x; t.y = q2.y; st.drag.moved = true; drawTokens();
+        const q2 = snap({ ...pos(ev), size: t.size }); t.x = q2.x; t.y = q2.y; st.drag.moved = true; drawTokens(); // (tokens hop from square to square)
         if (Date.now() - st.drag.sent > 120) { st.drag.sent = Date.now(); st.rt?.send({ type: 'broadcast', event: 'drag', payload: { id: t.id, x: t.x, y: t.y } }); } };
       board.onpointerup = async () => { board.onpointermove = st.gm ? brushCursor : null; board.onpointerup = null; const moved = st.drag.moved; st.drag = null;
         if (!moved) { if (st.gm) tokenDialog(t); return; }
@@ -525,7 +527,7 @@ function ctx3d() {
     canEditProps: () => st.gm && !st.preview,
     dragToken(t, x, y) {
       st.drag = st.drag || { id: t.id, sent: 0, moved: true };
-      t.x = x; t.y = y; drawTokens();
+      ({ x, y } = snap({ x, y, size: t.size })); t.x = x; t.y = y; drawTokens();
       if (Date.now() - st.drag.sent > 120) { st.drag.sent = Date.now(); st.rt?.send({ type: 'broadcast', event: 'drag', payload: { id: t.id, x, y } }); }
     },
     dropToken(t) { st.drag = null; saveMove(t); },
