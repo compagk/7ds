@@ -378,3 +378,19 @@ details.x>div{padding:0 12px 12px}
 body.vtt-app #bar{display:none}
 body.vtt-app #shell{min-height:100vh}
 body.vtt-app .vtt{height:100vh}
+/* floating chat */
+.cdock-btn{position:fixed;right:16px;bottom:16px;z-index:55;border-radius:999px;min-height:48px;padding:8px 16px;background:var(--sea);color:#f6ecd3;border:2px solid var(--gold);box-shadow:0 6px 20px #0006;font-weight:700}
+.cdock.on-table .cdock-btn{right:auto;left:16px}
+.cdock-n{display:inline-block;min-width:20px;padding:0 6px;margin-left:4px;border-radius:999px;background:var(--red);color:#fff;font-size:12px;line-height:20px;text-align:center}
+.cdock-win{position:fixed;right:16px;bottom:76px;z-index:56;width:min(400px,94vw);height:min(560px,75vh);background:var(--paper);border:1px solid var(--line);border-radius:12px;box-shadow:0 12px 40px #0008;display:flex;flex-direction:column;overflow:hidden;resize:both;min-width:280px;min-height:300px}
+.cdock-win[hidden]{display:none}
+.cdock-head{display:flex;align-items:center;gap:6px;padding:4px 6px 0 8px;border-bottom:1px solid var(--line);cursor:move;background:var(--paper2)}
+.cdock-head .tabs{margin:0;border:0}
+.cdock-body,.cdock-pane{flex:1;min-height:0;display:flex;flex-direction:column}
+.cdock-pane>.chat{flex:1;height:auto}
+.cpops{position:fixed;right:16px;bottom:76px;z-index:57;display:flex;flex-direction:column;gap:8px;max-width:min(360px,92vw)}
+.cdock.on-table~.cpops,body:has(.cdock.on-table) .cpops{right:auto;left:16px}
+.cpop{display:block;text-align:left;background:var(--sea);color:#f6ecd3;border:2px solid var(--gold);border-radius:12px;padding:8px 12px;box-shadow:0 8px 30px #0007;animation:tin .2s;cursor:pointer;font:inherit}
+.cpop .note{color:#d9c9a3}
+.cpop-t{display:block;margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cdock-n[hidden]{display:none}
