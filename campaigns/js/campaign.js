@@ -140,12 +140,14 @@ export async function open(cid, parts, view) {
 // ---------------------------------------------------------------- overview
 async function overview(m) {
   const cid = S.camp.id;
-  const [sessions, activity, quests, encs] = await Promise.all([
+  const [sessions, activity, quests, encs, table] = await Promise.all([
     q(sb.from('campaign_sessions').select('*').eq('campaign_id', cid).in('status', ['scheduled', 'live']).order('starts_at', { ascending: true, nullsFirst: false }).limit(3)),
     q(sb.from('campaign_activity').select('*').eq('campaign_id', cid).order('created_at', { ascending: false }).limit(12)),
     q(sb.from('codex').select('id,name,status,summary').eq('campaign_id', cid).eq('kind', 'quest').neq('status', 'completed').neq('status', 'failed').order('sort').limit(6)),
-    q(sb.from('encounter_public').select('*').eq('campaign_id', cid).eq('status', 'active'))
+    q(sb.from('encounter_public').select('*').eq('campaign_id', cid).eq('status', 'active')),
+    q(sb.from('vtt_state').select('board_id').eq('campaign_id', cid).maybeSingle()).catch(() => null)
   ]);
+  const onTable = !!table?.board_id; // a map is on the table right now
   const players = S.party.filter(p => p.role === 'player' && p.status === 'active');
   const pending = S.party.filter(p => p.status === 'pending');
   const art = S.camp.art_url ? artUrl(S.camp.art_url) : ART('map');
@@ -153,9 +155,9 @@ async function overview(m) {
   m.innerHTML = `<section class="banner" style="background-image:linear-gradient(90deg,#0b2433f2 30%,#0b243344),url(${esc(art)})">
    <p class="sub">${isGM() ? 'You are the Dungeon Master' : 'Your campaign'}</p><h1>${esc(S.camp.name)}</h1>
    ${S.camp.description ? `<p>${esc(S.camp.description)}</p>` : ''}
-   <div class="row" style="margin-top:10px">${isGM() ? `<a class="btn primary" href="${route('live')}">⚓ Start session</a><a class="btn" href="${route('adventure')}">Adventure guide</a><a class="btn" href="${route('crew')}">Invite players</a>`
-     : `<a class="btn primary" href="${route('character')}">Open my character</a><a class="btn" href="${route('chat')}">Campaign chat</a><a class="btn" href="${route('dice')}">Roll dice</a>`}</div></section>
-  ${encs.length ? `<div class="card" style="border-color:var(--red)"><h3>⚔️ Combat in progress: ${esc(encs[0].name)}</h3><a class="btn" href="${route(isGM() ? 'encounters' : 'party')}">${isGM() ? 'Open the tracker' : 'See initiative'}</a></div>` : ''}
+   <div class="row" style="margin-top:10px">${onTable ? `<a class="btn primary" id="gotable" href="${route('table')}">🗺 Go to the table</a>` : ''}${isGM() ? `<a class="btn ${onTable ? '' : 'primary'}" href="${route('live')}">⚓ Start session</a><a class="btn" href="${route('adventure')}">Adventure guide</a><a class="btn" href="${route('crew')}">Invite players</a>`
+     : `<a class="btn ${onTable ? '' : 'primary'}" href="${route('character')}">Open my character</a><a class="btn" href="${route('chat')}">Campaign chat</a><a class="btn" href="${route('dice')}">Roll dice</a>`}</div></section>
+  ${encs.length ? `<div class="card" style="border-color:var(--red)"><h3>⚔️ Combat in progress: ${esc(encs[0].name)}</h3><a class="btn" href="${route(isGM() ? 'encounters' : onTable ? 'table' : 'party')}">${isGM() ? 'Open the tracker' : 'See initiative'}</a></div>` : ''}
   ${!isGM() && !S.me.char_id ? `<div class="card" style="border-color:var(--brass)"><h3>Choose your character</h3><p>Bring a sailor you've built, or make a new one for this campaign.</p><a class="btn primary" href="${route('character')}">Choose a character</a></div>` : ''}
   ${isGM() && pending.length ? `<div class="card" style="border-color:var(--brass)"><h3>${pending.length} sailor${pending.length > 1 ? 's' : ''} waiting to join</h3><a class="btn primary" href="${route('crew')}">Review</a></div>` : ''}
   <div class="cols"><div>

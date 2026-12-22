@@ -23,14 +23,16 @@ export async function combatView(el) {
     if (!enc.length) { el.innerHTML = ''; return; }
     const e = enc[0];
     const cs = await q(sb.from('combatant_public').select('*').eq('encounter_id', e.encounter_id).order('ord'));
-    el.innerHTML = `<section class="card" style="border-color:var(--red)"><h2>⚔️ ${esc(e.name)} <small>Round ${e.round}</small></h2><ol class="init">${cs.map(c => `<li class="${c.id === e.current ? 'cur' : ''} ${c.health === 'Down' ? 'down' : ''}">
-      <span class="ini">${c.initiative ?? '–'}</span><div><div class="nm">${esc(c.name)}${c.id === e.current ? ' <span class="tag ok">Their turn</span>' : ''}${c.member_user === S.user.id ? ' <span class="tag">You</span>' : ''}</div>
-      <div class="sub">${c.hp != null ? `${c.hp} / ${c.hp_max} HP${c.temp ? ` +${c.temp} temp` : ''}` : esc(c.health)} ${(c.conditions || []).map(x => `<span class="cond">${esc(x)}</span>`).join('')}</div></div><span></span></li>`).join('')}</ol></section>`;
+    el.innerHTML = `<section class="card" style="border-color:var(--red)"><h2>⚔️ ${esc(e.name)} <small>Round ${e.round}</small></h2>${orderList(cs, e.current)}</section>`;
   };
   await draw();
   let t; const again = () => { clearTimeout(t); t = setTimeout(draw, 250); };
   on('encounter_public', again); on('combatant_public', again);
 }
+// The turn order as players may see it.
+export const orderList = (cs, current) => `<ol class="init">${cs.map(c => `<li class="${c.id === current ? 'cur' : ''} ${c.health === 'Down' ? 'down' : ''}">
+      <span class="ini">${c.initiative ?? '–'}</span><div><div class="nm">${esc(c.name)}${c.id === current ? ' <span class="tag ok">Their turn</span>' : ''}${c.member_user === S.user.id ? ' <span class="tag">You</span>' : ''}</div>
+      <div class="sub">${c.hp != null ? `${c.hp} / ${c.hp_max} HP${c.temp ? ` +${c.temp} temp` : ''}` : esc(c.health)} ${(c.conditions || []).map(x => `<span class="cond">${esc(x)}</span>`).join('')}</div></div><span></span></li>`).join('')}</ol>`;
 
 // ---------------------------------------------------------------- GM party overview
 async function gmParty(m, focus) {

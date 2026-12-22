@@ -2,10 +2,11 @@
 // places tokens, draws a grid and reveals the map through fog. One board at a time is "on the table":
 // players see it live, move their own token, ping spots and get handouts the DM shows to everyone.
 // The server decides what each player can see (vtt_* tables and policies).
-import { sb, S, $, $$, esc, q, toast, fail, act, dialog, closeDialog, on, route, isGM, fileUrl, uploadFile, hydrateFiles, fmt, confirmBox } from './core.js';
+import { sb, S, $, $$, esc, q, toast, fail, act, dialog, closeDialog, on, route, isGM, keptFile, uploadFile, hydrateFiles, fmt, confirmBox } from './core.js';
 import { toolsPanel } from './tools.js';
 import { setChrome } from './main.js';
 import { bookSort } from './booksort.js';
+import { turnBar } from './turnbar.js';
 
 const COLORS = { pc: '#2b6cb0', npc: '#2f855a', monster: '#9b2c2c', marker: '#b7791f' };
 let st = null; // page state
@@ -28,6 +29,7 @@ export async function tablePage(m) {
        ${gm ? '<button class="small" id="vrot" hidden title="Turn the map a quarter turn clockwise for everyone (fog, crop and tokens turn with it)">↻ Rotate</button><button class="small" id="vwhole" hidden title="Switch between the cropped part and the whole map">🗺 Whole map</button><button class="small" id="vprev" aria-pressed="false" title="See the map the way players see it">👁 Preview as players</button>' : ''}
        <button class="small" id="v3d" aria-pressed="false" title="Show the table in 3D">🧊 3D</button>
        <button class="small" id="zout" aria-label="Zoom out">−</button><button class="small" id="zin" aria-label="Zoom in">+</button><button class="small" id="vfs" aria-pressed="false" title="Fill the whole screen with the table">⛶ Full screen</button></div>
+     ${gm ? '' : '<div class="turnbar" id="vturn" hidden></div>'}
      <div class="vtt-scroll" id="vscroll"><div class="vtt-board" id="vboard"></div></div>
      <div class="vtt-3d" id="v3dwrap" hidden></div>
      <div class="vtt-view" id="vview" hidden role="region" aria-label="Handout"></div>
@@ -65,6 +67,7 @@ export async function tablePage(m) {
   await reload();
   if (gm) panel('boards');
   connect().catch(fail);
+  if (!gm) turnBar($('#vturn', m)).catch(fail);
   if (localStorage.getItem('7ds-vtt-3d') === '1') toggle3d(true);
   addEventListener('resize', layout);
   addEventListener('keydown', panKey); addEventListener('keyup', panKey); addEventListener('blur', panStop);
@@ -75,7 +78,7 @@ export async function tablePage(m) {
 
 // ------------------------------------------------------------------ data
 async function reload() {
-  const cid = S.camp.id;
+  const cid = S.camp.id, my = st;
   st.state = (await q(sb.from('vtt_state').select('*').eq('campaign_id', cid).maybeSingle())) || { campaign_id: cid, board_id: null, spotlight: null };
   if (st.gm) {
     st.boards = bookSort(await q(sb.from('vtt_boards').select('*').eq('campaign_id', cid).order('sort').order('created_at')));
@@ -91,7 +94,11 @@ async function reload() {
     st.board ? q(sb.from('vtt_props').select('*').eq('board_id', st.board.id).order('created_at')).catch(() => []) : [],
     q(sb.from('vtt_models').select('*').eq('campaign_id', cid).order('name')).catch(() => [])]);
   if (st.selProp && !st.props.some(p => p.id === st.selProp)) st.selProp = null;
-  st.mapUrl = st.board?.map_path ? await fileUrl(st.board.map_path) : '';
+  // The first time, this waits for the whole map. If the table was closed or moved to another board
+  // meanwhile, a newer reload has taken over and this one stops here.
+  const board = st.board, mapUrl = board?.map_path ? await keptFile(board.map_path) : '';
+  if (st !== my || st.board?.id !== board?.id || st.board?.map_path !== board?.map_path) return;
+  st.mapUrl = mapUrl;
   draw();
   if (st.lastSpot === null) st.lastSpot = (st.state.spotlight_at || '') + JSON.stringify(st.state.spotlight_crop || null);
 }
@@ -107,7 +114,7 @@ async function connect() {
   }
   if (st !== my) return; // the table was closed or opened again meanwhile
   let t;
-  const later = () => { clearTimeout(t); t = setTimeout(() => reload().then(() => st.gm && panel(current())).catch(fail), 150); };
+  const later = () => { clearTimeout(t); t = setTimeout(() => reload().then(() => st === my && st.gm && livePanel()).catch(fail), 150); };
   st.rt = sb.channel('vtt-' + cid, { config: { broadcast: { self: false } } })
     .on('postgres_changes', { event: '*', schema: 'public', table: 'vtt_state', filter: `campaign_id=eq.${cid}` }, p => { const n = p.new || {}; if (!st.gm && !n.spotlight && st.viewId && st.viewId === st.state.spotlight) closeView(); const key = n.spotlight_at + JSON.stringify(n.spotlight_crop || null); if (!st.gm && n.spotlight && n.spotlight_at && key !== st.lastSpot) { st.lastSpot = key; showHandout(n.spotlight, n.spotlight_crop); } later(); })
     .on('postgres_changes', { event: '*', schema: 'public', table: 'vtt_boards', filter: `campaign_id=eq.${cid}` }, later)
@@ -520,7 +527,7 @@ function ctx3d() {
     tokens: () => st.board ? st.tokens.filter(t => dmView() || !t.hidden) : [],
     props: () => st.board ? st.props.filter(p => dmView() || !p.hidden) : [],
     models: () => st.models,
-    modelUrl: path => fileUrl(path),
+    modelUrl: path => keptFile(path),
     initials,
     selectedProp: () => st.selProp,
     canMoveToken: t => !st.preview && (st.gm || t.member_user === S.user.id),
@@ -934,6 +941,17 @@ async function handList() {
 }
 
 // ------------------------------------------------------------------ DM panels
+// Someone else's change redraws the side panel, but not under a button that is being pressed (the
+// click would be lost) or while a chosen file is waiting to be uploaded (it would be forgotten).
+let pressing = false, waiting = 0;
+addEventListener('pointerdown', e => { pressing = !!e.target.closest?.('#vpanel'); }, true);
+for (const k of ['pointerup', 'pointercancel']) addEventListener(k, () => setTimeout(() => { pressing = false; }), true);
+function livePanel() {
+  clearTimeout(waiting);
+  const el = st?.gm && $('#vpanel', st.m); if (!el?.isConnected) return;
+  if (pressing || [...el.querySelectorAll('input[type=file]')].some(i => i.files.length)) { waiting = setTimeout(livePanel, 300); return; }
+  panel(current());
+}
 async function panel(tab) {
   const el = $('#vpanel', st.m); if (!el) return;
   try {
@@ -1165,7 +1183,7 @@ const SQUARE_M = 1.524;
 async function naturalSize(m) {
   try {
     const T = await import('../../vendor/three-3d.js');
-    const url = m && await fileUrl(m.path); if (!url) return 4;
+    const url = m && await keptFile(m.path); if (!url) return 4;
     const gltf = await new T.GLTFLoader().loadAsync(url);
     const s = new T.Box3().setFromObject(gltf.scene).getSize(new T.Vector3());
     const sq = Math.max(s.x, s.z) / SQUARE_M;

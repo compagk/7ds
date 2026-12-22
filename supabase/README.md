@@ -37,6 +37,7 @@ Against a local stack (`supabase start`, then apply the migrations):
 cd tests && npm install
 SB_KEY=<local publishable key> npm test                       # permissions with 2 DMs and 3 players
 SB_KEY=... NODE_PATH=$(npm root -g) node e2e.mjs                # browser walkthrough
+SB_KEY=... NODE_PATH=$(npm root -g) node play-e2e.mjs           # a fight at the tabletop, files kept on the device
 SB_KEY=... LIB=<library-out> NODE_PATH=$(npm root -g) node library-e2e.mjs
 SB_KEY=... LIB=<folder with the adventure bundles> IMGS=<images folder> NODE_PATH=$(npm root -g) node vtt-e2e.mjs
 ```
