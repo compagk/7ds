@@ -36,7 +36,7 @@ export async function tablePage(m) {
        <div class="vtt-3d" id="v3dwrap" hidden></div>
        ${gm ? `<nav class="vtt-tabs" aria-label="Table lists">${TABS.map(([k, i, l]) => `<button type="button" data-tab="${k}" aria-expanded="false"><span aria-hidden="true">${i}</span>${l}</button>`).join('')}</nav>
        <aside class="vtt-side" aria-label="Table controls">
-         <div class="row vtt-sidehead"><h2 id="vpaneltitle"></h2><span class="spacer"></span><button class="small" id="vpanelx" aria-label="Close this list">✕</button></div>
+         <div class="row vtt-sidehead"><h2 id="vpaneltitle"></h2><span class="spacer"></span><button class="small ghost" id="vhome" hidden aria-label="Put the windows back" title="Put every window you moved back in its usual place">↺</button><button class="small" id="vpanelx" aria-label="Close this list">✕</button></div>
          <div id="vpanel"></div></aside>
        <section class="vdice" id="vdice" aria-label="Dice"></section>
        <section class="fcard" id="vcard" aria-label="Creature" hidden></section>` : ''}
@@ -1128,6 +1128,7 @@ function openTab(tab) {
   const m = st.m, t = TABS.find(x => x[0] === tab);
   $$('.vtt-tabs [data-tab]', m).forEach(b => { const on = b.dataset.tab === tab; b.classList.toggle('on', on); b.setAttribute('aria-expanded', on); });
   m.querySelector('.vtt').classList.toggle('panel-open', !!t); m.querySelector('.vtt').classList.toggle('wide', tab === 'scene');
+  $('.vtt-side', m).dataset.list = t ? tab : '';
   $('#vpaneltitle', m).textContent = t ? `${t[1]} ${t[2]}` : '';
   $('#vpanel', m).innerHTML = ''; if (t) panel(tab);
 }
