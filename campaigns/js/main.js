@@ -1,6 +1,6 @@
 // Boot, sign-in, routing, dashboard, joining, profile.
 import { sb, S, $, $$, esc, q, toast, fail, dialog, closeDialog, act, ago, when, artUrl, uploadArt, clearHandlers, connectRealtime, ART, avatar } from './core.js';
-import { alertsOn, setAlerts } from './dock.js';
+import { alertsOn, setAlerts, pushOff } from './dock.js';
 
 const PENDING = '7ds-pending-invite';
 const back = () => location.origin + location.pathname;
@@ -290,7 +290,7 @@ async function profilePage(m) {
   };
   $('#emf').onsubmit = async e => { e.preventDefault(); try { await q(sb.auth.updateUser({ email: e.target.email.value.trim() }, { emailRedirectTo: back() })); toast('Check both inboxes to confirm the change.'); } catch (x) { fail(x); } };
   $('#pwf').onsubmit = async e => { e.preventDefault(); const p = e.target.p.value; if (p.length < 8) return fail(new Error('Use at least 8 characters.')); try { await q(sb.auth.updateUser({ password: p })); e.target.reset(); toast('Password changed.'); } catch (x) { fail(x); } };
-  act($('#out'), async () => { await sb.auth.signOut({ scope: 'local' }); location.hash = '#/'; });
+  act($('#out'), async () => { await pushOff(); await sb.auth.signOut({ scope: 'local' }); location.hash = '#/'; });
 }
 
 function applyTheme() { const t = localStorage.getItem('7ds-theme'); if (t) document.documentElement.dataset.theme = t; else delete document.documentElement.dataset.theme; }
