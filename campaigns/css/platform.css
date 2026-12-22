@@ -366,3 +366,12 @@ details.x>div{padding:0 12px 12px}
 .v3d-canvas{display:block;touch-action:none}
 .v3d-ui{position:absolute;left:8px;top:8px;display:flex;gap:6px;align-items:center;flex-wrap:wrap}
 .v3d-hint{color:#e2e8f0;font-size:12px;background:rgba(0,0,0,.45);padding:3px 8px;border-radius:6px}
+.vctx{position:fixed;z-index:60;min-width:200px;max-width:280px;background:var(--paper);border:1px solid var(--line);border-radius:10px;box-shadow:0 8px 28px rgba(0,0,0,.35);padding:4px;display:flex;flex-direction:column}
+.vctx-t{font-size:12px;font-weight:700;color:var(--mute);padding:4px 10px 2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.vctx [role=menuitem]{display:block;width:100%;text-align:left;background:none;border:0;border-radius:6px;padding:7px 10px;min-height:0;font:inherit;color:var(--ink);cursor:pointer}
+.vctx [role=menuitem]:hover,.vctx [role=menuitem]:focus{background:var(--brassbg);outline:none}
+.vctx [role=menuitem].danger{color:var(--red)}
+.vctx hr{border:0;border-top:1px solid var(--line);margin:4px 6px}
+.vctx-pick{width:280px;max-height:70vh;overflow:auto}
+.vctx-pick input[type=search]{margin:4px 0}
+.vctx-pick .vtt-list li{padding:0}
