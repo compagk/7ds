@@ -504,6 +504,23 @@ await step('the DM makes scenery solid so tokens stand on it, and locks it in pl
   const [ax, ay] = away.split(','); psql(`update vtt_tokens set x = ${ax}, y = ${ay} where id = '${tid}'`);
   for (const p of [gm, mara]) { await p.click('#v3d'); await p.waitForSelector('#v3dwrap', { state: 'hidden' }); }
 });
+await step('changing the grid keeps scenery the same size on the map', async () => {
+  const pid = psql(`select id from vtt_props where campaign_id = '${cid}' order by created_at limit 1`);
+  const bid = psql(`select board_id from vtt_props where id = '${pid}'`);
+  const g0 = +psql(`select grid from vtt_boards where id = '${bid}'`), s0 = +psql(`select size from vtt_props where id = '${pid}'`);
+  await gm.click('#v3d'); await gm.waitForFunction(id => document.querySelector('#v3dwrap').__t3?.screenOf('prop', id), pid, { timeout: 15000 });
+  await gm.click('[data-tab=boards]');
+  const g1 = (g0 || 25) * 2;
+  await gm.fill('#bgrid', String(g1)); await gm.press('#bgrid', 'Tab');
+  for (let i = 0; i < 40 && +psql(`select size from vtt_props where id = '${pid}'`) === s0; i++) await gm.waitForTimeout(150);
+  const s1 = +psql(`select size from vtt_props where id = '${pid}'`);
+  if (Math.abs(s1 - Math.min(200, s0 * 2)) > 0.02) throw new Error(`size ${s0} became ${s1} after doubling the grid`);
+  await gm.waitForTimeout(600); await shot(gm, 'vtt-24-gm-grid-on-top');
+  await gm.fill('#bgrid', String(g0)); await gm.press('#bgrid', 'Tab');
+  for (let i = 0; i < 40 && +psql(`select size from vtt_props where id = '${pid}'`) === s1; i++) await gm.waitForTimeout(150);
+  if (Math.abs(+psql(`select size from vtt_props where id = '${pid}'`) - s0) > 0.02) throw new Error('size did not come back');
+  await gm.click('#v3d'); await gm.waitForSelector('#v3dwrap', { state: 'hidden' });
+});
 await step('taking the board off the table clears it for players', async () => {
   await gm.click('[data-tab=boards]'); await gm.click('#offt');
   await mara.waitForSelector('text=Waiting for the Dungeon Master', { timeout: 8000 });

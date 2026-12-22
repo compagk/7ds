@@ -704,7 +704,21 @@ function boardsPanel(el) {
   const b = st.board;
   act($('#ont', el), async () => { await q(sb.from('vtt_state').upsert({ campaign_id: S.camp.id, board_id: b.id, updated_at: new Date().toISOString() })); toast('Players now see this board.'); await reload(); boardsPanel(el); });
   act($('#offt', el), async () => { await q(sb.from('vtt_state').upsert({ campaign_id: S.camp.id, board_id: null, updated_at: new Date().toISOString() })); sync(); await reload(); boardsPanel(el); });
-  $('#bgrid', el).onchange = async e => { const g = Math.max(0, Math.min(200, Math.floor(+e.target.value || 0))); await q(sb.from('vtt_boards').update({ grid: g }).eq('id', b.id)).catch(fail); b.grid = g; layout(); };
+  // Scenery sizes and heights are counted in squares, so a new grid would grow or shrink every
+  // piece and lift or sink it. Rescale them so they stay exactly where they are on the map.
+  $('#bgrid', el).onchange = async e => {
+    const g = Math.max(0, Math.min(200, Math.floor(+e.target.value || 0))), k = (g || 25) / (b.grid || 25);
+    try {
+      await q(sb.from('vtt_boards').update({ grid: g }).eq('id', b.id)); b.grid = g;
+      if (k !== 1) {
+        const mine = st.props.filter(p => p.board_id === b.id), r1 = v => Math.round(v * 100) / 100;
+        for (const p of mine) { p.size = Math.max(0.1, Math.min(200, r1(p.size * k))); p.lift = Math.max(-50, Math.min(200, r1(p.lift * k))); }
+        await Promise.all(mine.map(p => q(sb.from('vtt_props').update({ size: p.size, lift: p.lift }).eq('id', p.id))));
+        if (mine.length) sync();
+      }
+    } catch (x) { fail(x); await reload(); }
+    layout();
+  };
   $('#bfog', el).onchange = async e => { b.fog = e.target.checked; drawFog(); await q(sb.from('vtt_boards').update({ fog: b.fog }).eq('id', b.id)).catch(fail); };
   act($('#fogall', el), async () => { b.reveals = [{ x: 0, y: 0, w: 1, h: 1 }]; drawFog(); await q(sb.from('vtt_boards').update({ reveals: b.reveals }).eq('id', b.id)); });
   act($('#fognone', el), async () => { b.reveals = []; b.fog = true; drawFog(); await q(sb.from('vtt_boards').update({ reveals: [], fog: true }).eq('id', b.id)); boardsPanel(el); });
