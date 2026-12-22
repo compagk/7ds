@@ -99,6 +99,9 @@ function render(fresh = false) {
     else if (!open && drawn) { const t = s.querySelector('textarea'); if (t?.value) st.drafts[k] = t.value; s.querySelector('.cwin-body').innerHTML = ''; delete s.dataset.drawn; }
   }
   for (const [k, s] of have) if (!keep.has(k)) s.remove();
+  // (Phones: an open chat fills the bottom of the screen, so the round Chats button steps aside
+  // instead of covering its message box; the chat's own title bar folds or closes it.)
+  row.classList.toggle('win-open', st.wins.some(w => !w.min));
   dockBadge();
 }
 
@@ -137,7 +140,8 @@ export function dockBadge() {
 export function showing(sel) { return [...document.querySelectorAll(sel)].some(x => x.offsetParent && document.visibilityState === 'visible'); }
 
 export function popMessage(m, { dm = false } = {}) {
-  if (showing(dm ? `[data-dmview="${m.thread_id}"]` : `[data-chview="${m.channel_id}"]`)) return false;
+  // Already on screen: no pop-up, but still a chime if the person is in another window or app.
+  if (showing(dm ? `[data-dmview="${m.thread_id}"]` : `[data-chview="${m.channel_id}"]`)) { if (soundOn() && !document.hasFocus()) chime(); return false; }
   let box = $('#cpops');
   if (!box) { box = Object.assign(document.createElement('div'), { id: 'cpops', className: 'cpops' }); document.body.append(box); }
   const ch = !dm && S.channels.find(c => c.id === m.channel_id);
@@ -188,18 +192,39 @@ function calm() {
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') calm(); });
 addEventListener('focus', calm);
 
-// Browsers only let a page make sound after the person has clicked or tapped on it.
-function chime() {
-  try {
-    audio ||= new (window.AudioContext || window.webkitAudioContext)();
-    if (audio.state === 'suspended') audio.resume();
-    const t = audio.currentTime;
-    for (const [f, at] of [[880, 0], [1320, 0.12]]) {
-      const o = audio.createOscillator(), v = audio.createGain();
-      o.type = 'sine'; o.frequency.value = f; o.connect(v); v.connect(audio.destination);
-      v.gain.setValueAtTime(0.0001, t + at); v.gain.exponentialRampToValueAtTime(0.18, t + at + 0.02); v.gain.exponentialRampToValueAtTime(0.0001, t + at + 0.35);
-      o.start(t + at); o.stop(t + at + 0.4);
-    }
-  } catch { /* no sound available */ }
+// The chime is a short sound file made here (two soft notes), played through an audio element:
+// phones mute page sound made the other way while the ringer switch is on silent. Browsers only
+// let a page play sound once the person has tapped or clicked on it, so the first tap (or turning
+// the sound on) unlocks it.
+let unlocked = false;
+function chimeFile() {
+  const rate = 22050, len = Math.floor(rate * 0.55), data = new Int16Array(len);
+  for (const [f, at] of [[880, 0], [1320, 0.13]]) {
+    const a = Math.floor(at * rate);
+    for (let i = a; i < len; i++) { const t = (i - a) / rate, env = Math.min(1, t / 0.015) * Math.exp(-t * 9); data[i] += Math.sin(2 * Math.PI * f * t) * env * 9000; }
+  }
+  const buf = new ArrayBuffer(44 + len * 2), v = new DataView(buf), w = (o, str) => [...str].forEach((c, k) => v.setUint8(o + k, c.charCodeAt(0)));
+  w(0, 'RIFF'); v.setUint32(4, 36 + len * 2, true); w(8, 'WAVEfmt '); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+  v.setUint32(24, rate, true); v.setUint32(28, rate * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true); w(36, 'data'); v.setUint32(40, len * 2, true);
+  new Int16Array(buf, 44).set(data);
+  return URL.createObjectURL(new Blob([buf], { type: 'audio/wav' }));
 }
-addEventListener('pointerdown', () => { if (soundOn() && audio?.state === 'suspended') audio.resume(); }, { capture: true });
+function player() { if (!audio) { audio = new Audio(chimeFile()); audio.preload = 'auto'; } return audio; }
+function unlock() {
+  if (unlocked || !soundOn()) return;
+  const a = player(); a.muted = true;
+  a.play().then(() => { a.pause(); a.currentTime = 0; a.muted = false; unlocked = true; }).catch(() => { a.muted = false; });
+}
+function chime() {
+  try { const a = player(); a.muted = false; a.currentTime = 0; a.play().then(() => { unlocked = true; }).catch(() => {}); } catch { /* no sound available */ }
+}
+addEventListener('pointerdown', unlock, { capture: true });
+addEventListener('keydown', unlock, { capture: true });
+
+// Phones: keep the open chat above the on-screen keyboard (iPhones lay the keyboard over the page
+// instead of shrinking it), so the message box stays in sight while typing.
+if (window.visualViewport) {
+  const vv = window.visualViewport;
+  const fit = () => { const r = document.documentElement.style; r.setProperty('--vvh', vv.height + 'px'); r.setProperty('--kb', Math.max(0, innerHeight - vv.height - vv.offsetTop) + 'px'); };
+  vv.addEventListener('resize', fit); vv.addEventListener('scroll', fit); fit();
+}
