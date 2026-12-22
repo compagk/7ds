@@ -375,3 +375,6 @@ details.x>div{padding:0 12px 12px}
 .vctx-pick{width:280px;max-height:70vh;overflow:auto}
 .vctx-pick input[type=search]{margin:4px 0}
 .vctx-pick .vtt-list li{padding:0}
+body.vtt-app #bar{display:none}
+body.vtt-app #shell{min-height:100vh}
+body.vtt-app .vtt{height:100vh}
