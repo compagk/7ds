@@ -376,6 +376,11 @@ await step('models sort into folders by name, and the DM can move one by renamin
   await gm.click('[data-fold="models:Scenery"] > summary'); await gm.click('[data-tab=tokens]'); await gm.click('[data-tab=models]');
   if (await gm.$eval('[data-fold="models:Scenery"]', d => d.open)) throw new Error('a closed folder opened again');
   if (await gm.isVisible('#mfind')) throw new Error('search box shown for a short list');
+  // "Your models" folds away like "Add 3D models", and stays folded.
+  await gm.click('[data-fold="sec:models"] > summary'); await gm.click('[data-tab=tokens]'); await gm.click('[data-tab=models]');
+  if (await gm.isVisible('[data-mren]')) throw new Error('the models list did not fold away');
+  await shot(gm, 'vtt-19a-gm-models-folded');
+  await gm.click('[data-fold="sec:models"] > summary'); await gm.waitForSelector('[data-mren]');
   await shot(gm, 'vtt-19-gm-model-folders');
   // The DM's tabs all show at once, with no sideways scrolling.
   const tabs = await gm.$eval('.vtt-tabs', n => ({ sw: n.scrollWidth, cw: n.clientWidth, all: [...n.children].every(a => { const r = a.getBoundingClientRect(), p = n.getBoundingClientRect(); return r.right <= p.right + 1 && r.left >= p.left - 1; }) }));
