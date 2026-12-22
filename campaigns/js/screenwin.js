@@ -37,16 +37,32 @@ async function otherMonitor() {
 // account), so it is offered only to a platform administrator while running a campaign as DM.
 export const GM_ASSISTANT = 'https://claude.ai/artifact/CFaZQ8va2rrY7Tkjr4FoLc';
 export const hasAssistant = () => isGM() && S.admin;
-// Opens it in a narrow window beside this one, or over its right edge when there is no room beside it.
+// Opens it as a small chat window, beside this one or over its lower right corner when there is no room.
 // (Claude does not let other sites show its pages inside theirs. It may also hide an open window from
 // this page; then pressing again opens another one.)
 let helper = null;
-export function openAssistant() {
+export async function openAssistant() {
   if (helper && !helper.closed) { helper.focus(); return; }
-  const width = Math.min(520, screen.availWidth), end = (screen.availLeft || 0) + screen.availWidth;
-  const left = Math.min(screenX + outerWidth, end - width);
-  helper = window.open(GM_ASSISTANT, '7ds-assistant', `popup,width=${width},height=${screen.availHeight},left=${Math.round(left)},top=${screen.availTop || 0}`);
-  if (!helper) toast(`Your browser blocked the new window. <a href="${GM_ASSISTANT}" target="_blank" rel="noopener">Open the GM assistant in a tab</a>`, { err: true, ms: 15000 });
+  if (document.fullscreenElement) { // the screen's own full screen: leave it, but keep filling the monitor
+    await document.exitFullscreen(); for (let i = 0; i < 15 && fills(); i++) await new Promise(r => setTimeout(r, 100));
+    if (inScreenWindow()) { moveTo(screen.availLeft || 0, screen.availTop || 0); resizeTo(screen.availWidth, screen.availHeight); }
+  }
+  // While a Mac browser is in full screen it makes every new window that size too, whatever is asked for.
+  if (/Mac/.test(navigator.platform) && fills()) {
+    again('This browser is in full screen, and on a Mac the chat would then fill the screen too. Press Control + Command + F to leave full screen, then press GM assistant again.', 'Open it anyway'); return;
+  }
+  chatWindow();
+}
+const fills = () => outerHeight >= screen.height; // a Mac window that isn't in full screen always leaves the menu bar free
+function chatWindow() {
+  const width = Math.min(420, screen.availWidth), height = Math.min(640, screen.availHeight), end = (screen.availLeft || 0) + screen.availWidth, bottom = (screen.availTop || 0) + screen.availHeight;
+  const left = Math.min(screenX + outerWidth, end - width), top = Math.max(screen.availTop || 0, Math.min(screenY + outerHeight, bottom) - height);
+  helper = window.open(GM_ASSISTANT, '7ds-assistant', `popup,width=${width},height=${height},left=${Math.round(left)},top=${Math.round(top)}`);
+  if (!helper) again('Your browser blocked the chat window.', 'Open it');
+}
+function again(text, label) {
+  toast(`${text} <button type="button" class="small" data-chat>${label}</button>`, { ms: 15000 });
+  const t = document.querySelector('#toasts').lastElementChild; t.querySelector('[data-chat]').onclick = () => { t.remove(); chatWindow(); };
 }
 
 // What a card refers to: two cards with the same key show the same thing.
