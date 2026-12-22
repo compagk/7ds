@@ -19,6 +19,9 @@ Output:
   book's "Next" links as decisions).
 - `images/<book>/img/*.jpg`: art and map pages.
 
+The short bold page links printed beside or under a passage ("Scene 19") become tappable links under the heading they
+belong to. When a page gets a new bookmark title, add it to `KEEP_IDS` so bookmarks and GM screen cards still find it.
+
 Then add the extras to the adventure bundles:
 
 ```
