@@ -126,6 +126,42 @@ export async function fileUrl(path) {
   signed.set(path, { url: data.signedUrl, exp: Date.now() + 3500e3 });
   return data.signedUrl;
 }
+// Maps and 3D models are big, and the private link to a file is a new one on every visit, so the
+// browser can't tell it already has the file. This keeps a copy on the device under the file's own
+// path. The server is still asked for a link first, so a file this person may no longer open is not
+// shown from the copy. Copies belong to one account and are removed on sign-out.
+// Uploads never change once stored; book images can be replaced by an administrator, so those are
+// fetched again after a day.
+const KEEP = '7ds-files-', KEEP_MAX = 200, BOOK_MS = 864e5;
+const kept = new Map();
+export function keptFile(path) {
+  if (!path) return Promise.resolve('');
+  if (!kept.has(path)) kept.set(path, keepFile(path).then(u => { if (!u.startsWith('blob:')) kept.delete(path); return u; }, e => { kept.delete(path); throw e; }));
+  return kept.get(path);
+}
+async function keepFile(path) {
+  const url = await fileUrl(path);
+  if (!url || !window.caches || !S.user) return url;
+  try {
+    const store = await caches.open(KEEP + S.user.id), key = location.origin + '/7ds-kept/' + encodeURIComponent(path);
+    const have = await store.match(key);
+    if (have && !(path.startsWith('lib:') && Date.now() - +have.headers.get('x-kept') > BOOK_MS)) return URL.createObjectURL(await have.blob());
+    const r = await fetch(url);
+    if (!r.ok) return url;
+    const blob = await r.blob();
+    // Saving happens in the background: a full disk only means no copy is kept.
+    (async () => {
+      await store.put(key, new Response(blob, { headers: { 'content-type': blob.type, 'x-kept': String(Date.now()) } }));
+      const all = await store.keys(); for (const old of all.slice(0, Math.max(0, all.length - KEEP_MAX))) await store.delete(old);
+    })().catch(e => console.warn('Could not keep a copy:', e.message));
+    return URL.createObjectURL(blob);
+  } catch (e) { console.warn(e); return url; }
+}
+export async function dropKeptFiles() {
+  for (const u of kept.values()) u.then(x => { if (x.startsWith('blob:')) URL.revokeObjectURL(x); }).catch(() => {});
+  kept.clear();
+  if (window.caches) for (const k of await caches.keys()) if (k.startsWith(KEEP)) await caches.delete(k);
+}
 // Fill <img data-file="path"> elements with signed URLs.
 export async function hydrateFiles(root = document) {
   for (const img of $$('[data-file]', root)) {

@@ -94,6 +94,17 @@ async function tracker(m, id) {
         ${(sbk.abilities || []).map((a, i) => { const used = +(c.uses?.[i] || 0); return `<div class="row" style="margin-top:4px"><span class="main">${esc(a.name)} <span class="note">${a.max ? `${used}/${a.max} used` : ''}</span></span>${a.max ? `<button class="small" data-use="${i}" ${used >= a.max ? 'disabled' : ''}>Use</button><button class="small ghost" data-unuse="${i}" ${used ? '' : 'disabled'}>↺</button>` : ''}</div>`; }).join('')}</div></details>` : ''}
      </div><span></span></li>`;
   };
+  // The turn is saved as a place in the order. When the order changes in mid-fight (someone is revealed,
+  // hidden, added, removed or gets a new initiative), the marker stays on whoever is acting; if they
+  // are the one who left, it goes to the next in line.
+  const keepTurn = async change => {
+    const was = enc.status === 'active' ? ordered()[enc.turn]?.id : null;
+    await change();
+    if (!was) return;
+    const o = ordered(); let t = o.findIndex(c => c.id === was), r = enc.round;
+    if (t < 0) { t = enc.turn; if (t >= o.length) { t = 0; if (o.length) r++; } }
+    if (t !== enc.turn || r !== enc.round) enc = await q(sb.from('encounters').update({ turn: t, round: r }).eq('id', id).select().single());
+  };
   const save = (c, patch) => q(sb.from('combatants').update(patch).eq('id', c.id));
   const wire = () => {
     act($('#start', m), async () => { await autoInit(); enc = await q(sb.from('encounters').update({ status: 'active', round: 1, turn: 0, started_at: new Date().toISOString() }).eq('id', id).select().single()); toast('Combat started. Players can now see the initiative order.'); draw(); });
@@ -106,14 +117,14 @@ async function tracker(m, id) {
     act($('#addf', m), () => foeDialog(null));
     act($('#addpc', m), async () => { const have = new Set(cs.filter(c => c.kind === 'pc').map(c => c.member_user)); const add = players.filter(p => sheets.get(p.user_id) && !have.has(p.user_id));
       if (!add.length) { toast('Everyone in the party is already here.'); return; }
-      await q(sb.from('combatants').insert(add.map(p => { const d = sheets.get(p.user_id); return { encounter_id: id, campaign_id: S.camp.id, name: d.name, kind: 'pc', member_user: p.user_id, init_bonus: initBonus(d), hp: hp(d), hp_max: hpMax(d), ac: ac(d), conditions: d.conditions || [], temp: +d.temp || 0, hidden: false, statblock: {}, uses: {}, notes: '', sort: 0, public_name: null, initiative: null, defeated: false }; }))); await reload(); draw(); });
-    $$('[data-addm]', m).forEach(b => act(b, async () => { const x = monsters.find(y => y.id === b.dataset.addm); await q(sb.from('combatants').insert(foeRow(id, { ...x.data, name: x.name }, 0))); await reload(); draw(); }));
+      await q(sb.from('combatants').insert(add.map(p => { const d = sheets.get(p.user_id); return { encounter_id: id, campaign_id: S.camp.id, name: d.name, kind: 'pc', member_user: p.user_id, init_bonus: initBonus(d), hp: hp(d), hp_max: hpMax(d), ac: ac(d), conditions: d.conditions || [], temp: +d.temp || 0, hidden: false, statblock: {}, uses: {}, notes: '', sort: 0, public_name: null, initiative: null, defeated: false }; }))); await keepTurn(reload); draw(); });
+    $$('[data-addm]', m).forEach(b => act(b, async () => { const x = monsters.find(y => y.id === b.dataset.addm); await q(sb.from('combatants').insert(foeRow(id, { ...x.data, name: x.name }, 0))); await keepTurn(reload); draw(); }));
     let nt; const notes = () => { clearTimeout(nt); $('#nsave').textContent = 'Saving…'; nt = setTimeout(async () => { try { enc = await q(sb.from('encounters').update({ notes: $('#enotes').value, outcome: $('#eout')?.value ?? enc.outcome }).eq('id', id).select().single()); $('#nsave').textContent = 'Saved'; } catch (x) { $('#nsave').textContent = x.message; } }, 700); };
     $('#enotes', m).oninput = notes; if ($('#eout', m)) $('#eout', m).oninput = notes;
     $$('[data-c]', m).forEach(li => {
       const c = cs.find(x => x.id === li.dataset.c);
       const amt = () => Math.max(0, Math.floor(+$('[data-amt]', li).value || 0));
-      $('[data-ini]', li).onchange = async e => { try { c.initiative = e.target.value === '' ? null : +e.target.value; await save(c, { initiative: c.initiative }); draw(); } catch (x) { fail(x); } };
+      $('[data-ini]', li).onchange = async e => { try { await keepTurn(async () => { const v = e.target.value === '' ? null : +e.target.value; await save(c, { initiative: v }); c.initiative = v; }); draw(); } catch (x) { fail(x); } };
       const changeHp = async heal => {
         const n = amt(); if (!n) { toast('Type an amount first.', { err: true }); return; }
         let hpv = c.hp ?? 0, t = c.temp || 0;
@@ -124,10 +135,10 @@ async function tracker(m, id) {
       act($('[data-dmg]', li), () => changeHp(false)); act($('[data-heal]', li), () => changeHp(true));
       $('[data-cond]', li).onchange = async e => { const v = e.target.value; if (!v) return; try { c.conditions = [...new Set([...(c.conditions || []), v])]; if (c.kind === 'pc') await adjust(c.member_user, { conditions: c.conditions }, 'is ' + v, true); await save(c, { conditions: c.conditions }); draw(); } catch (x) { fail(x); } };
       $$('[data-rmcond]', li).forEach(b => act(b, async () => { c.conditions = c.conditions.filter(x => x !== b.dataset.rmcond); if (c.kind === 'pc') await adjust(c.member_user, { conditions: c.conditions }, '', true); await save(c, { conditions: c.conditions }); draw(); }));
-      act($('[data-hide]', li), async () => { c.hidden = !c.hidden; await save(c, { hidden: c.hidden }); if (!c.hidden && enc.status === 'active') toast(`${esc(c.name)} joins the fight.`); draw(); });
+      act($('[data-hide]', li), async () => { await keepTurn(async () => { await save(c, { hidden: !c.hidden }); c.hidden = !c.hidden; }); if (!c.hidden && enc.status === 'active') toast(`${esc(c.name)} joins the fight.`); draw(); });
       act($('[data-down]', li), async () => { c.defeated = !c.defeated; await save(c, { defeated: c.defeated }); draw(); });
       act($('[data-edit]', li), () => foeDialog(c));
-      act($('[data-rm]', li), async () => { if (!await confirmBox(`Remove ${esc(c.name)} from this encounter?`, 'Remove')) return; await q(sb.from('combatants').delete().eq('id', c.id)); cs = cs.filter(x => x !== c); draw(); });
+      act($('[data-rm]', li), async () => { if (!await confirmBox(`Remove ${esc(c.name)} from this encounter?`, 'Remove')) return; await keepTurn(async () => { await q(sb.from('combatants').delete().eq('id', c.id)); cs = cs.filter(x => x !== c); }); draw(); });
       $$('[data-use]', li).forEach(b => act(b, async () => { c.uses = { ...(c.uses || {}), [b.dataset.use]: (+(c.uses?.[b.dataset.use]) || 0) + 1 }; await save(c, { uses: c.uses }); draw(); }));
       $$('[data-unuse]', li).forEach(b => act(b, async () => { c.uses = { ...(c.uses || {}), [b.dataset.unuse]: Math.max(0, (+(c.uses?.[b.dataset.unuse]) || 0) - 1) }; await save(c, { uses: c.uses }); draw(); }));
     });
@@ -162,10 +173,16 @@ async function tracker(m, id) {
           await q(sb.from('combatants').insert(rows));
           if (v.save && !monsters.some(x => x.name === f.name)) await q(sb.from('monsters').insert({ campaign_id: S.camp.id, name: f.name, data: { ac: +f.ac || null, hp: +f.hp || null, init: +f.init || 0, cr: f.cr, text: f.text, abilities, kind: f.kind, public_name: f.public_name } }));
         }
-        closeDialog(); await reload(); draw();
+        closeDialog(); await keepTurn(reload); draw();
       } catch (x) { fail(x); }
     };
   };
   draw();
+  // Next turn may also be pressed at the tabletop or in session mode: follow it here.
+  on('encounters', p => {
+    const n = p.new; if (n?.id !== id || !m.isConnected || (n.turn === enc.turn && n.round === enc.round)) return;
+    enc = { ...enc, turn: n.turn, round: n.round };
+    if (!$('#dlg').open && !document.activeElement?.matches('input,textarea,select')) draw();
+  });
   let t; on('characters', () => { clearTimeout(t); t = setTimeout(async () => { if ($('#dlg').open || document.activeElement?.matches('input,textarea,select')) return; await reload(); draw(); }, 500); });
 }
