@@ -77,7 +77,7 @@ function acctDialog(mode){const dl=$('#dlg');const u=cloud.user;mode=mode||(u?'a
  on('#aset',async()=>{const p=dl.querySelector('#apass').value;if(p.length<6){M('Use at least 6 characters.');return;}const {error}=await cloud.sb.auth.updateUser({password:p});if(error){M(error.message);return;}M('Password saved.');setTimeout(()=>dl.close('ok'),800);});
  on('#apw',()=>acctDialog('newpw'));
  on('#aup',async()=>{await uploadGuest();acctDialog('acct');});
- on('#aout',async()=>{clearTimeout(cloud.pushT);await cpush();await cloud.sb.auth.signOut();dl.close('ok');});
+ on('#aout',async()=>{clearTimeout(cloud.pushT);await cpush();await cloud.sb.auth.signOut({scope:'local'});dl.close('ok');});
  dl.onclose=null;if(!dl.open)dl.showModal();}
 document.addEventListener('click',e=>{if(e.target.closest('#bacct')&&cloud.on)acctDialog();});
 let liveCh=null;function cloudLive(){if(!cloud.sb||!cloud.user)return;if(liveCh)cloud.sb.removeChannel(liveCh);
