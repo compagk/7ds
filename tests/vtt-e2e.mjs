@@ -563,6 +563,29 @@ await step('the DM makes scenery solid so tokens stand on it, and locks it in pl
   const [ax, ay] = away.split(','); psql(`update vtt_tokens set x = ${ax}, y = ${ay} where id = '${tid}'`);
   for (const p of [gm, mara]) { await p.click('#v3d'); await p.waitForSelector('#v3dwrap', { state: 'hidden' }); }
 });
+await step('the DM snaps scenery to the grid from its right-click menu', async () => {
+  const pid = psql(`select id from vtt_props where campaign_id = '${cid}' order by created_at limit 1`);
+  const grid = +psql(`select b.grid from vtt_boards b join vtt_props p on p.board_id = b.id where p.id = '${pid}'`);
+  const was = psql(`select x || ',' || y from vtt_props where id = '${pid}'`);
+  psql(`update vtt_props set x = 0.513, y = 0.47 where id = '${pid}'`);
+  await gm.click('#v3d'); await gm.waitForFunction(id => document.querySelector('#v3dwrap').__t3?.screenOf('prop', id), pid, { timeout: 15000 }); await gm.waitForTimeout(1200);
+  const at = async () => (await (await gm.waitForFunction(i => document.querySelector('#v3dwrap').__t3?.screenOf('prop', i), pid, { timeout: 10000 })).jsonValue());
+  let s = await at(); await gm.mouse.click(s.x, s.y + 6, { button: 'right' }); await gm.waitForSelector('#vctx');
+  await gm.click('#vctx [role=menuitem]:text("Snap to grid")');
+  for (let i = 0; i < 40 && psql(`select snap from vtt_props where id = '${pid}'`) !== 't'; i++) await gm.waitForTimeout(150);
+  const onGrid = () => { const [x, size] = psql(`select x || ',' || size from vtt_props where id = '${pid}'`).split(',').map(Number);
+    const want = Math.max(1, Math.round(size)) % 2 ? 0.5 : 0, f = ((x * grid) % 1 + 1) % 1; return Math.min(Math.abs(f - want), 1 - Math.abs(f - want)) < 0.02; };
+  if (!onGrid()) throw new Error('snapping did not line the piece up with the squares: ' + psql(`select x || ',' || size from vtt_props where id = '${pid}'`));
+  // Dragged, it still lands on the grid.
+  const before = psql(`select x from vtt_props where id = '${pid}'`);
+  await gm.waitForTimeout(500); s = await at();
+  await gm.mouse.move(s.x, s.y + 6); await gm.mouse.down(); await gm.mouse.move(s.x + 97, s.y + 43, { steps: 8 }); await gm.mouse.up();
+  for (let i = 0; i < 40 && psql(`select x from vtt_props where id = '${pid}'`) === before; i++) await gm.waitForTimeout(150);
+  if (psql(`select x from vtt_props where id = '${pid}'`) === before) throw new Error('the snapped piece did not move');
+  if (!onGrid()) throw new Error('a dragged snapped piece left the grid');
+  const [x0, y0] = was.split(','); psql(`update vtt_props set x = ${x0}, y = ${y0}, snap = false where id = '${pid}'`);
+  await gm.click('#v3d'); await gm.waitForSelector('#v3dwrap', { state: 'hidden' });
+});
 await step('changing the grid keeps scenery the same size on the map', async () => {
   const pid = psql(`select id from vtt_props where campaign_id = '${cid}' order by created_at limit 1`);
   const bid = psql(`select board_id from vtt_props where id = '${pid}'`);
