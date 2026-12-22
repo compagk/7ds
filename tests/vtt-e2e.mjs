@@ -622,6 +622,44 @@ await step('the DM links scenery to a blank board and follows the link; players 
   await gm.click('[data-tab=boards]'); await gm.click(`[data-b="${harbor}"]`); await gm.waitForTimeout(300);
   await gm.evaluate(() => {}); await mara.waitForTimeout(300);
 });
+await step('floating chat: pop-ups, unread count, a window that follows you between pages; private stays private', async () => {
+  const table = await mara.evaluate(() => location.hash);
+  await mara.evaluate(t => { location.hash = t.replace(/\/table$/, ''); }, table);
+  await mara.waitForSelector('#cdockbtn'); if (await mara.isVisible('#cdockwin')) throw new Error('chat window should start closed');
+  const g = await asPlayer(gm), n = await asPlayer(nico);
+  const general = psql(`select id from channels where campaign_id = '${cid}' and key = 'general'`);
+  const gmId = psql(`select user_id from campaign_members where campaign_id = '${cid}' and role = 'gm' limit 1`);
+  const maraId = await mara.evaluate(() => JSON.parse(localStorage.getItem('sb-127-auth-token')).user.id);
+  let r = await g.from('messages').insert({ campaign_id: cid, channel_id: general, body: 'Ahoy from the bridge', mentions: [] }); if (r.error) throw r.error;
+  await mara.waitForSelector('.cpop:has-text("Ahoy from the bridge")', { timeout: 10000 });
+  await mara.waitForFunction(() => document.querySelector('#cdock .cdock-n')?.textContent === '1');
+  await shot(mara, 'vtt-26-player-chat-popup');
+  await mara.click('.cpop:has-text("Ahoy from the bridge")');
+  await mara.waitForSelector('#cdockwin [data-chview] .msg:has-text("Ahoy from the bridge")', { timeout: 10000 });
+  await mara.waitForFunction(() => getComputedStyle(document.querySelector('#cdock .cdock-n')).display === 'none');
+  // A message to the open channel shows in the window, with no pop-up and no unread count.
+  r = await g.from('messages').insert({ campaign_id: cid, channel_id: general, body: 'Second bell', mentions: [] }); if (r.error) throw r.error;
+  await mara.waitForSelector('#cdockwin .msg:has-text("Second bell")', { timeout: 10000 });
+  if (await mara.locator('.cpop:has-text("Second bell")').count()) throw new Error('pop-up for a message already on screen');
+  // The window stays open on the next page, still live.
+  await mara.evaluate(t => { location.hash = t.replace(/\/table$/, '/party'); }, table);
+  await mara.waitForTimeout(800);
+  if (!await mara.isVisible('#cdockwin')) throw new Error('chat window closed when changing pages');
+  r = await g.from('messages').insert({ campaign_id: cid, channel_id: general, body: 'Third bell', mentions: [] }); if (r.error) throw r.error;
+  await mara.waitForSelector('#cdockwin .msg:has-text("Third bell")', { timeout: 10000 });
+  // A private message from the DM to Mara pops up for her only; Nico can't read it.
+  const th = await g.rpc('start_dm', { p_campaign: cid, p_users: [maraId], p_title: '' }); if (th.error) throw th.error;
+  r = await g.from('dm_messages').insert({ thread_id: th.data, campaign_id: cid, body: 'Psst, a secret' }); if (r.error) throw r.error;
+  await mara.waitForSelector('.cpop:has-text("Psst, a secret")', { timeout: 10000 });
+  await mara.click('.cpop:has-text("Psst, a secret")');
+  await mara.waitForSelector(`#cdockwin [data-dmview="${th.data}"] .msg:has-text("Psst, a secret")`, { timeout: 10000 });
+  await shot(mara, 'vtt-27-player-chat-window');
+  if ((await n.from('dm_messages').select('id').eq('thread_id', th.data)).data?.length) throw new Error('Nico read a private message');
+  await nico.waitForTimeout(500);
+  if (await nico.locator('.cpop:has-text("Psst")').count()) throw new Error('Nico got a pop-up for a private message');
+  await mara.click('#cdockx');
+  await mara.evaluate(t => { location.hash = t; }, table); await mara.waitForSelector('.vtok[aria-label="Mara"]', { state: 'attached' });
+});
 await step('taking the board off the table clears it for players', async () => {
   await gm.click('[data-tab=boards]'); await gm.click('#offt');
   await mara.waitForSelector('text=Waiting for the Dungeon Master', { timeout: 8000 });

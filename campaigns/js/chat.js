@@ -1,7 +1,7 @@
 // Campaign chat (channels) and private messages.
 import { sb, S, $, $$, esc, q, toast, fail, act, dialog, closeDialog, fmt, on, isGM, nameOf, route, avatar, uploadFile, hydrateFiles, timeOnly, confirmBox } from './core.js';
 import { rollCard } from './dice.js';
-import { loadUnread, renderNav } from './campaign.js';
+import { loadUnread, refreshNav } from './campaign.js';
 
 const EMOJI = ['👍', '😂', '⚓', '🎲', '⚔️', '❤️', '😮', '👀'];
 const dayKey = d => new Date(d).toDateString();
@@ -9,11 +9,11 @@ const dayLabel = d => { const x = new Date(d), t = new Date(); if (x.toDateStrin
 const person = id => S.party.find(p => p.user_id === id) || { display_name: 'Former member' };
 
 // --------------------------------------------------------------- channels
-export async function chatPage(m, channelId, { compact = false } = {}) {
+export async function chatPage(m, channelId, { compact = false, onChannel } = {}) {
   const chans = S.channels;
   const ch = chans.find(c => c.id === channelId) || chans[0];
   if (!ch) { m.innerHTML = '<div class="empty">No channels.</div>'; return; }
-  m.innerHTML = `<div class="chat ${compact ? 'compact' : ''}">
+  m.innerHTML = `<div class="chat ${compact ? 'compact' : ''}" data-chview="${ch.id}">
    ${compact ? '' : `<div class="chans" role="navigation" aria-label="Channels"><h4>Channels</h4>${chans.map(c => `<a href="${route('chat', c.id)}" class="${c.id === ch.id ? 'on' : ''}" data-ch="${c.id}"># ${esc(c.name)}${S.unread.channels?.[c.id] && c.id !== ch.id ? `<span class="badge">${S.unread.channels[c.id]}</span>` : ''}</a>`).join('')}
      ${isGM() ? `<button class="small ghost" id="newch" style="margin-top:8px">+ Add channel</button>` : ''}</div>`}
    <div class="pane"><div class="head">${compact ? `<select id="chsel" aria-label="Channel" style="width:auto">${chans.map(c => `<option value="${c.id}" ${c.id === ch.id ? 'selected' : ''}># ${esc(c.name)}</option>`).join('')}</select>` : `<h3># ${esc(ch.name)}</h3>`}<span class="note">${esc(ch.topic)}</span><span class="spacer"></span><button class="small" id="pins">📌 Pinned</button></div>
@@ -33,7 +33,7 @@ export async function chatPage(m, channelId, { compact = false } = {}) {
     view.add(r);
   }, view);
   await view.init();
-  if (compact) $('#chsel', m).onchange = e => chatPage(m, e.target.value, { compact });
+  if (compact) $('#chsel', m).onchange = e => { onChannel?.(e.target.value); chatPage(m, e.target.value, { compact, onChannel }); };
   act($('#newch', m), newChannel);
   $('#pins', m).onclick = async () => {
     const pins = await q(sb.from('messages').select('*').eq('channel_id', ch.id).eq('pinned', true).order('created_at', { ascending: false }));
@@ -52,7 +52,7 @@ export async function chatPage(m, channelId, { compact = false } = {}) {
 const escRe = s => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 async function markRead(cid) {
-  try { await sb.rpc('mark_read', { p_channel: cid }); if (S.unread.channels?.[cid]) { delete S.unread.channels[cid]; renderNav(location.hash.includes('/live') ? 'live' : 'chat'); $$(`.chans [data-ch="${cid}"] .badge`).forEach(b => b.remove()); } } catch (e) { }
+  try { await sb.rpc('mark_read', { p_channel: cid }); if (S.unread.channels?.[cid]) { delete S.unread.channels[cid]; refreshNav(); $$(`.chans [data-ch="${cid}"] .badge`).forEach(b => b.remove()); } } catch (e) { }
 }
 
 function newChannel() {
@@ -194,7 +194,7 @@ class MessageView {
 }
 
 // --------------------------------------------------------------- private messages
-export async function dmPage(m, threadId) {
+export async function dmPage(m, threadId, { compact = false, onThread } = {}) {
   const [threads, members] = await Promise.all([
     q(sb.from('dm_threads').select('*').eq('campaign_id', S.camp.id).order('last_message_at', { ascending: false })),
     q(sb.from('dm_members').select('*'))
@@ -202,12 +202,15 @@ export async function dmPage(m, threadId) {
   const who = t => members.filter(x => x.thread_id === t.id && x.user_id !== S.user.id).map(x => person(x.user_id));
   const label = t => t.title || who(t).map(p => p.char_name ? `${p.char_name} (${p.display_name})` : p.display_name).join(', ') || 'Just you';
   const th = threads.find(t => t.id === threadId);
-  m.innerHTML = `<div class="chat"><div class="chans" role="navigation" aria-label="Conversations"><h4>Private conversations</h4>
+  m.innerHTML = compact ? `<div class="chat compact" ${th ? `data-dmview="${th.id}"` : ''}><div class="pane"><div class="head"><select id="dmsel" aria-label="Conversation" style="width:auto;max-width:70%"><option value="">${threads.length ? 'Pick a conversation…' : 'No conversations yet'}</option>${threads.map(t => `<option value="${t.id}" ${t.id === threadId ? 'selected' : ''}>${esc(label(t))}${S.unread.dms?.[t.id] && t.id !== threadId ? ` (${S.unread.dms[t.id]} new)` : ''}</option>`).join('')}</select><span class="spacer"></span><button class="small" id="newdm" title="New private message">✉️ New</button></div>
+      ${th ? `<div class="msgs" id="msgs"><div class="loading"></div></div>${composer('Private message…')}` : '<div class="empty" style="margin:16px">Pick a conversation above, or start a new one. Only the people in a conversation can read it.</div>'}</div></div>`
+    : `<div class="chat" ${th ? `data-dmview="${th.id}"` : ''}><div class="chans" role="navigation" aria-label="Conversations"><h4>Private conversations</h4>
     <button class="small primary" id="newdm" style="margin:0 4px 8px">✉️ New message</button>
     ${threads.map(t => `<a href="${route('messages', t.id)}" class="${t.id === threadId ? 'on' : ''}">${esc(label(t))}${S.unread.dms?.[t.id] && t.id !== threadId ? `<span class="badge">${S.unread.dms[t.id]}</span>` : ''}</a>`).join('') || '<p class="note" style="padding:0 8px">No conversations yet.</p>'}</div>
    <div class="pane">${th ? `<div class="head"><h3>${esc(label(th))}</h3><span class="note">Only the people in this conversation can read it.</span></div><div class="msgs" id="msgs"><div class="loading"></div></div>${composer('Private message…')}`
      : `<div class="empty" style="margin:20px">Pick a conversation, or start a new one. Private messages never appear in campaign channels${isGM() ? '' : ', and the Dungeon Master cannot read conversations they are not part of'}.</div>`}</div></div>`;
-  act($('#newdm', m), () => newDm());
+  act($('#newdm', m), () => newDm(compact ? t => { onThread?.(t); dmPage(m, t, { compact, onThread }); } : null));
+  if (compact) $('#dmsel', m).onchange = e => { onThread?.(e.target.value || null); dmPage(m, e.target.value || null, { compact, onThread }); };
   if (!th) return;
   const view = new MessageView($('#msgs', m), {
     table: 'dm_messages', canPin: false,
@@ -218,13 +221,13 @@ export async function dmPage(m, threadId) {
     view.add(r);
   }, view);
   await view.init();
-  const read = async () => { await sb.from('dm_members').update({ last_read_at: new Date().toISOString() }).eq('thread_id', th.id).eq('user_id', S.user.id); if (S.unread.dms?.[th.id]) { delete S.unread.dms[th.id]; renderNav('messages'); } };
+  const read = async () => { await sb.from('dm_members').update({ last_read_at: new Date().toISOString() }).eq('thread_id', th.id).eq('user_id', S.user.id); if (S.unread.dms?.[th.id]) { delete S.unread.dms[th.id]; refreshNav(); } };
   read();
   on('dm_messages', p => { if (p.eventType === 'INSERT' && p.new.thread_id === th.id) { view.add(p.new); read(); } });
-  on('dm_threads', () => dmPage(m, threadId));
+  on('dm_threads', () => dmPage(m, threadId, { compact, onThread }));
 }
 
-function newDm() {
+function newDm(opened) {
   const others = S.party.filter(p => p.user_id !== S.user.id && p.status === 'active');
   const d = dialog(`<form id="ndf"><h2>New private message</h2>${others.length ? `<fieldset style="border:0;padding:0"><legend class="note">Who is it for?</legend>${others.map(p => `<label class="check"><input type="checkbox" name="u" value="${p.user_id}"> ${esc(p.char_name ? p.char_name + ' (' + p.display_name + ')' : p.display_name)}${p.role === 'gm' ? ' · Dungeon Master' : ''}</label>`).join('')}</fieldset>
    <label class="fld"><span>Subject (optional)</span><input name="title" maxlength="120" placeholder="Leave blank to continue your usual conversation"></label>` : '<p>Nobody else is in the campaign yet.</p>'}
@@ -233,6 +236,6 @@ function newDm() {
     e.preventDefault();
     const users = $$('[name=u]:checked', d).map(i => i.value);
     if (!users.length) { toast('Pick at least one person.', { err: true }); return; }
-    try { const t = await q(sb.rpc('start_dm', { p_campaign: S.camp.id, p_users: users, p_title: e.target.title.value.trim() })); closeDialog(); location.hash = route('messages', t); } catch (x) { fail(x); }
+    try { const t = await q(sb.rpc('start_dm', { p_campaign: S.camp.id, p_users: users, p_title: e.target.title.value.trim() })); closeDialog(); if (opened) opened(t); else location.hash = route('messages', t); } catch (x) { fail(x); }
   };
 }

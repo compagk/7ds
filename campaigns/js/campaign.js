@@ -1,6 +1,7 @@
 // Campaign shell: navigation, overview, character choice, crew and invitations, settings.
 import { sb, S, $, $$, esc, q, toast, fail, dialog, closeDialog, act, ago, when, artUrl, uploadArt, clearHandlers, connectRealtime, on, ART, avatar, isGM, route, confirmBox, peopleArt, notify, nameOf, PEOPLES, go } from './core.js';
 import { setChrome, fillSwitcher } from './main.js';
+import { mountDock, dockBadge, popMessage, showing } from './dock.js';
 
 let loadedFor = null;
 
@@ -51,7 +52,9 @@ export function renderNav(page) {
    <p class="role">${isGM() ? '<span class="tag gm">Dungeon Master</span>' : `<span class="tag">Player</span> ${S.me.char_name ? '· ' + esc(S.me.char_name) : ''}`}</p>
    ${groups.map(([g, items]) => `<h4>${g}</h4>${items.map(([k, ic, label]) => `<a href="${route(k)}" class="${k === page ? 'on' : ''}" ${k === page ? 'aria-current="page"' : ''}><span class="ic" aria-hidden="true">${ic}</span>${label}${badge(k)}</a>`).join('')}`).join('')}
    <h4>Elsewhere</h4><a href="#/"><span class="ic" aria-hidden="true">⛵</span>All campaigns</a>`;
+  dockBadge();
 }
+export const refreshNav = () => renderNav(currentPage);
 
 function hookGlobal() {
   // keep unread badges current wherever you are in the campaign
@@ -59,19 +62,19 @@ function hookGlobal() {
     if (p.eventType !== 'INSERT') return;
     const m = p.new;
     if (m.author === S.user.id) return;
-    const here = location.hash.includes('/chat/' ) && location.hash.endsWith(m.channel_id) || (location.hash.endsWith('/chat') && S.channels[0]?.id === m.channel_id);
-    if (!here || document.visibilityState !== 'visible') {
+    // Counted as unread and popped up unless that channel is open on screen right now.
+    if (!showing(`[data-chview="${m.channel_id}"]`)) {
       S.unread.channels[m.channel_id] = (S.unread.channels[m.channel_id] || 0) + 1;
-      if ((m.mentions || []).includes(S.user.id)) { toast(`<b>${esc(nameOf(m.author))}</b> mentioned you: ${esc(m.body.slice(0, 120))}`); notify(`${nameOf(m.author)} mentioned you`, m.body); }
+      if (S.channels.find(c => c.id === m.channel_id)?.key !== 'dice') popMessage(m);
+      if ((m.mentions || []).includes(S.user.id)) notify(`${nameOf(m.author)} mentioned you`, m.body);
     }
     renderNav(currentPage);
   });
   on('dm_messages', p => {
     if (p.eventType !== 'INSERT' || p.new.author === S.user.id) return;
-    const here = location.hash.endsWith('/messages/' + p.new.thread_id);
-    if (!here || document.visibilityState !== 'visible') {
+    if (!showing(`[data-dmview="${p.new.thread_id}"]`)) {
       S.unread.dms[p.new.thread_id] = (S.unread.dms[p.new.thread_id] || 0) + 1;
-      if (!here) toast(`✉️ Private message from <b>${esc(nameOf(p.new.author))}</b>`);
+      popMessage(p.new, { dm: true });
       notify(`Private message from ${nameOf(p.new.author)}`, p.new.body);
     }
     renderNav(currentPage);
@@ -89,6 +92,7 @@ export async function open(cid, parts, view) {
   const full = page === 'live' || page === 'table' || (SHEET_TABS[page] && S.me.char_id && !isGM());
   setChrome({ nav: page !== 'live' && page !== 'table', campName: S.camp.name, full: !!full });
   renderNav(page);
+  mountDock(page);
   const m = view;
   if (!full) m.innerHTML = '<div class="loading">Loading…</div>';
   const gmOnly = ['live', 'adventure', 'encounters', 'codex', 'notes', 'sessions', 'crew', 'settings'];
