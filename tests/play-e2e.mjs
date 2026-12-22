@@ -134,6 +134,25 @@ await step('initiative and removal in the Fight list, and the end of the fight, 
   await G.click('[data-end]'); await G.click('#dlg button[value=yes]'); await G.waitForFunction(() => document.querySelector('#vfight').hidden && document.querySelector('#vcard').hidden); await T.waitForFunction(() => document.querySelector('#vturn').hidden);
   assert.equal(await G.locator('.vtok.lit').count(), 0); ok(await gm.sb.from('vtt_tokens').delete().eq('board_id', board.id)); await go(G, 'home'); await go(G, 'table'); await G.waitForSelector('#vtitle:has-text("Harbor")');
 });
+await step('the scene sits beside the map: decisions, outcome and a fight started from it without leaving', async () => {
+  const node = (kind, title, parent_id, sort, content = {}) => gm.sb.from('adventure_nodes').insert({ campaign_id: cid, kind, title, parent_id, sort, content }).select().single().then(ok);
+  const root = await node('adventure', 'Test tale', null, 0), next = await node('scene', 'The far shore', root.id, 1);
+  const scene = await node('scene', 'Trouble on the pier', root.id, 0, { readaloud: ['The pier groans.'], checks: [{ dc: 13, skill: 'Perception', text: 'Spot the rope.' }], decisions: [{ option: 'Row away', next: next.id }], encounters: [{ name: 'Pier brawl', foes: [{ name: 'Masked captain', count: 1, ac: 14, hp: 20, init: 2, text: 'Saber +5, 1d8+3' }, { name: 'Deckhand', count: 2, ac: 11, hp: 8 }] }] });
+  await tab(G, 'scene'); await G.waitForSelector('.vscene .readaloud:has-text("The pier groans.")'); await G.waitForSelector('.vscene:has-text("DC 13 Perception")');
+  await G.fill('.vscene #outcome', 'The rope was cut.'); await G.waitForSelector('.vscene #psave:has-text("Saved")');
+  await G.click('.vscene [data-launch]'); await G.fill('#lff [name=pub0]', 'Masked sailor'); await G.check('#lff [name=hid1]'); await G.click('#lff [value=go]');
+  await G.waitForSelector('.fs-c.cur:has-text("Masked captain")'); await G.waitForSelector('.fs-hid:has-text("2 hidden")'); await bar(T, "Masked sailor's turn"); assert.match(G.url(), /\/table$/);
+  await G.waitForSelector('.vtok.hid[aria-label="Masked sailor"]'); await G.waitForSelector('.vtok.hid[aria-label="Deckhand 2"]'); assert.equal(await T.locator('.vtok[aria-label^="Masked"], .vtok[aria-label^="Deckhand"]').count(), 0);
+  assert.equal(await G.inputValue('.vscene #outcome'), 'The rope was cut.'); await G.screenshot({ path: `${SHOTS}/play-scene.png` });
+  await G.click('.vscene [data-launch]'); await G.waitForSelector('.toast:has-text("already running")'); assert.equal(await G.locator('#lff').isVisible(), false);
+  await tab(G, 'enc'); await G.click('[data-end]'); await G.click('#dlg button[value=yes]'); await G.waitForFunction(() => document.querySelector('#vfight').hidden);
+  // Prepared for later, it waits in the Fight list.
+  await tab(G, 'scene'); await G.click('.vscene [data-launch]'); await G.click('#lff [value=keep]'); await tab(G, 'enc'); await G.waitForSelector('#vpanel li:has-text("Pier brawl") [data-start]'); assert.equal(await G.locator('#vfight').isVisible(), false);
+  await tab(G, 'scene'); await G.click('.vscene [data-choose="0"]'); await G.waitForSelector('.vscene article h2:has-text("The far shore")');
+  const p = ok(await gm.sb.from('scene_progress').select('*').eq('node_id', scene.id).single()); assert.deepEqual([p.status, p.outcome, p.decisions[0].text], ['in_progress', 'The rope was cut.', 'Row away']);
+  assert.equal(ok(await gm.sb.from('campaigns').select('current_node').eq('id', cid).single()).current_node, next.id);
+  ok(await gm.sb.from('vtt_tokens').delete().eq('board_id', board.id)); await go(G, 'home'); await go(G, 'table'); await G.waitForSelector('#vtitle:has-text("Harbor")');
+});
 await step('a live update does not swallow a click or forget a chosen file in the DM\'s panel', async () => {
   await tab(G, 'tokens'); await G.waitForSelector('#tparty');
   const b = await G.locator('#tparty').boundingBox(); await G.mouse.move(b.x + 20, b.y + 10); await G.mouse.down();

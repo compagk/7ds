@@ -293,7 +293,7 @@ details.x>div{padding:0 12px 12px}
 /* Virtual tabletop */
 .vtt{display:grid;grid-template-columns:300px minmax(0,1fr) 340px;gap:10px;height:calc(100vh - 60px);padding:10px}
 .vtt.player{grid-template-columns:minmax(0,1fr) 420px}
-.vtt.gm{grid-template-columns:minmax(0,1fr)}.vtt.gm.panel-open{grid-template-columns:320px minmax(0,1fr)}
+.vtt.gm{grid-template-columns:minmax(0,1fr)}.vtt.gm.panel-open{grid-template-columns:320px minmax(0,1fr)}.vtt.gm.panel-open.wide{grid-template-columns:clamp(340px,31vw,460px) minmax(0,1fr)}
 @media(min-width:901px){.vtt.gm:not(.panel-open)>.vtt-side{display:none}}
 .vtt>aside,.vtt>section{background:var(--paper);border:1px solid var(--line);border-radius:12px;min-height:0}
 .vtt-side{overflow:auto;padding:10px}
@@ -343,6 +343,10 @@ details.x>div{padding:0 12px 12px}
 .fd-list .fd-ini{width:46px;min-height:34px;padding:2px;text-align:center;flex:none}
 .fd-n{flex:1;min-width:0;background:none;border:0;padding:2px;text-align:left;min-height:34px;display:flex;flex-direction:column;align-items:flex-start;line-height:1.25}
 .fd-b{margin-top:10px}
+/* the scene in the drawer */
+.vscene .card{padding:10px 0;border:0;box-shadow:none;background:none}.vscene .card h2{font-size:20px}.vscene .cards{grid-template-columns:1fr}
+.vscene #scenepick{min-width:0;width:auto}
+.lf-foe{border:1px solid var(--line);border-radius:8px;padding:8px 10px;margin:6px 0}.lf-foe .fld{margin:6px 0}
 /* the DM's dice */
 .vdice{position:absolute;right:10px;top:8px;z-index:4;width:290px;max-height:calc(100% - 20px);display:flex;flex-direction:column;background:var(--paper);border:1px solid var(--line);border-radius:12px;box-shadow:0 4px 18px rgba(0,0,0,.4)}
 .vd-head{display:flex;align-items:center;gap:6px;padding:5px 6px}.vd-head button{min-height:32px;padding:2px 8px;flex:none}
@@ -439,7 +443,7 @@ body.vtt-app .vtt{height:100vh}
 /* Phones and tablets */
 .vtt-board{-webkit-touch-callout:none;-webkit-user-select:none}
 @media(max-width:900px){
-  .vtt,.vtt.gm.panel-open{padding:6px;gap:6px;grid-template-columns:minmax(0,1fr);height:auto}
+  .vtt,.vtt.gm.panel-open,.vtt.gm.panel-open.wide{padding:6px;gap:6px;grid-template-columns:minmax(0,1fr);height:auto}
   .vtt-stage,.vtt.player .vtt-stage{order:-1;height:calc(100dvh - 76px)}
   body.vtt-app .vtt .vtt-stage,body.vtt-app .vtt.player .vtt-stage{height:calc(100dvh - 12px)}
   .vtt-bar{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;touch-action:pan-x}
