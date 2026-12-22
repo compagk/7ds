@@ -449,16 +449,18 @@ function mapMenu(cx, cy, target) {
     if (gm) {
       const save = async row => { Object.assign(p, row); st.t3?.update('pieces'); await q(sb.from('vtt_props').update(row).eq('id', p.id)); if ('hidden' in row) sync(); if (current() === 'models') panel('models'); };
       items.push({ label: '✏️ Edit size, turn and height…', run: () => ctx3d().selectProp(p.id) },
-        { label: '↻ Turn 45°', keep: true, run: () => save({ turn: (Math.round(p.turn) + 45) % 360 }) },
+        { label: p.locked ? '🔓 Unlock' : '🔒 Lock in place', run: () => save({ locked: !p.locked }) });
+      if (!p.locked) items.push({ label: '↻ Turn 45°', keep: true, run: () => save({ turn: (Math.round(p.turn) + 45) % 360 }) },
         { label: '➕ Bigger', keep: true, run: () => save({ size: Math.min(200, Math.round(p.size * 1.25 * 10) / 10) }) },
-        { label: '➖ Smaller', keep: true, run: () => save({ size: Math.max(0.1, Math.round(p.size / 1.25 * 10) / 10) }) },
+        { label: '➖ Smaller', keep: true, run: () => save({ size: Math.max(0.1, Math.round(p.size / 1.25 * 10) / 10) }) });
+      items.push({ label: p.solid ? '⛰ Solid: on (tokens stand on it)' : '⛰ Make solid (tokens stand on it)', run: () => save({ solid: !p.solid }) },
         { label: p.hidden ? '👁 Show to players' : '🙈 Hide from players', run: () => save({ hidden: !p.hidden }) },
         { label: '⧉ Copy', run: async () => {
-          const row = { board_id: p.board_id, campaign_id: p.campaign_id, model_id: p.model_id, size: p.size, turn: p.turn, lift: p.lift, hidden: p.hidden, x: Math.min(1, p.x + 0.03), y: Math.min(1, p.y + 0.03) };
+          const row = { board_id: p.board_id, campaign_id: p.campaign_id, model_id: p.model_id, size: p.size, turn: p.turn, lift: p.lift, hidden: p.hidden, solid: !!p.solid, x: Math.min(1, p.x + 0.03), y: Math.min(1, p.y + 0.03) };
           const c = await q(sb.from('vtt_props').insert(row).select().single()); st.selProp = c.id; await reload(); refreshPanel(); } },
-        '-', { label: '🗑 Remove from the board', danger: true, run: async () => { await q(sb.from('vtt_props').delete().eq('id', p.id)); sync(); if (st.selProp === p.id) st.selProp = null; await reload(); refreshPanel(); } });
+        ...(p.locked ? [] : ['-']), ...(p.locked ? [] : [{ label: '🗑 Remove from the board', danger: true, run: async () => { await q(sb.from('vtt_props').delete().eq('id', p.id)); sync(); if (st.selProp === p.id) st.selProp = null; await reload(); refreshPanel(); } }]));
     }
-    return showMenu(cx, cy, modelShort(name), items);
+    return showMenu(cx, cy, (p.locked ? '🔒 ' : '') + modelShort(name), items);
   }
   // A spot on the map.
   if (!at) return;
@@ -858,13 +860,15 @@ function modelsPanel(el) {
     ${folderList('models', [...st.models].sort((a, b) => a.name.localeCompare(b.name)), x => modelFolder(x.name), x => `<li data-name="${esc(x.name.toLowerCase())}"><span class="main">${esc(x.name.replace(/^.{1,40}? - (?=.)/, ''))} <span class="note">${(x.bytes / 1048576).toFixed(1)} MB</span></span>${st.board ? `<button class="small" data-place="${x.id}" title="Put it on this board as scenery">➕ Place</button>` : ''}<button class="small" data-mren="${x.id}" aria-label="Rename ${esc(x.name)}" title="Rename. Name it &quot;Folder - Name&quot; to put it in a folder.">✏️</button><button class="small danger" data-mdel="${x.id}" aria-label="Delete ${esc(x.name)}">🗑</button></li>`, { empty: 'No models yet.', sort: true })}
     <p class="note" style="margin:4px 0">A model named "Building - Tavern" goes in the folder Building. Use ✏️ to rename or move one.</p>
     ${st.board ? `<h4 style="margin:10px 0 4px">Scenery on this board</h4>
-    ${folderList('props', st.props, p => modelFolder(name(p.model_id)), p => `<li class="${p.id === st.selProp ? 'sel' : ''}"><a href="#" class="main" data-psel="${p.id}">${esc(name(p.model_id))}</a>${p.hidden ? '<span class="tag gm">hidden</span>' : ''}</li>`, { empty: 'Nothing placed yet.', sort: true, open: p => p.id === st.selProp })}
-    ${sel ? `<div class="card" style="padding:10px"><b>${esc(name(sel.model_id))}</b>
-      <label class="fld"><span>Size (squares across)</span><input type="number" id="psize" min="0.1" max="200" step="0.5" value="${sel.size}"></label>
-      <label class="fld"><span>Turn: <b id="pturnv">${Math.round(sel.turn)}°</b></span><input type="range" id="pturn" min="0" max="345" step="15" value="${Math.round(sel.turn / 15) * 15 % 360}"></label>
-      <label class="fld"><span>Height above the ground (squares)</span><input type="number" id="plift" min="-50" max="200" step="0.5" value="${sel.lift}"></label>
+    ${folderList('props', st.props, p => modelFolder(name(p.model_id)), p => `<li class="${p.id === st.selProp ? 'sel' : ''}"><a href="#" class="main" data-psel="${p.id}">${p.locked ? '🔒 ' : ''}${esc(name(p.model_id))}</a>${p.hidden ? '<span class="tag gm">hidden</span>' : ''}</li>`, { empty: 'Nothing placed yet.', sort: true, open: p => p.id === st.selProp })}
+    ${sel ? `<div class="card" style="padding:10px"><b>${sel.locked ? '🔒 ' : ''}${esc(name(sel.model_id))}</b>
+      <label class="check"><input type="checkbox" id="plock" ${sel.locked ? 'checked' : ''}> 🔒 Locked (can't be moved, turned, resized or removed)</label>
+      <label class="fld"><span>Size (squares across)</span><input type="number" id="psize" min="0.1" max="200" step="0.5" value="${sel.size}" ${sel.locked ? 'disabled' : ''}></label>
+      <label class="fld"><span>Turn: <b id="pturnv">${Math.round(sel.turn)}°</b></span><input type="range" id="pturn" min="0" max="345" step="15" value="${Math.round(sel.turn / 15) * 15 % 360}" ${sel.locked ? 'disabled' : ''}></label>
+      <label class="fld"><span>Height above the ground (squares)</span><input type="number" id="plift" min="-50" max="200" step="0.5" value="${sel.lift}" ${sel.locked ? 'disabled' : ''}></label>
+      <label class="check"><input type="checkbox" id="psolid" ${sel.solid ? 'checked' : ''}> ⛰ Solid (tokens stand on top of it, like a ship's deck)</label>
       <label class="check"><input type="checkbox" id="phid" ${sel.hidden ? 'checked' : ''}> Hidden from players</label>
-      <button class="small danger" id="pdel" style="width:100%">Remove from the board</button></div>` : ''}
+      <button class="small danger" id="pdel" style="width:100%" ${sel.locked ? 'disabled' : ''}>Remove from the board</button></div>` : ''}
     <p class="note">${st.view3d ? 'Drag scenery in the 3D view to move it. Click it to pick it.' : 'Turn on 🧊 3D (above the map) to see and drag scenery and models.'}</p>` : '<p class="muted">Pick a board to place scenery.</p>'}`;
   $('#mupbox', el).addEventListener('toggle', e => { st.mupOpen = e.target.open; });
   const form = $('#mup', el);
@@ -906,6 +910,8 @@ function modelsPanel(el) {
   $('#pturn', el).onchange = e => save({ turn: +e.target.value % 360 });
   $('#plift', el).onchange = e => save({ lift: Math.max(-50, Math.min(200, +e.target.value || 0)) });
   $('#phid', el).onchange = e => save({ hidden: e.target.checked }, true);
+  $('#plock', el).onchange = e => save({ locked: e.target.checked }, true);
+  $('#psolid', el).onchange = e => save({ solid: e.target.checked });
   act($('#pdel', el), async () => { await q(sb.from('vtt_props').delete().eq('id', sel.id)); sync(); st.selProp = null; await reload(); modelsPanel(el); });
 }
 
