@@ -28,7 +28,7 @@ export async function screenPage(m) {
     <header class="gs-bar">${inScreenWindow() ? '' : `<a class="btn small" href="${route('home')}">‹ Campaign</a>`}<b class="gs-camp">${esc(S.camp.name)}</b>
       <nav class="gs-pages" aria-label="Pages of the screen"></nav><span class="spacer"></span>
       <button class="small" data-size="-1" aria-label="Smaller text" title="Smaller text">A−</button><button class="small" data-size="1" aria-label="Larger text" title="Larger text">A+</button>
-      ${hasAssistant() ? '<button class="small" data-assist title="Ask your GM assistant. It opens in its own window beside this one.">🧙 <span class="lbl">GM assistant</span></button>' : ''}
+      ${hasAssistant() ? '<button class="small" data-assist title="Ask your GM assistant. It opens in a small chat window.">🧙 <span class="lbl">GM assistant</span></button>' : ''}
       <button class="small" data-fs title="Fill the whole monitor">⛶ <span class="lbl">Full screen</span></button>
       <button class="small primary" data-add aria-expanded="false">➕ Add</button></header>
     <div class="gs-main"><div class="gs-scroll"><div class="gs-grid"></div><p class="gs-empty muted" hidden>This page is empty. Press ➕ Add and pick what you want to see here.</p></div>
@@ -36,7 +36,7 @@ export async function screenPage(m) {
   const size = by => { const i = Math.max(0, Math.min(SIZES.length - 1, (SIZES.indexOf(+localStorage.getItem(SIZE) || 1) + SIZES.length) % SIZES.length + by)); localStorage.setItem(SIZE, SIZES[i]); $('.gs-grid', m).style.setProperty('--gs-text', SIZES[i]); relayout(); };
   $$('[data-size]', m).forEach(b => b.onclick = () => size(+b.dataset.size)); size(0);
   $('[data-fs]', m).onclick = () => (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen()).catch(fail);
-  const ask = $('[data-assist]', m); if (ask) ask.onclick = openAssistant;
+  const ask = $('[data-assist]', m); if (ask) ask.onclick = () => openAssistant().catch(fail);
   $('[data-add]', m).onclick = () => drawer($('.gs-drawer', m).hidden);
   dragging($('.gs-grid', m));
   const ro = new ResizeObserver(() => { if (!m.isConnected) return ro.disconnect(); relayout(); }); ro.observe($('.gs-scroll', m));
