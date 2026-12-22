@@ -359,6 +359,47 @@ await step('models sort into folders by name, and the DM can move one by renamin
   const tabs = await gm.$eval('.vtt-tabs', n => ({ sw: n.scrollWidth, cw: n.clientWidth, all: [...n.children].every(a => { const r = a.getBoundingClientRect(), p = n.getBoundingClientRect(); return r.right <= p.right + 1 && r.left >= p.left - 1; }) }));
   if (tabs.sw > tabs.cw + 1 || !tabs.all) throw new Error('tabs overflow: ' + JSON.stringify(tabs));
 });
+await step('right-click menus: the DM gets every action, players only ping and their own token', async () => {
+  const items = p => p.$$eval('#vctx [role=menuitem]', b => b.map(x => x.textContent.trim()));
+  const spot = async (p, x, y) => { const r = await p.locator('#vin').boundingBox(); return { x: r.x + r.width * x, y: r.y + r.height * y }; };
+  const rclick = async (p, at) => { await p.mouse.click(at.x, at.y, { button: 'right' }); await p.waitForSelector('#vctx'); };
+  // DM on an empty spot: place a model there.
+  let at = await spot(gm, 0.3, 0.7); await rclick(gm, at);
+  let got = await items(gm);
+  for (const want of ['📍 Ping here', '♟ Add a token here…', '🧊 Place a model here…', '☀ Reveal around here', '☁ Hide around here']) if (!got.includes(want)) throw new Error('DM spot menu is missing ' + want + ': ' + got.join(', '));
+  const before = +psql(`select count(*) from vtt_props where campaign_id = '${cid}'`);
+  await gm.click('#vctx [role=menuitem]:text("Place a model here")');
+  await gm.waitForSelector('#vctx.vctx-pick'); await gm.fill('#vctx input[type=search]', 'tower'); await gm.click('#vctx [data-pm]:visible');
+  await gm.waitForFunction(() => !document.querySelector('#vctx'));
+  for (let i = 0; i < 40 && +psql(`select count(*) from vtt_props where campaign_id = '${cid}'`) === before; i++) await gm.waitForTimeout(150);
+  const [px, py] = psql(`select x || ',' || y from vtt_props where campaign_id = '${cid}' order by created_at desc limit 1`).split(',').map(Number);
+  if (Math.abs(px - 0.3) > 0.02 || Math.abs(py - 0.7) > 0.02) throw new Error(`model placed at ${px},${py}, not where the DM clicked`);
+  // DM on a token: hide it, then show it again.
+  const mt = await gm.locator('.vtok[aria-label="Mara"]').boundingBox();
+  await rclick(gm, { x: mt.x + mt.width / 2, y: mt.y + mt.height / 2 });
+  got = await items(gm);
+  for (const want of ['✏️ Edit token…', '🙈 Hide from players', '⧉ Copy token', '🗑 Remove token']) if (!got.includes(want)) throw new Error('DM token menu is missing ' + want);
+  await gm.click('#vctx [role=menuitem]:text("Hide from players")');
+  for (let i = 0; i < 40 && psql(`select hidden from vtt_tokens where campaign_id = '${cid}' and label = 'Mara'`) !== 't'; i++) await gm.waitForTimeout(150);
+  if (psql(`select hidden from vtt_tokens where campaign_id = '${cid}' and label = 'Mara'`) !== 't') throw new Error('hide from the menu did not save');
+  await rclick(gm, { x: mt.x + mt.width / 2, y: mt.y + mt.height / 2 }); await gm.click('#vctx [role=menuitem]:text("Show to players")');
+  for (let i = 0; i < 40 && psql(`select hidden from vtt_tokens where campaign_id = '${cid}' and label = 'Mara'`) !== 'f'; i++) await gm.waitForTimeout(150);
+  // Escape closes the menu.
+  await rclick(gm, at); await gm.keyboard.press('Escape'); if (await gm.locator('#vctx').count()) throw new Error('Escape did not close the menu');
+  // A player on an empty spot: only ping and move their own token.
+  await mara.waitForSelector('.vtok[aria-label="Mara"]');
+  at = await spot(mara, 0.5, 0.5); await rclick(mara, at);
+  got = await items(mara);
+  if (got.join('|') !== '📍 Ping here|🎯 Move my token here') throw new Error('player spot menu: ' + got.join(', '));
+  await mara.click('#vctx [role=menuitem]:text("Move my token here")');
+  await gm.waitForTimeout(800); const g = await tokPos(gm, 'Mara'); if (Math.abs(g.x - 0.5) > 0.05 || Math.abs(g.y - 0.5) > 0.05) throw new Error('move from the menu did not reach the DM: ' + JSON.stringify(g));
+  // On someone else's token a player can only ping; the ping reaches the DM.
+  const nt = await mara.locator('.vtok[aria-label="Nico"]').boundingBox();
+  await rclick(mara, { x: nt.x + nt.width / 2, y: nt.y + nt.height / 2 });
+  got = await items(mara); if (got.join('|') !== '📍 Ping here') throw new Error('player menu on another token: ' + got.join(', '));
+  await mara.click('#vctx [role=menuitem]'); await gm.waitForSelector('.vping', { state: 'attached', timeout: 5000 });
+  await shot(gm, 'vtt-21-gm-menu-done');
+});
 await step('the 3D view shows the board, fog, tokens and scenery for the DM and players', async () => {
   for (const p of [gm, mara]) {
     await p.click('#v3d'); await p.waitForSelector('canvas.v3d-canvas');
@@ -379,7 +420,7 @@ await step('the 3D view shows the board, fog, tokens and scenery for the DM and 
   if (!fogCheck.open || fogCheck.open[0] + fogCheck.open[1] + fogCheck.open[2] < 200) throw new Error('revealed map not drawn in 3D: ' + JSON.stringify(fogCheck));
   await mara.click('[data-v3=reset]'); await mara.waitForTimeout(300); await shot(mara, 'vtt-20-player-3d');
   if (await mara.locator('[data-tool=ping]').isEnabled()) throw new Error('ping should be off in 3D');
-  const rows = psql(`select id from vtt_props where campaign_id = '${cid}'`);
+  const rows = psql(`select id from vtt_props where campaign_id = '${cid}' order by created_at limit 1`);
   if (!(await mara.evaluate(id => !!document.querySelector('#v3dwrap').__t3.screenOf('prop', id), rows))) throw new Error('player does not see the scenery');
 });
 await step('each person turns their own 3D view without moving anyone else\'s', async () => {
@@ -396,6 +437,21 @@ await step('each person turns their own 3D view without moving anyone else\'s', 
   if (await cam(mara) === m0) throw new Error("the player's view did not turn");
   if (await cam(gm) !== g1) throw new Error("the player's turn moved the DM's view");
   await mara.click('[data-v3=reset]'); await gm.click('[data-v3=reset]');
+});
+await step('right-click in 3D: the DM turns a scenery piece, a player gets only ping', async () => {
+  const id = psql(`select id from vtt_props where campaign_id = '${cid}' order by created_at desc limit 1`), t0 = +psql(`select turn from vtt_props where id = '${id}'`);
+  const s = await gm.evaluate(i => document.querySelector('#v3dwrap').__t3.screenOf('prop', i), id);
+  await gm.mouse.click(s.x, s.y, { button: 'right' }); await gm.waitForSelector('#vctx');
+  await gm.click('#vctx [role=menuitem]:text("Turn 45°")');
+  for (let i = 0; i < 40 && +psql(`select turn from vtt_props where id = '${id}'`) === t0; i++) await gm.waitForTimeout(150);
+  if (+psql(`select turn from vtt_props where id = '${id}'`) !== (t0 + 45) % 360) throw new Error('turn from the 3D menu did not save');
+  if (!await gm.locator('#vctx').count()) throw new Error('the menu should stay open for repeated turns');
+  await gm.keyboard.press('Escape');
+  const r = await mara.locator('canvas.v3d-canvas').boundingBox();
+  await mara.mouse.click(r.x + r.width * 0.5, r.y + r.height * 0.55, { button: 'right' }); await mara.waitForSelector('#vctx');
+  const got = await mara.$$eval('#vctx [role=menuitem]', b => b.map(x => x.textContent.trim()));
+  if (got.some(x => /Turn|Remove|Hide|Place|Add|Reveal/.test(x))) throw new Error('player got DM actions in 3D: ' + got.join(', '));
+  await mara.click('#vctx [role=menuitem]:text("Ping here")');
 });
 await step('a player drags their token in 3D and it moves for everyone', async () => {
   const id = psql(`select id from vtt_tokens where campaign_id = '${cid}' and label = 'Mara'`);
