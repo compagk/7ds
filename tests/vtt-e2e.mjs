@@ -468,6 +468,42 @@ await step('a player drags their token in 3D and it moves for everyone', async (
   await gm.waitForTimeout(800); await shot(mara, 'vtt-21-player-3d-moved'); await shot(gm, 'vtt-22-gm-3d-moved');
   for (const p of [gm, mara]) { await p.click('#v3d'); await p.waitForSelector('#v3dwrap', { state: 'hidden' }); }
 });
+await step('the DM makes scenery solid so tokens stand on it, and locks it in place', async () => {
+  const pid = psql(`select id from vtt_props where campaign_id = '${cid}' order by created_at limit 1`);
+  const tid = psql(`select id from vtt_tokens where campaign_id = '${cid}' and label = 'Mara'`);
+  const [px, py] = psql(`select x || ',' || y from vtt_props where id = '${pid}'`).split(',').map(Number);
+  const away = psql(`select x || ',' || y from vtt_tokens where id = '${tid}'`);
+  // Clear the spot so right-clicks land on the scenery, not a token standing there.
+  psql(`update vtt_tokens set x = 0.85, y = 0.85 where campaign_id = '${cid}' and abs(x - ${px}) < 0.15 and abs(y - ${py}) < 0.15`); await gm.waitForTimeout(800);
+  for (const p of [gm, mara]) { await p.click('#v3d'); await p.waitForFunction(id => document.querySelector('#v3dwrap').__t3?.screenOf('prop', id), pid, { timeout: 15000 }); }
+  const menu = async () => { const s = await (await gm.waitForFunction(i => document.querySelector('#v3dwrap').__t3?.screenOf('prop', i), pid, { timeout: 10000 })).jsonValue(); await gm.mouse.click(s.x, s.y + 6, { button: 'right' }); await gm.waitForSelector('#vctx', { timeout: 5000 }); return gm.$$eval('#vctx [role=menuitem]', b => b.map(x => x.textContent.trim())); };
+  let got = await menu();
+  if (!got.includes('⛰ Make solid (tokens stand on it)')) throw new Error('scenery menu: ' + got.join(', '));
+  await gm.click('#vctx [role=menuitem]:text("Make solid")');
+  for (let i = 0; i < 40 && psql(`select solid from vtt_props where id = '${pid}'`) !== 't'; i++) await gm.waitForTimeout(150);
+  // Lock it: the quick actions go away and dragging it does nothing.
+  await menu(); await gm.click('#vctx [role=menuitem]:text("Lock in place")');
+  for (let i = 0; i < 40 && psql(`select locked from vtt_props where id = '${pid}'`) !== 't'; i++) await gm.waitForTimeout(150);
+  await gm.waitForTimeout(300);
+  got = await menu();
+  if (got.some(x => /Turn|Bigger|Smaller|Remove/.test(x)) || !got.includes('🔓 Unlock')) throw new Error('locked menu: ' + got.join(', '));
+  await gm.keyboard.press('Escape');
+  const before = psql(`select x || ',' || y from vtt_props where id = '${pid}'`);
+  const s = await (await gm.waitForFunction(i => document.querySelector('#v3dwrap').__t3?.screenOf('prop', i), pid)).jsonValue();
+  await gm.mouse.move(s.x, s.y + 6); await gm.mouse.down(); await gm.mouse.move(s.x + 140, s.y + 60, { steps: 8 }); await gm.mouse.up(); await gm.waitForTimeout(800);
+  if (psql(`select x || ',' || y from vtt_props where id = '${pid}'`) !== before) throw new Error('a locked piece moved');
+  await gm.click('[data-v3=reset]'); await gm.waitForTimeout(1500); // let the camera settle
+  await menu(); await gm.click('#vctx [role=menuitem]:text("Unlock")');
+  for (let i = 0; i < 40 && psql(`select locked from vtt_props where id = '${pid}'`) !== 'f'; i++) await gm.waitForTimeout(150);
+  // Mara on the solid piece stands on top of it, for the DM and the player.
+  const y = p => p.evaluate(id => document.querySelector('#v3dwrap').__t3.tokenY(id), tid);
+  if (await y(mara) !== 0) throw new Error('token off the scenery should stand on the ground');
+  psql(`update vtt_tokens set x = ${px}, y = ${py} where id = '${tid}'`);
+  for (const p of [gm, mara]) await p.waitForFunction(id => document.querySelector('#v3dwrap').__t3.tokenY(id) > 1, tid, { timeout: 10000 });
+  await mara.waitForTimeout(300); await shot(mara, 'vtt-23-player-on-solid');
+  const [ax, ay] = away.split(','); psql(`update vtt_tokens set x = ${ax}, y = ${ay} where id = '${tid}'`);
+  for (const p of [gm, mara]) { await p.click('#v3d'); await p.waitForSelector('#v3dwrap', { state: 'hidden' }); }
+});
 await step('taking the board off the table clears it for players', async () => {
   await gm.click('[data-tab=boards]'); await gm.click('#offt');
   await mara.waitForSelector('text=Waiting for the Dungeon Master', { timeout: 8000 });

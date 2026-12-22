@@ -173,7 +173,7 @@ export async function open3d(wrap, ctx) {
         if (t.model_id) placeModel(t.model_id, across * 0.9, see).then(m => { if (m && tokObjs.get(t.id) === o) { o.add(m); const h = new T.Box3().setFromObject(m).getSize(new T.Vector3()).y; tag.position.y = h + across * 0.4; redraw(); } else if (!m && tokObjs.get(t.id) === o) { o.add(standee(t, across, see)); tag.position.y = across * 1.45; redraw(); } });
         else { o.add(standee(t, across, see)); tag.position.y = across * 1.45; }
       }
-      const [x, z] = toWorld(t.x, t.y); o.position.set(x, 0, z);
+      const [x, z] = toWorld(t.x, t.y); o.position.set(x, standY(x, z, Math.max(0.6, t.size * cellW) * 0.35), z);
       o.visible = t.x >= crop.x - 1e-6 && t.x <= crop.x + crop.w + 1e-6 && t.y >= crop.y - 1e-6 && t.y <= crop.y + crop.h + 1e-6;
     }
     for (const [id, o] of tokObjs) if (!seen.has(id)) { tokensG.remove(o); tokObjs.delete(id); }
@@ -190,15 +190,40 @@ export async function open3d(wrap, ctx) {
         // A clickable footprint so the DM can grab it before (or without) the model.
         const pad = new T.Mesh(new T.CylinderGeometry(across / 2, across / 2, 0.08, 40), new T.MeshBasicMaterial({ color: 0xe0b24f, transparent: true, opacity: 0, depthWrite: false }));
         pad.position.y = 0.06; pad.userData.pad = true; o.add(pad);
-        placeModel(p.model_id, across, p.hidden ? 0.45 : 1).then(m => { if (m && propObjs.get(p.id) === o) { o.add(m); redraw(); } });
+        placeModel(p.model_id, across, p.hidden ? 0.45 : 1).then(m => { if (m && propObjs.get(p.id) === o) { m.userData.body = true; o.add(m); if (o.userData.solid) syncPieces(); redraw(); } });
       }
       const [x, z] = toWorld(p.x, p.y);
-      o.position.set(x, p.lift * cellW, z); o.rotation.y = -p.turn * Math.PI / 180;
+      o.position.set(x, p.lift * cellW, z); o.rotation.y = -p.turn * Math.PI / 180; o.userData.solid = !!p.solid;
       const pad = o.children.find(c => c.userData.pad); if (pad) pad.material.opacity = sel === p.id ? 0.45 : 0;
       o.visible = !fogged(p.x, p.y);
     }
     for (const [id, o] of propObjs) if (!seenP.has(id)) { propsG.remove(o); propObjs.delete(id); }
+    // Scenery moved above, so set token heights again now that it is in place.
+    for (const t of toks) { const o = tokObjs.get(t.id); if (o) o.position.y = standY(o.position.x, o.position.z, Math.max(0.6, t.size * cellW) * 0.35); }
     redraw();
+  }
+
+  // ---------------------------------------------------------------- solid scenery
+  // Tokens stand on top of solid scenery, like a ship's deck. Each token looks straight down at a
+  // few spots across its base and takes the middle height, so a mast or rail under one edge of the
+  // base doesn't lift it up; only surfaces that face upwards count.
+  const down = new T.Raycaster(), dn = new T.Vector3(0, -1, 0), from = new T.Vector3(), nrm = new T.Vector3();
+  const solidBodies = () => { const out = []; for (const o of propObjs.values()) if (o.userData.solid) for (const c of o.children) if (c.userData.body) out.push(c); return out; };
+  function topAt(x, z, bodies) {
+    from.set(x, 500, z); down.set(from, dn);
+    for (const h of down.intersectObjects(bodies, true)) {
+      if (!h.face) continue;
+      nrm.copy(h.face.normal).transformDirection(h.object.matrixWorld);
+      if (nrm.y > 0.5) return Math.max(0, h.point.y);
+    }
+    return 0;
+  }
+  function standY(x, z, r) {
+    const bodies = solidBodies(); if (!bodies.length) return 0;
+    propsG.updateMatrixWorld(true);
+    const ys = [topAt(x, z, bodies)];
+    for (let i = 0; i < 8; i++) ys.push(topAt(x + Math.cos(i * Math.PI / 4) * r, z + Math.sin(i * Math.PI / 4) * r, bodies));
+    ys.sort((a, b) => a - b); return ys[4];
   }
 
   // ---------------------------------------------------------------- dragging pieces
@@ -215,7 +240,7 @@ export async function open3d(wrap, ctx) {
     const k = o.userData.kind, item = k === 'token' ? ctx.tokens().find(t => t.id === o.userData.id) : ctx.props().find(p => p.id === o.userData.id);
     if (!item) return;
     if (k === 'token' && !ctx.canMoveToken(item)) return;
-    if (k === 'prop' && !ctx.canEditProps()) return;
+    if (k === 'prop' && (!ctx.canEditProps() || item.locked)) return;
     if (k === 'prop') ctx.selectProp(item.id);
     controls.enabled = false; renderer.domElement.setPointerCapture(e.pointerId);
     drag = { k, item, moved: false, x0: e.clientX, y0: e.clientY };
@@ -225,7 +250,8 @@ export async function open3d(wrap, ctx) {
     if (!drag) return;
     if (!drag.moved && Math.hypot(e.clientX - drag.x0, e.clientY - drag.y0) < 4) return;
     drag.moved = true; pointer(e);
-    if (!ray.ray.intersectPlane(plane, hit)) return;
+    const onTop = drag.k === 'token' && ray.intersectObjects(solidBodies(), true)[0];
+    if (onTop) hit.copy(onTop.point); else if (!ray.ray.intersectPlane(plane, hit)) return;
     const [x, y] = toMap(hit.x, hit.z);
     if (drag.k === 'token') ctx.dragToken(drag.item, x, y); else { drag.item.x = x; drag.item.y = y; syncPieces(); }
   });
@@ -284,6 +310,8 @@ export async function open3d(wrap, ctx) {
   return {
     async update(what = 'all') { if (dead) return; if (what === 'fog') { drawFog(); syncPieces(); return; } if (what === 'pieces') { syncPieces(); return; } if (!ctx.board()) { ground.visible = fog.visible = false; mapKey = ''; syncPieces(); return; } ground.visible = true; await buildGround(); drawFog(); syncPieces(); },
     ping, pick,
+    // How high a token stands (used by the browser tests).
+    tokenY: id => tokObjs.get(id)?.position.y ?? null,
     // This person's camera (used by the browser tests).
     camPos: () => camera.position.toArray().map(v => Math.round(v * 100) / 100),
     // Where a piece is on screen (used by the browser tests).
