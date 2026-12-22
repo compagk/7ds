@@ -333,6 +333,18 @@ export async function open3d(wrap, ctx) {
   return {
     async update(what = 'all') { if (dead) return; if (what === 'fog') { drawFog(); syncPieces(); return; } if (what === 'pieces') { syncPieces(); return; } if (!ctx.board()) { ground.visible = fog.visible = false; mapKey = ''; syncPieces(); return; } ground.visible = true; await buildGround(); drawFog(); syncPieces(); },
     ping, pick,
+    // Slide this person's view across the table (keyboard panning). x = right, y = forward, in
+    // screen terms; the step grows with how far the camera is from what it looks at.
+    pan(x, y, dt) {
+      const fwd = new T.Vector3().subVectors(controls.target, camera.position).setY(0);
+      if (fwd.lengthSq() < 1e-6) fwd.set(0, 0, -1); else fwd.normalize(); // looking straight down: forward is up the screen
+      const right = new T.Vector3(-fwd.z, 0, fwd.x), k = camera.position.distanceTo(controls.target) * 0.9 * dt;
+      const move = right.multiplyScalar(x * k).add(fwd.multiplyScalar(y * k));
+      const lim = Math.max(W, D) * 0.75;
+      move.x = Math.max(-lim, Math.min(lim, controls.target.x + move.x)) - controls.target.x;
+      move.z = Math.max(-lim, Math.min(lim, controls.target.z + move.z)) - controls.target.z;
+      camera.position.add(move); controls.target.add(move); controls.update(); redraw();
+    },
     // How high a token stands (used by the browser tests).
     tokenY: id => tokObjs.get(id)?.position.y ?? null,
     // This person's camera (used by the browser tests).

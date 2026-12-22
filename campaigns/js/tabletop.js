@@ -68,6 +68,7 @@ export async function tablePage(m) {
   connect().catch(fail);
   if (localStorage.getItem('7ds-vtt-3d') === '1') toggle3d(true);
   addEventListener('resize', layout);
+  addEventListener('keydown', panKey); addEventListener('keyup', panKey); addEventListener('blur', panStop);
   // The map fits the space it has; buttons wrapping onto another row (or full screen) change that space.
   let raf = 0; st.ro = new ResizeObserver(() => { cancelAnimationFrame(raf); raf = requestAnimationFrame(() => layout()); }); st.ro.observe($('#vscroll', m));
   addEventListener('resize', () => st?.fitView?.());
@@ -127,7 +128,7 @@ async function connect() {
   on('combatants', () => { if (st.gm && current() === 'enc') panel('enc'); });
   on('encounters', () => { if (st.gm && current() === 'enc') panel('enc'); });
   // leaving the page closes the channel
-  const stop = () => { fullScreen(false); st?.ro?.disconnect(); st?.t3?.close(); if (st) st.t3 = null; if (st?.rt) { sb.removeChannel(st.rt); st.rt = null; } removeEventListener('hashchange', stop); removeEventListener('resize', layout); };
+  const stop = () => { fullScreen(false); panStop(); removeEventListener('keydown', panKey); removeEventListener('keyup', panKey); removeEventListener('blur', panStop); st?.ro?.disconnect(); st?.t3?.close(); if (st) st.t3 = null; if (st?.rt) { sb.removeChannel(st.rt); st.rt = null; } removeEventListener('hashchange', stop); removeEventListener('resize', layout); };
   addEventListener('hashchange', stop);
 }
 // Rows a player can no longer see send them no change event, so the DM nudges players to reload.
@@ -526,6 +527,31 @@ function fullScreen(on) {
 }
 const fsOff = () => { if (!(document.fullscreenElement || document.webkitFullscreenElement) && document.body.classList.contains('vtt-app')) fullScreen(false); };
 document.addEventListener('fullscreenchange', fsOff); document.addEventListener('webkitfullscreenchange', fsOff);
+
+// WASD and the arrow keys slide your own view: the flat map scrolls, the 3D camera glides.
+// Ignored while typing, with a dialog or menu open, or with Ctrl/Cmd/Alt held.
+const PAN_KEYS = { KeyW: [0, 1], ArrowUp: [0, 1], KeyS: [0, -1], ArrowDown: [0, -1], KeyA: [-1, 0], ArrowLeft: [-1, 0], KeyD: [1, 0], ArrowRight: [1, 0] };
+const held = new Set(); let panRaf = 0, panLast = 0;
+function panStop() { held.clear(); cancelAnimationFrame(panRaf); panRaf = 0; }
+function panKey(e) {
+  if (!PAN_KEYS[e.code]) return;
+  if (e.type === 'keyup') { held.delete(e.code); return; }
+  const t = e.target;
+  if (e.ctrlKey || e.metaKey || e.altKey || !st?.board || $('#dlg[open]') || $('#vctx') || (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName)))) return;
+  e.preventDefault(); held.add(e.code);
+  if (!panRaf) { panLast = performance.now(); panRaf = requestAnimationFrame(panStep); }
+}
+function panStep(now) {
+  const dt = Math.min(0.05, (now - panLast) / 1000); panLast = now;
+  let x = 0, y = 0; for (const k of held) { x += PAN_KEYS[k][0]; y += PAN_KEYS[k][1]; }
+  x = Math.sign(x); y = Math.sign(y);
+  if (!held.size || !st) { panRaf = 0; return; }
+  if (x || y) {
+    if (st.view3d && st.t3) st.t3.pan(x, y, dt);
+    else { const sc = $('#vscroll', st.m); sc?.scrollBy(x * 700 * dt, -y * 700 * dt); }
+  }
+  panRaf = requestAnimationFrame(panStep);
+}
 
 function snap(t) {
   if (!st.board.grid) return t;
