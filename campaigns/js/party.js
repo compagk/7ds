@@ -19,6 +19,7 @@ export async function partyPage(m, focus) {
 // Player-safe initiative order (reads the public mirror only).
 export async function combatView(el) {
   const draw = async () => {
+    if (!S.camp || !el.isConnected) return; // left the page meanwhile
     const enc = await q(sb.from('encounter_public').select('*').eq('campaign_id', S.camp.id).eq('status', 'active').order('updated_at', { ascending: false }).limit(1));
     if (!enc.length) { el.innerHTML = ''; return; }
     const e = enc[0];
