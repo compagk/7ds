@@ -456,6 +456,34 @@ await step('each person turns their own 3D view without moving anyone else\'s', 
   if (await cam(gm) !== g1) throw new Error("the player's turn moved the DM's view");
   await mara.click('[data-v3=reset]'); await gm.click('[data-v3=reset]');
 });
+await step('WASD and the arrow keys slide your own view, in 3D and on the flat map', async () => {
+  const gm0 = await gm.evaluate(() => document.querySelector('#v3dwrap').__t3.camPos()), m0 = await mara.evaluate(() => document.querySelector('#v3dwrap').__t3.camPos());
+  await mara.locator('canvas.v3d-canvas').click({ position: { x: 5, y: 300 } }).catch(() => {});
+  await mara.keyboard.down('d'); await mara.waitForTimeout(400); await mara.keyboard.up('d');
+  await mara.keyboard.down('ArrowUp'); await mara.waitForTimeout(300); await mara.keyboard.up('ArrowUp');
+  await mara.waitForTimeout(200);
+  const m1 = await mara.evaluate(() => document.querySelector('#v3dwrap').__t3.camPos()), gm1 = await gm.evaluate(() => document.querySelector('#v3dwrap').__t3.camPos());
+  if (m1.join() === m0.join()) throw new Error('keys did not move the 3D view');
+  if (Math.abs(m1[1] - m0[1]) > 0.5) throw new Error('panning should not change the camera height');
+  if (gm1.join() !== gm0.join()) throw new Error('a player panning moved the DM view');
+  // Typing in chat does not pan.
+  await mara.click('[data-v3=reset]'); await mara.waitForTimeout(600);
+  const m2 = await mara.evaluate(() => document.querySelector('#v3dwrap').__t3.camPos());
+  await mara.locator('.vtt-chat textarea').first().focus(); await mara.keyboard.type('wasd'); await mara.waitForTimeout(300);
+  if ((await mara.evaluate(() => document.querySelector('#v3dwrap').__t3.camPos())).join() !== m2.join()) throw new Error('typing in chat panned the view');
+  await mara.locator('.vtt-chat textarea').first().fill('');
+  // Flat map: zoom in, then the arrow keys scroll it.
+  await gm.click('#v3d'); await gm.waitForSelector('#v3dwrap', { state: 'hidden' });
+  for (let i = 0; i < 4; i++) await gm.click('#zin');
+  await gm.locator('#vtitle').click();
+  const sx0 = await gm.$eval('#vscroll', e => e.scrollLeft);
+  await gm.keyboard.down('ArrowRight'); await gm.waitForTimeout(300); await gm.keyboard.up('ArrowRight');
+  const sx1 = await gm.$eval('#vscroll', e => e.scrollLeft);
+  if (!(sx1 > sx0 + 20)) throw new Error(`arrow key did not scroll the map: ${sx0} -> ${sx1}`);
+  for (let i = 0; i < 4; i++) await gm.click('#zout');
+  await gm.click('#v3d'); await gm.waitForSelector('canvas.v3d-canvas');
+  await gm.waitForFunction(() => document.querySelector('#v3dwrap').__t3?.screenOf);
+});
 await step('right-click in 3D: the DM turns a scenery piece, a player gets only ping', async () => {
   const id = psql(`select id from vtt_props where campaign_id = '${cid}' order by created_at desc limit 1`), t0 = +psql(`select turn from vtt_props where id = '${id}'`);
   const s = await gm.evaluate(i => document.querySelector('#v3dwrap').__t3.screenOf('prop', i), id);
