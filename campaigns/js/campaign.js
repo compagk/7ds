@@ -56,6 +56,18 @@ export function renderNav(page) {
 }
 export const refreshNav = () => renderNav(currentPage);
 
+// The same person can have the campaign open on a phone and a computer. Messages read on one
+// should stop showing as new on the other, so the counts are fetched again when this window
+// comes back into view.
+let unreadAt = 0;
+async function recount() {
+  if (document.visibilityState !== 'visible' || !S.camp || Date.now() - unreadAt < 3000) return;
+  unreadAt = Date.now(); const cid = S.camp.id;
+  await loadUnread(); if (S.camp?.id === cid && $('#nav')) refreshNav();
+}
+document.addEventListener('visibilitychange', recount);
+addEventListener('focus', recount);
+
 function hookGlobal() {
   // keep unread badges current wherever you are in the campaign
   on('messages', p => {
