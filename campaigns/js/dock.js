@@ -5,7 +5,7 @@
 // up for a few seconds; clicking one opens its window.
 // Everything is read through the same queries and live feed as the chat pages, so it shows
 // exactly what this person may read (private messages only to their members, GM-only rolls to the GM).
-import { S, $, $$, esc, nameOf, fail, toast } from './core.js';
+import { sb, S, $, $$, esc, nameOf, fail, toast } from './core.js';
 
 const st = { page: '', wins: [], list: false, threads: [], drafts: {} };
 const phone = () => matchMedia('(max-width: 600px)').matches;
@@ -110,7 +110,8 @@ function drawList(body) {
   const dm = st.threads.map(t => `<button type="button" class="cdock-item" data-dock="open:dm:${t.id}"><span>${esc(t.label)}</span>${badge(S.unread.dms?.[t.id])}</button>`).join('');
   body.innerHTML = `<h4>Channels</h4>${ch}<h4>Private</h4>${dm || '<p class="note">No private conversations yet.</p>'}<button type="button" class="small primary" data-dock="new">✉️ New private message</button>
     <label class="check cdock-sound"><input type="checkbox" id="cdocksound" ${soundOn() ? 'checked' : ''}> 🔔 Play a sound for new messages</label>
-    ${alertsPossible() ? `<label class="check cdock-sound"><input type="checkbox" id="cdockalert" ${alertsOn() ? 'checked' : ''}> 🖥 Alert me when I'm in another app</label>` : ''}`;
+    ${alertsPossible() ? `<label class="check cdock-sound"><input type="checkbox" id="cdockalert" ${alertsOn() ? 'checked' : ''}> 🖥 Alert me when I'm in another app</label>`
+      : needsHomeScreen() && vapid() ? '<p class="note cdock-sound">📱 For alerts on iPhone: tap Share, then <b>Add to Home Screen</b>, open the site from there and turn alerts on.</p>' : ''}`;
   $('#cdocksound', body).onchange = e => { localStorage.setItem(SOUND, e.target.checked ? 'on' : 'off'); if (e.target.checked) chime(); };
   const al = $('#cdockalert', body); if (al) al.onchange = async e => { e.target.checked = await setAlerts(e.target.checked); };
 }
@@ -167,10 +168,44 @@ export const alertsPossible = () => 'Notification' in window;
 export const alertsOn = () => alertsPossible() && Notification.permission === 'granted' && localStorage.getItem(ALERTS) !== 'off';
 export async function setAlerts(on) {
   if (!alertsPossible()) return false;
-  if (!on) { localStorage.setItem(ALERTS, 'off'); return false; }
+  if (!on) { localStorage.setItem(ALERTS, 'off'); await pushOff(); return false; }
   const r = Notification.permission === 'granted' ? 'granted' : await Notification.requestPermission();
   if (r !== 'granted') { toast(r === 'denied' ? 'Notifications are blocked for this site. Allow them in the browser\'s site settings (the icon left of the address), then try again.' : 'Notifications were not turned on.', { err: r === 'denied' }); return false; }
-  localStorage.setItem(ALERTS, 'on'); swReg(); return true;
+  localStorage.setItem(ALERTS, 'on'); await pushSync(true); return true;
+}
+
+// Push: alerts that reach this device even when the site is closed (and on phones, which pause
+// pages in the background). The browser gives an address; the server sends each new message there
+// for the people who may read it. iPhones allow it only for the site added to the Home Screen.
+// VAPID_PUBLIC is the server's public key (the private half is a server secret); empty = no push yet.
+const VAPID_PUBLIC = '';
+const vapid = () => window.SEVENDS_CONFIG?.vapid ?? VAPID_PUBLIC;
+const PUSHED = '7ds-push-on';
+export const pushPossible = () => !!vapid() && 'serviceWorker' in navigator && 'PushManager' in window;
+export const needsHomeScreen = () => /iPhone|iPad|iPod/.test(navigator.userAgent) && !navigator.standalone && !('PushManager' in window);
+const pushOn = () => localStorage.getItem(PUSHED) === 'on';
+const keyBytes = k => Uint8Array.from(atob(k.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
+// Makes sure this browser's address is saved for whoever is signed in (or, with ask, creates it).
+async function pushSync(ask) {
+  if (!pushPossible() || !S.user) return false;
+  try {
+    const r = await swReg() || await navigator.serviceWorker.ready;
+    let sub = await r.pushManager.getSubscription();
+    if (!sub && ask) sub = await r.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes(vapid()) });
+    if (!sub) { localStorage.removeItem(PUSHED); return false; }
+    const j = sub.toJSON();
+    const { error } = await sb.rpc('push_subscribe', { p_endpoint: j.endpoint, p_p256dh: j.keys.p256dh, p_auth: j.keys.auth });
+    if (error) throw error;
+    localStorage.setItem(PUSHED, 'on'); return true;
+  } catch (e) { console.warn('push', e); localStorage.removeItem(PUSHED); return false; }
+}
+// Called when alerts are switched off or the person signs out: this device stops getting them.
+export async function pushOff() {
+  localStorage.removeItem(PUSHED);
+  try {
+    const r = await navigator.serviceWorker?.getRegistration(new URL('./', location.href).href); const sub = await r?.pushManager?.getSubscription();
+    if (sub) { try { await sb.rpc('push_unsubscribe', { p_endpoint: sub.endpoint }); } catch (e) { } await sub.unsubscribe(); }
+  } catch (e) { }
 }
 // Android's Chrome shows notifications only through a service worker; it also handles the click.
 let reg = null;
@@ -179,10 +214,16 @@ function swReg() {
   reg = navigator.serviceWorker.register('sw.js').catch(() => null);
   return reg;
 }
-if (alertsOn()) swReg();
-navigator.serviceWorker?.addEventListener('message', e => { const d = e.data || {}; if (d.type === 'open-chat') openDock(d.dm ? { thread: d.id } : { channel: d.id }); });
+if (alertsOn()) { swReg(); setTimeout(() => pushSync(false), 3000); }
+navigator.serviceWorker?.addEventListener('message', e => {
+  const d = e.data || {}; if (d.type !== 'open-chat') return;
+  const camp = /^#\/c\/([0-9a-f-]{36})/.exec(d.route || '')?.[1];
+  if (camp && camp !== S.camp?.id) { location.hash = d.route; return; } // (a message from another campaign)
+  openDock(d.dm ? { thread: d.id } : { channel: d.id });
+});
 async function desktopAlert(m, dm) {
   if (!alertsOn() || (document.visibilityState === 'visible' && document.hasFocus())) return;
+  if (pushOn()) return; // (the push alert for this message is on its way and shows the same thing)
   const ch = !dm && S.channels.find(c => c.id === m.channel_id);
   const who = m.as_name || nameOf(m.author), mention = !dm && (m.mentions || []).includes(S.user.id);
   const title = dm ? `✉️ ${who} (private)` : mention ? `${who} mentioned you in #${ch?.name || 'chat'}` : `${who} in #${ch?.name || 'chat'}`;
