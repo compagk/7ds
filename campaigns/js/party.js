@@ -1,6 +1,6 @@
 // Party: players see their crewmates; the Dungeon Master sees and adjusts every sheet.
 import { sb, S, $, $$, esc, q, toast, fail, act, dialog, closeDialog, on, isGM, route, peopleArt, CONDITIONS, sg } from './core.js';
-import { hpMax, hp, ac, PB, passive, wealth, rCap, dCap, GODSHARD_RANKS, UNBOUND_RANKS, ABIL, M, saveBonus } from './rules.js';
+import { hpMax, hp, ac, PB, passive, wealth, rCap, dCap, GODSHARD_RANKS, UNBOUND_RANKS, ABIL, M, saveBonus, brews, brewWeapons, brewRest } from './rules.js';
 import { loadParty } from './campaign.js';
 
 const portrait = (d, p) => /^data:image/.test(d?.portrait || '') ? d.portrait : p?.portrait || peopleArt(d?.people || p?.people);
@@ -56,7 +56,8 @@ async function gmParty(m, focus) {
      <details class="x"><summary>Unbound & Godshard</summary><div>${discs.length ? discs.map(x => `<div><b>${esc(x.name)}</b> · ${UNBOUND_RANKS[+x.rank || 1] || ''} (${esc(x.ability)})<div class="note">${esc((x.known || []).join(', '))}</div></div>`).join('') : '<p class="muted">No disciplines.</p>'}
       ${d.godshard?.bound ? `<p style="margin-top:8px"><b>Godshard:</b> ${esc(d.godshard.relic || 'Unnamed relic')} · ${esc(d.godshard.domain || '')} · ${GODSHARD_RANKS[+d.godshard.rank || 1]} mastery (${esc(d.godshard.ability)})${(d.godshard.techs || []).length ? `<br><span class="note">${esc(d.godshard.techs.join(', '))}</span>` : ''}</p>` : '<p class="note">No Godshard bound.</p>'}</div></details>
      <details class="x"><summary>Equipment & coins</summary><div><p><b>Coins:</b> ${['star', 'crown', 'sail', 'shell'].map(k => `${+d.coins?.[k] || 0} ${k[0].toUpperCase() + k.slice(1)}${(+d.coins?.[k] || 0) === 1 ? '' : 's'}`).join(', ')} <span class="note">(${wealth(d.coins).toLocaleString()} Crowns in all)</span></p>
-      <p><b>Weapons:</b> ${esc((d.weapons || []).map(w => w.name).join(', ') || '—')}</p><ul class="list">${(d.gear || []).map(g => `<li><span class="main">${esc(g.item)}</span><span class="note">×${esc(g.qty)}${g.loc ? ' · ' + esc(g.loc) : ''}</span></li>`).join('') || '<li class="muted">No gear.</li>'}</ul></div></details>
+      <p><b>Weapons:</b> ${esc([...(d.weapons || []), ...brewWeapons(d)].map(w => w.name).join(', ') || '—')}</p><ul class="list">${(d.gear || []).map(g => `<li><span class="main">${esc(g.item)}</span><span class="note">×${esc(g.qty)}${g.loc ? ' · ' + esc(g.loc) : ''}</span></li>`).join('') || '<li class="muted">No gear.</li>'}</ul></div></details>
+     ${brews(d).length ? `<details class="x"><summary>Homebrew (${brews(d).length})</summary><div><p>${esc(brews(d).map(b => b.name).join(', '))}</p><a href="${route('homebrew')}">Give or take back homebrew</a></div></details>` : ''}
      <details class="x"><summary>Notes & backstory</summary><div>${storyBits(d)}</div></details></div>`;
   };
   m.innerHTML = `<div class="pagehead"><div><h1>Party overview</h1><p>Live view of every sailor. Changes you make here go straight to the player's sheet.</p></div>
@@ -79,7 +80,7 @@ async function gmParty(m, focus) {
   act($('#reward'), () => rewardDialog(players.filter(p => rows.get(p.user_id))));
   act($('#restall'), async () => {
     const list = players.filter(p => rows.get(p.user_id));
-    for (const p of list) { const d = rows.get(p.user_id); await adjust(p.user_id, { hp: hpMax(d), temp: 0, resolve: rCap(d), reserve: dCap(d), hdSpent: Math.max(0, (+d.hdSpent || 0) - Math.max(1, Math.floor(d.level / 2))), flags: { ...(d.flags || {}), sr: false }, death: { s: 0, f: 0 }, exhaustion: Math.max(0, (+d.exhaustion || 0) - 1) }, '', true); }
+    for (const p of list) { const d = rows.get(p.user_id); await adjust(p.user_id, { hp: hpMax(d), temp: 0, resolve: rCap(d), reserve: dCap(d), hdSpent: Math.max(0, (+d.hdSpent || 0) - Math.max(1, Math.floor(d.level / 2))), flags: { ...(d.flags || {}), sr: false }, ...(brews(d).length ? { hbState: brewRest(d) } : {}), death: { s: 0, f: 0 }, exhaustion: Math.max(0, (+d.exhaustion || 0) - 1) }, '', true); }
     toast('Everyone finished a long rest.'); gmParty(m);
   });
   if (focus) $(`[data-u="${focus}"]`, m)?.scrollIntoView({ behavior: 'smooth' });

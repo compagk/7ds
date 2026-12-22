@@ -678,3 +678,13 @@ body.gs-busy{user-select:none;cursor:grabbing}body.gs-busy iframe{pointer-events
 .gs-part{min-height:26px;padding:0 7px;vertical-align:middle}
 .gs-peek{font-size:16px}
 @media(max-width:900px){.gs-drawer{position:fixed;inset:0 0 0 auto;z-index:10}.gs-bar .lbl{display:none}}
+/* Homebrew */
+.hb .card{display:flex;flex-direction:column;gap:6px}.hb .card[hidden]{display:none}.hb .card h3,.hb .card p{margin:0}.hb .card>.row{margin-top:auto;padding-top:6px}
+.hb-text{white-space:pre-wrap;max-height:180px;overflow:auto}.hb-raw{white-space:pre-wrap}
+.hb-set{border:1px solid var(--line);border-radius:8px;margin:0 0 12px}.hb-set[hidden]{display:none}
+.hb-scores{display:grid;grid-template-columns:repeat(auto-fit,minmax(70px,1fr));gap:0 10px}
+.hb-drop{display:flex;flex-direction:column;align-items:center;gap:6px;padding:30px 16px;border:2px dashed var(--brass);border-radius:12px;text-align:center;cursor:pointer;position:relative}.hb-drop.over{background:var(--brassbg)}
+.hb-drop input{position:absolute;inset:0;opacity:0;cursor:pointer}.hb-drop:focus-within{outline:3px solid var(--gold);outline-offset:2px}
+.hb-tips{padding-left:20px}.hb-tips li{margin:4px 0}
+.hb-check li{align-items:flex-start}.hb-check li.off .main{opacity:.6}.hb-check input[type=checkbox]{margin-top:5px}.hb-check select{width:auto}.hb-miss{color:var(--red)}
+@media(max-width:600px){.hb-check li{flex-wrap:wrap}.hb-check .main{flex:1 1 70%}}

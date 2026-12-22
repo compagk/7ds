@@ -49,6 +49,18 @@ const C=()=>db.chars.find(c=>c.id===db.cur);
 const T=()=>db.view==='build'&&db.draft?db.draft:C();
 function norm(c){const b=blank();if(c.gear)splitGear(c);delete c.gmEdit;const LEG={'Begin another discipline':'Try another discipline','Practical training':'Practice a skill','Refinement':'Refine a technique'};(c.learning||[]).forEach(l=>{if(LEG[l.choice])l.choice=LEG[l.choice];});for(const k in b)if(c[k]===undefined)c[k]=b[k];for(const k of['flags','godshard','ship','story','ambition','coins','death'])c[k]=Object.assign({},b[k],c[k]);return c;}
 
+// ---------- homebrew from the Dungeon Master ----------
+// c.homebrew is written by the campaign site only; what the player does with a piece (off = not worn,
+// used = uses spent, hp = a companion's hit points) is kept under c.hbState, so neither overwrites the
+// other when the sheet syncs. campaigns/js/rules.js has the same sums; change both together.
+const brews=(c,kind)=>(Array.isArray(c.homebrew)?c.homebrew:[]).filter(b=>b&&(!kind||b.kind===kind));
+const brewSt=(c,b)=>(c.hbState||{})[b.id]||{};
+const brewSet=(c,id,o)=>{c.hbState={...(c.hbState||{}),[id]:{...((c.hbState||{})[id]||{}),...o}};};
+const brewSum=(c,k)=>brews(c,'item').reduce((a,b)=>a+(brewSt(c,b).off?0:+b[k]||0),0);
+const brewWeapons=c=>brews(c,'item').filter(b=>b.die&&!brewSt(c,b).off).map(b=>({name:b.name,ability:b.ability||'STR/DEX',die:b.die,type:b.dtype||'',props:b.props||'',bonus:+b.bonus||0}));
+const brewLeft=(c,b)=>+b.uses?Math.max(0,+b.uses-(+brewSt(c,b).used||0)):null;
+function brewRest(c,long){brews(c).forEach(b=>{const s=brewSt(c,b);if(long&&s.hp!=null)brewSet(c,b.id,{hp:null});if(s.used&&b.recharge!=='never'&&(long||b.recharge==='short'))brewSet(c,b.id,{used:0});});}
+
 // ---------- rules math ----------
 const PB=l=>l<5?2:l<9?3:l<13?4:l<17?5:6;
 const SLOTS=l=>l<5?1:l<11?2:3;
@@ -57,10 +69,10 @@ const people=c=>PEOPLES.find(p=>p.n===c.people)||PEOPLES[0];
 function hpMax(c){const con=M(c,'CON');let h=10+con+(c.level-1)*Math.max(1,6+con);h=Math.max(1,h);if(c.exhaustion>=4)h=Math.floor(h/2);return h;}
 function ac(c){const a=ARMOR[c.armor]||ARMOR.none;const d=M(c,'DEX');let base=a[1]+Math.min(d,a[2]);
  if(c.armor==='none'&&c.people==='Drakekin'&&c.giftChoice==='Protective Scales')base=12+d;
- return base+(c.shield?2:0)+(+c.acBonus||0);}
-function speed(c){let s=30+(+c.speedBonus||0);if(c.armor==='heavy'&&c.abilities.STR<15)s-=10;if(c.exhaustion>=5)return 0;if(c.exhaustion>=2)s=Math.floor(s/2);if(c.conditions.includes('Grappled')||c.conditions.includes('Restrained'))return 0;return s;}
+ return base+(c.shield?2:0)+(+c.acBonus||0)+brewSum(c,'ac');}
+function speed(c){let s=30+(+c.speedBonus||0)+brewSum(c,'speed');if(c.armor==='heavy'&&c.abilities.STR<15)s-=10;if(c.exhaustion>=5)return 0;if(c.exhaustion>=2)s=Math.floor(s/2);if(c.conditions.includes('Grappled')||c.conditions.includes('Restrained'))return 0;return s;}
 const skillBonus=(c,s)=>{const [n,a]=s;return M(c,a)+(c.skills[n]?PB(c.level)*c.skills[n]:0);};
-const saveBonus=(c,a)=>M(c,a)+(c.saves.includes(a)?PB(c.level):0);
+const saveBonus=(c,a)=>M(c,a)+(c.saves.includes(a)?PB(c.level):0)+brewSum(c,'save');
 const uRank=c=>Math.max(0,...c.disciplines.map(d=>+d.rank||0));
 const rCap=c=>POOLCAP[uRank(c)];
 const dCap=c=>c.godshard.bound?POOLCAP[+c.godshard.rank||1]:0;
@@ -202,6 +214,28 @@ function techCard(c,t,dr,dab,known,di){const cost=t.ult?'1/LR':effCost(t.r,t.ran
  <dl class="parts">${[['Cost',t.ult?'Once per long rest (Ultimate)':cost===0?'Free':cost+' Resolve'],...techParts(t.cost)].map(p=>`<div><dt>${esc(p[0])}</dt><dd>${esc(p[1])}</dd></div>`).join('')}</dl><p>${esc(t.text)}</p>
  ${LK(c)?(known?'<p class="note">Learned</p>':''):(()=>{const D=DISC.find(x=>x.techniques.includes(t)),d=c.disciplines[di];const ok=known?!(t.rank<(+d.rank||1)):canKnow(D,d,t);return `<label class="chk"><input type="checkbox" data-know="${di}" data-t="${esc(t.name)}" ${known?'checked':''} ${ok?'':'disabled'}> Learned${ok?'':` <small>(${known?'needed for your current rank':t.rank>(+d.rank||1)?'rank not attained':'Ultimate is learned last'})</small>`}</label>`})()}</details>`;}
 
+// Opened pieces stay open when the sheet is drawn again.
+const brewOpen=new Set();document.addEventListener('toggle',e=>{const id=e.target.dataset?.hbd;if(id&&e.target.isConnected)brewOpen[e.target.open?'add':'delete'](id);},true);
+const brewD=b=>`data-hbd="${esc(b.id)}" ${brewOpen.has(b.id)?'open':''}`;
+const BREWTAG='<span class="tt">from your GM</span>';
+const brewText=t=>t?`<p class="btext">${esc(t)}</p>`:'';
+const brewUses=(c,b)=>{const n=brewLeft(c,b);return n==null?'':`<div class="buses"><span>${n} of ${+b.uses} use${+b.uses===1?'':'s'} left${b.recharge==='never'?'':b.recharge==='short'?' · back after a short or long rest':' · back after a long rest'}</span>${b.kind==='item'?`<button data-hbspend="${esc(b.id)}" ${n?'':'disabled'}>Use one</button>`:''}${n<+b.uses?`<button data-hbback="${esc(b.id)}">Undo</button>`:''}</div>`;};
+// An ability: b.kind is unbound (Resolve) or godshard (Divine Reserve).
+function brewAb(c,b){const div=b.kind==='godshard';const g=c.godshard;const d=!div&&b.discipline?c.disciplines.find(x=>x.name===b.discipline):null;const D=d&&discOf(d.name);
+ const abl=div?g.ability:d?d.ability||D?.abilityOptions[0]||'WIS':b.ability||'WIS';const m=M(c,abl);const pb=PB(c.level);const rank=+b.rank||1;const ult=b.tier==='Ultimate';
+ const cost=ult?'U':effCost(b.cost,rank,div?+g.rank||1:+d?.rank||0,c.level,b.tier==='Major');const unit=div?'DR':'R';const dm=/^(\d*d\d+)([+-]\d+)?$/.exec(String(b.damage||'').replace(/\s/g,''));const plus=(+(dm?.[2]||0))+(b.addMod?m:0);
+ const facts=[['Cost',ult?'Once per long rest (Ultimate)':cost===0?'Free':`${cost} ${div?'Divine Reserve':'Resolve'}`],['When',b.action],['Target / range',b.range],['Save',b.save&&`${ABNAME[b.save]||b.save}, DC ${8+pb+m}`]].filter(x=>x[1]);
+ return `<details class="tech known brew" ${brewD(b)}><summary><span class="tn">${esc(b.name)}</span><span class="tt">${b.discipline&&!div?esc(b.discipline)+' · ':''}${['','I','II','III','IV','V'][rank]||''} · from your GM</span><span class="tc ${!ult&&cost===0?'free':''}">${ult?'Ultimate':cost===0?'free':cost+' '+unit}</span>${div&&!g.bound?'':`<button class="use" data-hbuse="${esc(b.id)}" data-cost="${cost}">Use</button>`}</summary>
+ <dl class="parts">${facts.map(p=>`<div><dt>${esc(p[0])}</dt><dd>${esc(p[1])}</dd></div>`).join('')}</dl>
+ ${b.attack||dm?`<p>${b.attack?`${rb(b.name+' attack',pb+m)} to hit `:''}${dm?`<button class="rb" data-dmg="${esc(dm[1])}" data-b="${plus}" data-roll="${esc(b.name)}">${esc(dm[1])}${plus?sg(plus):''}</button> ${esc(b.dtype||'')}`:''}</p>`:''}${brewText(b.text)}${brewUses(c,b)}${div&&!g.bound?'<p class="note">You can use this once you are bonded to a Godshard.</p>':''}</details>`;}
+function brewItem(c,b){const off=brewSt(c,b).off;const f=[b.category,b.rarity,+b.ac&&`AC ${sg(+b.ac)}`,+b.save&&`saves ${sg(+b.save)}`,+b.speed&&`speed ${sg(+b.speed)} ft`,b.value&&`worth ${b.value}`,+b.weight&&`${+b.weight} lb`,b.attune&&'needs attunement'].filter(Boolean);
+ return `<details class="tech brew ${off?'':'known'}" ${brewD(b)}><summary><span class="tn">${esc(b.name)}</span>${BREWTAG}${brewLeft(c,b)==null?'':`<span class="tc">${brewLeft(c,b)}/${+b.uses}</span>`}</summary><p class="note">${esc(f.join(' · '))}</p>${b.die?`<p>${esc(b.die)}${+b.bonus?sg(+b.bonus):''} ${esc(b.dtype||'')}${b.props?' · '+esc(b.props):''}. ${off?'':'It is with your attacks on the Play tab.'}</p>`:''}${brewText(b.text)}${brewUses(c,b)}
+ ${b.die||+b.ac||+b.save||+b.speed?`<label class="chk"><input type="checkbox" data-hbon="${esc(b.id)}" ${off?'':'checked'}> ${b.die?'Carried ready':'Worn or held'} (its numbers count)</label>`:''}</details>`;}
+function brewPal(c,b){const s=brewSt(c,b);const hp=s.hp==null?+b.hp||0:+s.hp;
+ return `<details class="tech known brew" ${brewD(b)}><summary><span class="tn">${esc(b.name)}</span>${BREWTAG}<span class="tc">AC ${esc(b.ac||'–')}</span></summary>${+b.hp?`<div class="buses"><label>Hit points <input type="number" min="0" max="${+b.hp}" inputmode="numeric" data-hbhp="${esc(b.id)}" value="${hp}" aria-label="Hit points of ${esc(b.name)}"> of ${+b.hp}</label></div>`:''}
+ <p>${rb(b.name+' initiative',+b.init||0,`Initiative ${sg(+b.init||0)}`)} ${ABIL.filter(a=>b.scores?.[a]).map(a=>rb(`${b.name} ${ABNAME[a]} check`,mod(b.scores[a]),`${a} ${sg(mod(b.scores[a]))}`)).join(' ')}</p>${brewText(b.text)}${(b.abilities||[]).length?`<p class="note">Limited: ${esc(b.abilities.map(a=>a.name+(a.max?` (${a.max} per long rest)`:'')).join(', '))}</p>`:''}</details>`;}
+const brewCard=(title,list)=>list.length?`<section class="card"><h2>${title}</h2><div class="techs">${list.join('')}</div></section>`:'';
+
 function tabTech(c){const pb=PB(c.level);
  const used=c.disciplines.map(d=>d.name);
  return `${c.disciplines.length?'':`<section class="card fresh"><h2>No discipline yet</h2><p>Every sailor starts with three disciplines, each with all four Initiate techniques. Pick them in the editor.</p><button class="primary" data-editchar="3">Choose my disciplines</button></section>`}<section class="card intro"><h2>Unbound disciplines ${qh('RANK')}</h2><p>Every mortal grows through the twelve Unbound disciplines. Add each discipline you have begun, set the rank you have attained, and tick the techniques you have learned. Costs already include your earned efficiency (page 27): Rank I techniques become free once you attain Adept in that discipline, Rank II at Expert, and Rank III–IV costs drop by 1 at level 13 and again at 17.</p>
@@ -218,7 +252,7 @@ function tabTech(c){const pb=PB(c.level);
   ${[1,2,3,4,5].map(r=>{const ts=D.techniques.filter(t=>t.rank===r);const locked=r>rank;
    return `<div class="rank ${locked?'locked':''}"><h3>${['','I','II','III','IV','V'][r]} · ${URANK[r]} <small>level ${ULVL[r]}+${locked?' · not yet attained':''}</small></h3>
    <div class="techs">${ts.map(t=>techCard(c,t,rank,dab,d.known.includes(t.name),di)).join('')}</div></div>`}).join('')}
-  </section>`}).join('')}`;}
+  </section>`}).join('')}${brewCard('Techniques from your GM',brews(c,'unbound').map(b=>brewAb(c,b)))}`;}
 
 function tabGod(c){const g=c.godshard;const pb=PB(c.level);const da=M(c,g.ability);
  return `<section class="card intro"><h2>Godshard</h2><p>Godshards are rare, optional discoveries. Binding takes one uninterrupted hour of quiet contact and your consent, and spends a session learning choice. Your GM gives you the techniques you earn: record them here exactly as written on your handout.</p>
@@ -241,7 +275,7 @@ function tabGod(c){const g=c.godshard;const pb=PB(c.level);const da=M(c,g.abilit
  <p>Natural signature: ${rb('Signature strike',pb+da)} to hit, <button class="rb" data-dmg="1d8" data-b="${da}" data-roll="Signature strike damage">1d8${sg(da)}</button> damage, in normal attack slots. Once on your turn while a learned form is active, add the signature bonus for your mastery.</p>
  <table class="stack"><thead><tr><th>Tier</th><th>Signature bonus</th><th>Focused</th><th>Sweep</th><th>Cone / cap</th><th>Base DR</th></tr></thead><tbody>
  ${TIERS.map((t,i)=>`<tr class="${i+1>(g.rank||1)?'dim':''}"><td>${t[0]}</td><td>${t[1]==='—'?'—':`<button class="rb" data-dmg="${t[1]}" data-b="0" data-roll="Signature bonus ${t[0]}">${t[1]}</button>`}</td><td><button class="rb" data-dmg="${t[2]}" data-b="${da}" data-roll="Focused ${t[0]}">${t[2]}${sg(da)}</button></td><td><button class="rb" data-dmg="${t[3]}" data-b="${da}" data-roll="Sweep ${t[0]}">${t[3]}${sg(da)}</button></td><td>${t[4]}</td><td>${effCost(t[5],i+1,+g.rank||1,c.level,false)}</td></tr>`).join('')}</tbody></table>
- <p class="note">Special Attack is a full action with any learned form, at a tier no higher than the active form's rank or your mastery. Sweep: failed save takes listed damage, success half.</p></section>`:''}`;}
+ <p class="note">Special Attack is a full action with any learned form, at a tier no higher than the active form's rank or your mastery. Sweep: failed save takes listed damage, success half.</p></section>`:''}${brewCard('Divine techniques from your GM',brews(c,'godshard').map(b=>brewAb(c,b)))}`;}
 
 function tabGear(c){const co=c.coins;const total=(+co.star||0)*1000+(+co.crown||0)*100+(+co.sail||0)*10+(+co.shell||0);
  const cap=15*c.abilities.STR*((people(c).carry||(c.giftChoice==='Powerful Build'?2:1)));
@@ -254,8 +288,9 @@ function tabGear(c){const co=c.coins;const total=(+co.star||0)*1000+(+co.crown||
  ${c.gear.map((g,i)=>`<tr><td><input data-k="gear.${i}.item" id="f-g${i}i" value="${esc(g.item)}" aria-label="Item"></td><td><div class="stepper"><button data-step="gear.${i}.qty" data-d="-1" aria-label="Less">−</button><input type="number" data-k="gear.${i}.qty" id="f-g${i}q" value="${esc(g.qty)}" aria-label="Quantity"><button data-step="gear.${i}.qty" data-d="1" aria-label="More">+</button></div></td><td><input data-k="gear.${i}.uses" id="f-g${i}u" value="${esc(g.uses)}" aria-label="Uses"></td><td><input data-k="gear.${i}.loc" id="f-g${i}l" value="${esc(g.loc)}" aria-label="Location"></td><td><button class="x" data-del="gear" data-i="${i}" aria-label="Remove">×</button></td></tr>`).join('')}</tbody></table>
  <button class="add" data-act="addgear">Add an item</button>
  <p class="note">A healer kit holds ten uses. Count ammunition per shot. At most one special combat equipment property per turn.</p></section>
+ ${brewCard('Items from your GM',brews(c,'item').map(b=>brewItem(c,b)))}
  ${catalogCard()}`;}
-function gearWeight(c){let w=0;const f=n=>CATALOG.find(x=>x[1]===n);c.gear.forEach(g=>{const x=f(g.item);if(x)w+=(+x[3]||0)*(+g.qty||0);});c.weapons.forEach(x=>{const W=WEAPONS.find(w=>w[0]===x.name);if(W)w+=+W[6]||0;});const A=ARMOR[c.armor];if(A)w+=+A[5]||0;if(c.shield)w+=6;return Math.round(w*10)/10;}
+function gearWeight(c){let w=0;const f=n=>CATALOG.find(x=>x[1]===n);c.gear.forEach(g=>{const x=f(g.item);if(x)w+=(+x[3]||0)*(+g.qty||0);});c.weapons.forEach(x=>{const W=WEAPONS.find(w=>w[0]===x.name);if(W)w+=+W[6]||0;});const A=ARMOR[c.armor];if(A)w+=+A[5]||0;if(c.shield)w+=6;brews(c,'item').forEach(b=>w+=+b.weight||0);return Math.round(w*10)/10;}
 const CATS=()=>['Weapons','Armor and shields',...new Set(CATALOG.map(x=>x[0]))];
 function catalogRows(){const r=[];
  WEAPONS.filter(w=>w[0]!=='Unarmed').forEach(w=>r.push({cat:'Weapons',n:w[0],cost:w[5],wt:w[6],note:`${w[1]==='1d1'?'1':w[1]} ${w[2]} · ${w[4]} · ${w[7]}`,kind:'w'}));
@@ -272,7 +307,7 @@ function catalogCard(){const rows=catalogRows();window._cat=rows;
 function tabPlay(c){const pb=PB(c.level);
  const welcome=c._fresh?`<section class="card fresh"><button class="x" data-unfresh aria-label="Dismiss">×</button><h2>${esc(c.name)} is ready to sail</h2><p>This is your character from now on. Keep this page open at the table instead of a paper sheet:</p>
   <ul class="plain"><li><b>Play</b> (this tab) has everything you reach for in a fight: attacks, techniques, saves, skills and conditions. Tap any boxed number to roll it.</li><li><b>Hit points and Resolve</b> sit at the top of every tab. Type an amount and tap Damage or Heal; tap Use on a technique to spend its Resolve.</li><li><b>After each session</b>, tap “What did I learn?” below. When the GM announces a level, tap “Level up”.</li><li>Everything saves automatically on this device. Use <b>Back up / share</b> now and then to keep a copy or move to another device.</li></ul></section>`:'';
- const att=c.weapons.map(w=>{const ab=w.ability==='DEX'?'DEX':w.ability==='STR'?'STR':(M(c,'DEX')>M(c,'STR')?'DEX':'STR');const hit=pb+M(c,ab)+(+w.bonus||0);const dm=Math.max(0,M(c,ab))+(+w.bonus||0);const un=w.die==='0'||!/d/.test(w.die);
+ const att=[...c.weapons,...brewWeapons(c)].map(w=>{const ab=w.ability==='DEX'?'DEX':w.ability==='STR'?'STR':(M(c,'DEX')>M(c,'STR')?'DEX':'STR');const hit=pb+M(c,ab)+(+w.bonus||0);const dm=Math.max(0,M(c,ab))+(+w.bonus||0);const un=w.die==='0'||!/d/.test(w.die);
   return `<div class="pa"><b>${esc(w.name)}</b><span>${rb(w.name+' attack',hit)}</span><span>${un?`<button class="rb" data-roll="${esc(w.name)} damage" data-b="0" data-flat="${1+M(c,'STR')}">${1+M(c,'STR')}</button>`:`<button class="rb" data-dmg="${esc(w.die)}" data-b="${dm}" data-roll="${esc(w.name)} damage">${esc(w.die)}${dm?sg(dm):''}</button>${vers(c,w,dm)}`}</span><small>${esc(w.type)}${w.props?' · '+esc(w.props):''}</small></div>`}).join('')||'<p class="note">No weapons yet. Add them on the Sheet tab or from the Gear catalog.</p>';
  const techs=c.disciplines.map((d,di)=>{const D=discOf(d.name);if(!D)return'';const rank=+d.rank||1;const dab=d.ability||D.abilityOptions[0];const kn=D.techniques.filter(t=>d.known.includes(t.name));
   return `<div class="pdisc"><h3>${emblem(D.name,'emb sm')} ${esc(D.name)} <small>save DC ${8+pb+M(c,dab)} · check ${sg(pb+M(c,dab))}</small></h3><div class="techs">${kn.map(t=>techCard(c,t,rank,dab,true,di)).join('')||'<p class="note">No techniques marked learned yet.</p>'}</div></div>`}).join('')||'<p class="note">No discipline yet.</p><button class="primary" data-editchar="3">Choose my disciplines</button>';
@@ -282,7 +317,8 @@ function tabPlay(c){const pb=PB(c.level);
  <section class="card"><h2>Saves ${qh('SAVE')}</h2><div class="psaves">${ABIL.map(a=>`<div><span class="lbl">${a}${c.saves.includes(a)?' ●':''}</span>${rb(ABNAME[a]+' save',saveBonus(c,a))}</div>`).join('')}</div>
   <h2 class="mt">Conditions</h2><div class="conds">${CONDITIONS.map(([n,t])=>`<button class="cond ${c.conditions.includes(n)?'on':''}" data-cond="${n}" title="${esc(t)}">${n}</button>`).join('')}</div>
   ${c.conditions.length?`<ul class="condlist">${c.conditions.map(n=>`<li><b>${n}</b> ${esc((CONDITIONS.find(x=>x[0]===n)||[])[1])}</li>`).join('')}</ul>`:''}</section></div>
- <section class="card"><h2>Techniques <small>Resolve ${c.resolve}/${rCap(c)} ${qh('R')}</small></h2>${techs}${gt}</section>
+ <section class="card"><h2>Techniques <small>Resolve ${c.resolve}/${rCap(c)} ${qh('R')}</small></h2>${techs}${gt}${brews(c,'unbound').length+brews(c,'godshard').length?`<div class="pdisc"><h3>From your GM</h3><div class="techs">${[...brews(c,'unbound'),...brews(c,'godshard')].map(b=>brewAb(c,b)).join('')}</div></div>`:''}</section>
+ ${brewCard('Special items',brews(c,'item').map(b=>brewItem(c,b)))}${brewCard('Companions and allies',brews(c,'companion').map(b=>brewPal(c,b)))}
  <section class="card"><h2>Skills <small>passive Perception ${10+skillBonus(c,SKILLS.find(s=>s[0]==='Perception'))}</small></h2><div class="pskills">${SKILLS.map(sk=>`<div class="${c.skills[sk[0]]?'tr':''}"><span>${esc(sk[0])}<small>${sk[1]}</small></span>${rb(sk[0],skillBonus(c,sk))}</div>`).join('')}</div></section>
  <section class="card"><h2>Session</h2><div class="row2"><button class="primary" data-learnwiz>What did I learn this session?</button>${c.level<20?`<button data-levelup>Level up to ${c.level+1}</button>`:''}</div>
  ${fld('Session notes',area('notes',c.notes,'Names, clues, debts, what happened tonight',4))}</section>`;}
@@ -389,12 +425,23 @@ document.addEventListener('change',e=>{if(bchange(e))return;const t=e.target;con
  if(t._dirty){t._dirty=0;render();return;}
  if(t.id==='picker'){if(!db.chars.some(x=>x.id===t.value))return;db.cur=t.value;db.view='sheet';save();render();return;}
  if(!c)return;
+ if(t.dataset.hbon){brewSet(c,t.dataset.hbon,{off:!t.checked});save();render();return;}
+ if(t.dataset.hbhp){const b=brews(c).find(x=>x.id===t.dataset.hbhp);if(b){brewSet(c,b.id,{hp:Math.max(0,Math.min(+b.hp||0,Math.floor(+t.value||0)))});save();render();}return;}
  if(t.dataset.k==='_addw'&&t.value){const w=WEAPONS.find(w=>w[0]===t.value);c.weapons.push({name:w[0],die:w[1],type:w[2],ability:w[3],props:w[4],bonus:0});save();render();}
  if(t.dataset.k==='_addd'&&t.value){const D=discOf(t.value);c.disciplines.push({name:D.name,ability:D.abilityOptions[0],rank:1,known:c.disciplines.length?[]:D.techniques.filter(t=>t.rank===1).map(t=>t.name)});if(!c.resolve&&rCap(c))c.resolve=rCap(c);save();render();}
  if(t.dataset.save){const a=t.dataset.save;c.saves=t.checked?[...new Set([...c.saves,a])]:c.saves.filter(x=>x!==a);save();render();}
  if(t.dataset.know!=null){const d=c.disciplines[+t.dataset.know];d.known=t.checked?[...new Set([...d.known,t.dataset.t])]:d.known.filter(x=>x!==t.dataset.t);save();render();}
  if(t.dataset.upg){const u=t.dataset.upg;c.ship.upgrades=t.checked?[...new Set([...c.ship.upgrades,u])]:c.ship.upgrades.filter(x=>x!==u);save();}
 });
+// Spend the pool for a technique. Each returns true when it was used and the sheet should be saved.
+function useUnbound(c,nm,cost){if(cost==='U'){if(c.flags.ultU){push(nm,'—','Unbound Ultimate already used this long rest');return false;}c.flags.ultU=true;push(nm,'Ultimate','used; resets on a long rest');return true;}
+ const k=+cost;if(c.resolve<k){push(nm,'—',`needs ${k} Resolve, you have ${c.resolve} (no overdraft)`);return false;}c.resolve-=k;c.rUndo=(c.rUndo||0)+k;push(nm,k?`−${k} R`:'free',`Resolve now ${c.resolve}`);return true;}
+// `then` runs once it is certain, which with Overchannel is after the question.
+function useDivine(c,nm,cost,kind,then=()=>{}){if(c.burnout){push('Divine technique','—','Burnout: no divine use until a long rest');return false;}if(c.conditions.includes('Silenced')){push('Divine technique','—','Silenced: divine abilities are suppressed');return false;}
+ if(cost==='U'){if(c.flags.ultD){push(nm,'—','Divine Ultimate already used this long rest');return false;}c.flags.ultD=true;then();push(nm,'Ultimate','used; resets on a long rest');return true;}
+ const k=+cost;if(c.reserve>=k){c.reserve-=k;c.dUndo=(c.dUndo||0)+k;then();push(nm,k?`−${k} DR`:'free',`Reserve now ${c.reserve}`);return true;}
+ if(kind==='Major'){push(nm,'—',`needs ${k} Reserve; Major techniques cannot Overchannel`);return false;}
+ ask(`Not enough Reserve (${c.reserve} of ${k}). Overchannel? You spend the rest and gain 1 Strain${c.strain>=1?', plus 1 Exhaustion':''}${c.strain>=2?', and Burnout':''}.`,()=>{c.reserve=0;c.strain=Math.min(3,c.strain+1);if(c.strain>=2)c.exhaustion=Math.min(6,c.exhaustion+1);if(c.strain>=3)c.burnout=true;then();push(nm,'Overchannel',`Strain ${c.strain}${c.strain>=2?', +1 Exhaustion':''}${c.burnout?', Burnout':''}`);save();render();});return false;}
 function amount(){const v=+($('#hpamt')?.value||0);return Math.max(0,Math.floor(v));}
 document.addEventListener('keydown',e=>{const t=e.target;if(e.key==='Enter'&&t.dataset.pickother){const c=C();const v=t.value.trim();if(c&&v){c[t.dataset.pickother]=[...split(c[t.dataset.pickother]),v].join('; ');save();render();}}});
 document.addEventListener('click',e=>{if(e.target.closest('#bar'))return;
@@ -404,7 +451,7 @@ document.addEventListener('click',e=>{if(e.target.closest('#bar'))return;
  if(d.act==='new'){db.draft=db.draft||newDraft();db.view='build';save();render();scrollTo(0,0);return;}
  if(d.act==='blank'){const n=blank();n.setup=true;db.chars.push(n);db.cur=n.id;db.tab='sheet';save();render();return;}
  if(d.mode){db.mode=d.mode;save();render();return;}
- if(b.closest('.tech summary')&&!d.use&&!d.gu)return;
+ if(b.closest('.tech summary')&&!d.use&&!d.gu&&!d.hbuse)return;
  if(d.roll!=null&&!d.dmg&&d.flat==null){d20(d.roll,+d.b);return;}
  if(d.dmg){dmg(d.roll,d.dmg,+d.b);return;}
  if(d.flat!=null){push(d.roll,+d.flat,'unarmed: 1 + STR');return;}
@@ -438,15 +485,14 @@ document.addEventListener('click',e=>{if(e.target.closest('#bar'))return;
    if(d.skill){c.skills[d.skill]=((c.skills[d.skill]||0)+1)%3;break;}
    if(d.cond){c.conditions=c.conditions.includes(d.cond)?c.conditions.filter(x=>x!==d.cond):[...c.conditions,d.cond];break;}
    if(d.step){const v=+getPath(c,d.step)||0;setPath(c,d.step,Math.max(0,v+ +d.d));break;}
-   if((d.use!=null||d.gu!=null)&&(c.hp<=0||c.conditions.some(x=>INCAP.includes(x)))){e.preventDefault();push(d.t||'Technique','—',c.hp<=0?'you are at 0 HP':'you are '+c.conditions.find(x=>INCAP.includes(x)).toLowerCase()+' and can’t act');return;}
-   if(d.use!=null){e.preventDefault();if(d.cost==='U'){if(c.flags.ultU){push(d.t,'—','Unbound Ultimate already used this long rest');return;}c.flags.ultU=true;push(d.t,'Ultimate','used; resets on a long rest');}
-     else{const k=+d.cost;if(c.resolve<k){push(d.t,'—',`needs ${k} Resolve, you have ${c.resolve} (no overdraft)`);return;}c.resolve-=k;c.rUndo=(c.rUndo||0)+k;push(d.t,k?`−${k} R`:'free',`Resolve now ${c.resolve}`);}break;}
-   if(d.gu!=null){e.preventDefault();if(c.burnout){push('Divine technique','—','Burnout: no divine use until a long rest');return;}if(c.conditions.includes('Silenced')){push('Divine technique','—','Silenced: divine abilities are suppressed');return;}
-     const t=c.godshard.techs[+d.gu];const nm=t.name||'Divine technique';
-     if(d.cost==='U'){if(c.flags.ultD){push(nm,'—','Divine Ultimate already used this long rest');return;}c.flags.ultD=true;push(nm,'Ultimate','used; resets on a long rest');break;}
-     const k=+d.cost;if(c.reserve>=k){c.reserve-=k;c.dUndo=(c.dUndo||0)+k;push(nm,k?`−${k} DR`:'free',`Reserve now ${c.reserve}`);break;}
-     if(t.kind==='Major'){push(nm,'—',`needs ${k} Reserve; Major techniques cannot Overchannel`);return;}
-     ask(`Not enough Reserve (${c.reserve} of ${k}). Overchannel? You spend the rest and gain 1 Strain${c.strain>=1?', plus 1 Exhaustion':''}${c.strain>=2?', and Burnout':''}.`,()=>{c.reserve=0;c.strain=Math.min(3,c.strain+1);if(c.strain>=2)c.exhaustion=Math.min(6,c.exhaustion+1);if(c.strain>=3)c.burnout=true;push(nm,'Overchannel',`Strain ${c.strain}${c.strain>=2?', +1 Exhaustion':''}${c.burnout?', Burnout':''}`);save();render();});return;}
+   if((d.use!=null||d.gu!=null||d.hbuse!=null)&&(c.hp<=0||c.conditions.some(x=>INCAP.includes(x)))){e.preventDefault();push(d.t||'Technique','—',c.hp<=0?'you are at 0 HP':'you are '+c.conditions.find(x=>INCAP.includes(x)).toLowerCase()+' and can’t act');return;}
+   if(d.use!=null){e.preventDefault();if(!useUnbound(c,d.t,d.cost))return;break;}
+   if(d.gu!=null){e.preventDefault();const t=c.godshard.techs[+d.gu];if(!useDivine(c,t.name||'Divine technique',d.cost,t.kind))return;break;}
+   if(d.hbuse!=null){e.preventDefault();const t=brews(c).find(x=>x.id===d.hbuse);if(!t)return;const left=brewLeft(c,t);if(left===0){push(t.name,'—','no uses left'+(t.recharge==='never'?'':' until you rest'));return;}
+     const spend=()=>{if(left!=null)brewSet(c,t.id,{used:(+brewSt(c,t).used||0)+1});};
+     if(t.kind==='godshard'){if(!c.godshard.bound||!useDivine(c,t.name,d.cost,t.tier,spend))return;}else if(!useUnbound(c,t.name,d.cost))return;else spend();break;}
+   if(d.hbspend){const t=brews(c).find(x=>x.id===d.hbspend);if(!t||!brewLeft(c,t))return;brewSet(c,t.id,{used:(+brewSt(c,t).used||0)+1});push(t.name,'used',`${brewLeft(c,t)} of ${+t.uses} left`);break;}
+   if(d.hbback){const t=brews(c).find(x=>x.id===d.hbback);if(!t)return;brewSet(c,t.id,{used:Math.max(0,(+brewSt(c,t).used||0)-1)});break;}
    return;}
  save();render();});
 
@@ -458,10 +504,10 @@ function openRest(kind){const c=C();const dl=$('#dlg');const con=M(c,'CON');
   <label class="chk"><input type="checkbox" id="srpool" ${c.flags.sr?'disabled':''}> Restore 2 Resolve${c.godshard.bound?' and 2 Reserve':''} ${c.flags.sr?'(already used this long rest)':'(once per long rest)'}</label>
   <div class="row"><button value="no">Cancel</button><button value="yes" class="primary">Finish rest</button></div></form>`;
   dl.querySelector('#hd1').onclick=()=>{if(c.hdSpent>=c.level){dl.querySelector('#hdres').textContent='No Hit Dice left.';return;}const r=1+Math.floor(Math.random()*10);const h=Math.max(0,r+con);c.hdSpent++;c.hp=Math.min(hpMax(c),c.hp+h);dl.querySelector('#hdres').textContent=`Rolled ${r}${sg(con)}: healed ${h}. HP ${c.hp}/${hpMax(c)}. ${c.level-c.hdSpent} Hit Dice left.`;push('Hit Die',h,`d10 ${r} ${sg(con)}`);save();};
-  dl.onclose=()=>{if(dl.returnValue==='yes'&&dl.querySelector('#srpool').checked&&!c.flags.sr){c.rUndo=0;c.dUndo=0;c.resolve=Math.min(rCap(c),c.resolve+2);c.reserve=Math.min(dCap(c),c.reserve+2);c.flags.sr=true;}save();render();};}
+  dl.onclose=()=>{if(dl.returnValue==='yes'&&dl.querySelector('#srpool').checked&&!c.flags.sr){c.rUndo=0;c.dUndo=0;c.resolve=Math.min(rCap(c),c.resolve+2);c.reserve=Math.min(dCap(c),c.reserve+2);c.flags.sr=true;}if(dl.returnValue==='yes')brewRest(c,false);save();render();};}
  else{dl.innerHTML=`<form method="dialog"><h2>Long rest</h2><p>Eight hours, at most once per 24 hours. You regain all HP, up to ${Math.max(1,Math.floor(c.level/2))} spent Hit Dice, full Resolve${c.godshard.bound?' and Reserve':''}, and reset Strain, Burnout and once-per-long-rest uses.</p>
   <label class="chk"><input type="checkbox" id="fed" checked> Fed and watered (remove one Exhaustion)</label><div class="row"><button value="no">Cancel</button><button value="yes" class="primary">Take long rest</button></div></form>`;
-  dl.onclose=()=>{if(dl.returnValue!=='yes')return;if(dl.querySelector('#fed').checked&&c.exhaustion>0)c.exhaustion--;c.hp=hpMax(c);c.temp=0;c.hdSpent=Math.max(0,c.hdSpent-Math.max(1,Math.floor(c.level/2)));c.resolve=rCap(c);c.reserve=dCap(c);c.rUndo=0;c.dUndo=0;c.strain=0;c.burnout=false;c.flags={sr:false,ultU:false,ultD:false};c.giftUsed=false;c.death={s:0,f:0};c.learning.forEach(l=>l.done=true);push('Long rest','✓','HP, pools and once-per-rest uses restored');save();render();};}
+  dl.onclose=()=>{if(dl.returnValue!=='yes')return;if(dl.querySelector('#fed').checked&&c.exhaustion>0)c.exhaustion--;c.hp=hpMax(c);c.temp=0;c.hdSpent=Math.max(0,c.hdSpent-Math.max(1,Math.floor(c.level/2)));c.resolve=rCap(c);c.reserve=dCap(c);c.rUndo=0;c.dUndo=0;c.strain=0;c.burnout=false;c.flags={sr:false,ultU:false,ultD:false};c.giftUsed=false;brewRest(c,true);c.death={s:0,f:0};c.learning.forEach(l=>l.done=true);push('Long rest','✓','HP, pools and once-per-rest uses restored');save();render();};}
  dl.showModal();}
 
 // top bar actions

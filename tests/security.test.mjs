@@ -451,3 +451,40 @@ test('tabletop: players see only the board on the table and move only their own 
   denied(await U.p1.sb.storage.from('library').createSignedUrl(`${gdoc}/img/m1.jpg`, 60));
   execFileSync('psql', [process.env.SB_DB || 'postgresql://postgres:postgres@127.0.0.1:54322/postgres', '-qc', `delete from public.library_docs where doc = '${gdoc}'`]);
 });
+
+test('homebrew: GM only until given, copied to the sheet without GM notes, and edits follow', async () => {
+  const cid = `hb-${run}`, sheet = async () => ok(await U.p1.sb.from('characters').select('data').eq('id', cid).single()).data;
+  ok(await U.p1.sb.from('characters').insert({ owner: U.p1.id, id: cid, name: 'Hollis', data: { id: cid, name: 'Hollis', level: 3, people: 'Human' } }));
+  ok(await U.p1.sb.rpc('select_character', { p_campaign: A, p_char: cid }));
+  const add = row => U.gmA.sb.from('homebrew').insert({ campaign_id: A, ...row }).select().single();
+  const it = ok(await add({ kind: 'item', name: 'Tide Ring', data: { ac: 1, text: 'Cold to the touch.', secret: 'Cursed.' } }));
+  const foe = ok(await U.gmA.sb.from('monsters').insert({ campaign_id: A, name: 'The spy', data: { public_name: 'Old friend', ac: 12, hp: 9, text: 'Bite', secret: 'Works for the enemy' } }).select().single());
+  denied(await add({ kind: 'pet', name: 'x' })); denied(await add({ kind: 'item', name: ' ' }));
+  denied(await U.p1.sb.from('homebrew').insert({ campaign_id: A, kind: 'item', name: 'Mine' }));
+  denied(await U.gmB.sb.from('homebrew').insert({ campaign_id: A, kind: 'item', name: 'Mine' }));
+  for (const n of ['p1', 'p3', 'gmB']) assert.equal(ok(await U[n].sb.from('homebrew').select('id').eq('campaign_id', A)).length, 0);
+  // only this campaign's DM hands it out, and only to this campaign's characters
+  for (const n of ['p1', 'gmB']) denied(await U[n].sb.rpc('homebrew_give', { p_id: it.id, p_users: [U.p1.id] }));
+  denied(await U.anon.sb.rpc('homebrew_give', { p_id: it.id, p_users: [U.p1.id] }));
+  denied(await U.p1.sb.rpc('homebrew_copy', { p_id: it.id, p_campaign: A, p_kind: 'item', p_name: 'x', p_data: {} }));
+  assert.equal(ok(await U.gmA.sb.rpc('homebrew_give', { p_id: it.id, p_users: [U.p1.id, U.p3.id] })), 1);
+  assert.equal(ok(await U.gmA.sb.rpc('homebrew_give', { p_id: foe.id, p_users: [U.p1.id] })), 1);
+  ok(await U.gmA.sb.rpc('homebrew_give', { p_id: it.id, p_users: [U.p1.id] })); // again: still one copy
+  let d = await sheet();
+  assert.deepEqual(d.homebrew.map(b => [b.kind, b.name, b.ac]), [['item', 'Tide Ring', 1], ['companion', 'Old friend', 12]]);
+  assert.doesNotMatch(JSON.stringify(d), /Cursed|enemy|The spy/); assert.equal(d.name, 'Hollis');
+  // the player's own part stays when the DM edits
+  ok(await U.p1.sb.from('characters').update({ data: { ...d, hbState: { [it.id]: { off: true } } } }).eq('id', cid));
+  ok(await U.gmA.sb.from('homebrew').update({ name: 'Storm Ring', data: { ac: 2, secret: 'Still cursed' } }).eq('id', it.id));
+  ok(await U.gmA.sb.from('monsters').update({ data: { ...foe.data, hp: 20 } }).eq('id', foe.id));
+  d = await sheet(); assert.deepEqual(d.homebrew.map(b => [b.name, b.ac, b.hp]), [['Storm Ring', 2, undefined], ['Old friend', 12, 20]]);
+  assert.equal(d.hbState[it.id].off, true); assert.doesNotMatch(JSON.stringify(d), /ursed/);
+  // the activity line that names it is for DMs only
+  assert.equal(ok(await U.p1.sb.from('campaign_activity').select('id').eq('campaign_id', A).eq('kind', 'homebrew')).length, 0);
+  assert.ok(ok(await U.gmA.sb.from('campaign_activity').select('id').eq('campaign_id', A).eq('kind', 'homebrew')).length);
+  // taken back; and a damaged sheet does not stop the DM
+  ok(await U.gmA.sb.rpc('homebrew_give', { p_id: it.id, p_users: [] }));
+  assert.deepEqual((await sheet()).homebrew.map(b => b.name), ['Old friend']);
+  ok(await U.p1.sb.from('characters').update({ data: { ...await sheet(), homebrew: 'oops' } }).eq('id', cid));
+  ok(await U.gmA.sb.rpc('homebrew_give', { p_id: it.id, p_users: [U.p1.id] })); assert.equal((await sheet()).homebrew.length, 1);
+});

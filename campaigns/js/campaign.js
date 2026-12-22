@@ -14,7 +14,7 @@ const NAV_PLAYER = [
 ];
 const NAV_GM = [
   ['Command deck', [['home', '🧭', 'Overview'], ['table', '⚓', 'Run the game'], ['party', '👥', 'Party overview'], ['adventure', '🗺', 'Adventure guide'], ['encounters', '⚔️', 'Encounters'], ['screen', '🖥', 'GM screen ↗']]],
-  ['The world', [['quests', '📜', 'Quests'], ['codex', '🏝', 'NPCs, factions & places'], ['notes', '🔒', 'GM notes'], ['journal', '📓', 'Campaign journal'], ['handouts', '🖼', 'Handouts & maps']]],
+  ['The world', [['quests', '📜', 'Quests'], ['codex', '🏝', 'NPCs, factions & places'], ['homebrew', '🧪', 'Homebrew'], ['notes', '🔒', 'GM notes'], ['journal', '📓', 'Campaign journal'], ['handouts', '🖼', 'Handouts & maps']]],
   ['Sessions', [['sessions', '📅', 'Sessions & recaps']]],
   ['At the table', [['dice', '🎲', 'Dice roller'], ['chat', '💬', 'Campaign chat'], ['messages', '✉️', 'Private messages']]],
   ['Manage', [['crew', '🗝', 'Crew & invitations'], ['settings', '⚙️', 'Campaign settings']]],
@@ -112,7 +112,7 @@ export async function open(cid, parts, view) {
   if (screen) removeDock(); else mountDock(page);
   const m = view;
   if (!full) m.innerHTML = '<div class="loading">Loading…</div>';
-  const gmOnly = ['live', 'screen', 'adventure', 'encounters', 'codex', 'notes', 'sessions', 'crew', 'settings'];
+  const gmOnly = ['live', 'screen', 'adventure', 'encounters', 'codex', 'homebrew', 'notes', 'sessions', 'crew', 'settings'];
   if (gmOnly.includes(page) && !isGM()) { m.innerHTML = '<div class="empty">That page is for the Dungeon Master.</div>'; return; }
   const sub = parts.slice(1);
   switch (page) {
@@ -126,6 +126,7 @@ export async function open(cid, parts, view) {
     case 'party': return (await import('./party.js')).partyPage(m, sub[0]);
     case 'quests': return (await import('./records.js')).codexPage(m, 'quest', sub[0]);
     case 'codex': return (await import('./records.js')).codexPage(m, sub[0] || 'npc', sub[1]);
+    case 'homebrew': return (await import('./homebrew.js')).homebrewPage(m, sub[0]);
     case 'notes': return (await import('./records.js')).notesPage(m, sub[0]);
     case 'journal': return (await import('./records.js')).journalPage(m, sub[0]);
     case 'handouts': return (await import('./records.js')).handoutsPage(m, sub[0]);
@@ -323,7 +324,7 @@ async function settingsPage(m) {
     } catch (x) { fail(x); }
   };
   act($('#exp'), async () => {
-    const data = await q(sb.rpc('export_campaign', { p_campaign: c.id }));
+    const [data, homebrew] = await Promise.all([q(sb.rpc('export_campaign', { p_campaign: c.id })), q(sb.from('homebrew').select('*').eq('campaign_id', c.id))]); data.homebrew = homebrew;
     const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify(data, null, 1)], { type: 'application/json' }));
     a.download = c.name.replace(/[^\w]+/g, '-') + '-' + new Date().toISOString().slice(0, 10) + '.json'; a.click();
   });

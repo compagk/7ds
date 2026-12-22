@@ -1,6 +1,6 @@
 // Dice roller: every roll is made by the server (roll_dice) and stored where it can't be edited.
 import { sb, S, $, $$, esc, q, toast, fail, act, ago, timeOnly, on, isGM, nameOf, sg } from './core.js';
-import { ABIL, ABNAME, SKILLS, M, PB, saveBonus, skillBonus, weaponAttack, initBonus, GODSHARD_RANKS, UNBOUND_RANKS } from './rules.js';
+import { ABIL, ABNAME, SKILLS, M, PB, saveBonus, skillBonus, weaponAttack, initBonus, GODSHARD_RANKS, UNBOUND_RANKS, brewWeapons } from './rules.js';
 
 const VIS = { public: ['Public', 'Everyone in the campaign'], private: ['Private', 'Only you'], gm: ['GM only', 'You and the Dungeon Master'], whisper: ['Whisper', 'You and the people you pick'] };
 
@@ -37,7 +37,7 @@ export function quickRolls(c) {
   return `<details class="x" open><summary>Ability checks</summary><div class="pill-list">${ABIL.map(a => b(ABNAME[a] + ' check', e(M(c, a)))).join('')}${b('Initiative', e(initBonus(c)))}</div></details>
    <details class="x"><summary>Saving throws</summary><div class="pill-list">${ABIL.map(a => b(ABNAME[a] + ' save', e(saveBonus(c, a)))).join('')}${b('Death save', '1d20')}</div></details>
    <details class="x"><summary>Skills</summary><div class="pill-list">${SKILLS.map(s => b(s[0], e(skillBonus(c, s)))).join('')}</div></details>
-   <details class="x" open><summary>Attacks and damage</summary><div class="pill-list">${(c.weapons || []).map(w => { const a = weaponAttack(c, w); return b(w.name + ' attack', e(a.hit)) + (a.die ? b(w.name + ' damage', a.die + (a.bonus ? sg(a.bonus) : '')) : ''); }).join('') || '<span class="note">No weapons on the sheet.</span>'}</div></details>
+   <details class="x" open><summary>Attacks and damage</summary><div class="pill-list">${[...(c.weapons || []), ...brewWeapons(c)].map(w => { const a = weaponAttack(c, w); return b(w.name + ' attack', e(a.hit)) + (a.die ? b(w.name + ' damage', a.die + (a.bonus ? sg(a.bonus) : '')) : ''); }).join('') || '<span class="note">No weapons on the sheet.</span>'}</div></details>
    ${discs.length ? `<details class="x"><summary>Unbound disciplines</summary><div class="pill-list">${discs.map(d => { const ab = /^(STR|DEX|CON|INT|WIS|CHA)$/.test(d.ability) ? d.ability : 'WIS'; const n = M(c, ab) + PB(c.level);
       return b(`${d.name} (${UNBOUND_RANKS[+d.rank || 1] || ''}) technique`, e(n)); }).join('')}</div><p class="note">Discipline ability modifier plus proficiency bonus. Use the custom box for technique damage dice.</p></details>` : ''}
    ${c.godshard?.bound ? `<details class="x"><summary>Godshard</summary><div class="pill-list">${b(`${c.godshard.relic || 'Godshard'} (${GODSHARD_RANKS[+c.godshard.rank || 1]}) power`, e(M(c, c.godshard.ability || 'WIS') + PB(c.level)))}</div></details>` : ''}`;
