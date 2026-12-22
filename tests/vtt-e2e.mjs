@@ -151,7 +151,11 @@ await step('a player moves their own token and the others see it move', async ()
   const before = await tokPos(nico, 'Mara');
   const t = await mara.locator('.vtok[aria-label="Mara"]').boundingBox(); const b = await mara.locator('#vboard').boundingBox();
   await mara.mouse.move(t.x + t.width / 2, t.y + t.height / 2); await mara.mouse.down();
-  await mara.mouse.move(b.x + b.width * .4, b.y + b.height * .4, { steps: 8 }); await mara.mouse.up();
+  await mara.mouse.move(b.x + b.width * .413, b.y + b.height * .4, { steps: 8 });
+  // While it is still held, the token sits in the middle of a square (the board is 20 squares across).
+  const mid = await tokPos(mara, 'Mara'), off = Math.abs((mid.x * 20) % 1 - 0.5);
+  if (off > 0.06) throw new Error('a dragged token should hop from square to square, but sits at ' + (mid.x * 20).toFixed(2) + ' squares');
+  await mara.mouse.move(b.x + b.width * .4, b.y + b.height * .4, { steps: 2 }); await mara.mouse.up();
   await nico.waitForFunction(([x0]) => { const e = document.querySelector('.vtok[aria-label="Mara"]'); const v = document.querySelector('#vboard').getBoundingClientRect(); const r = e.getBoundingClientRect(); return Math.abs((r.left + r.width / 2 - v.left) / v.width - x0) > 0.1; }, [before.x], { timeout: 8000 });
   await gm.waitForTimeout(800); const g = await tokPos(gm, 'Mara'); if (Math.abs(g.x - 0.4) > 0.05) throw new Error('DM did not see the move: ' + JSON.stringify(g));
 });
