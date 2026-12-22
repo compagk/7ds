@@ -167,7 +167,7 @@ function wireNode(m, n, go = id => { location.hash = route('adventure', id); }, 
   });
   if (n.kind !== 'scene') return;
   act($('#adddec', m), async () => { const v = $('#decision', m).value.trim(); if (!v) return; const p = cache.prog.get(n.id) || {}; await setProgress(n, { decisions: [...(p.decisions || []), { text: v, at: new Date().toISOString() }], status: !p.status || p.status === 'open' ? 'in_progress' : p.status }); rerender(); });
-  let t; const autosave = () => { clearTimeout(t); $('#psave').textContent = 'Saving…'; t = setTimeout(async () => { try { await setProgress(n, { outcome: $('#outcome', m).value, discoveries: $('#disc', m).value }); $('#psave').textContent = 'Saved'; } catch (x) { $('#psave').textContent = x.message; } }, 700); };
+  let t; const autosave = () => { clearTimeout(t); $('#psave', m).textContent = 'Saving…'; t = setTimeout(async () => { try { await setProgress(n, { outcome: $('#outcome', m).value, discoveries: $('#disc', m).value }); $('#psave', m).textContent = 'Saved'; } catch (x) { $('#psave', m).textContent = x.message; } }, 700); };
   $('#outcome', m).oninput = autosave; $('#disc', m).oninput = autosave;
   act($('#tojournal', m), async () => {
     const body = $('#disc', m).value.trim(); if (!body) { toast('Write the discoveries first.', { err: true }); return; }
