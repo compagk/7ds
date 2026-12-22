@@ -1121,7 +1121,7 @@ async function uploadModels(files, name) {
     }
   } finally { removeEventListener('beforeunload', stay); my.uploading = null; }
   if (many) my.uploadSkips = skips; else if (skips.length) fail(new Error(skips[0].why));
-  if (added) toast(added === 1 ? 'Model added.' : `${added} models added.`);
+  if (added) { toast(added === 1 ? 'Model added.' : `${added} models added.`); const f = foldState(); f['sec:models'] = 1; localStorage.setItem(FOLD_KEY, JSON.stringify(f)); }
   if (many && skips.length) toast(`${skips.length} not uploaded. See the list in the 3D tab.`, { err: true });
   if (st === my) { await reload().catch(fail); if (current() === 'models') panel('models'); }
 }
@@ -1138,6 +1138,8 @@ async function naturalSize(m) {
     return sq >= 0.3 && sq <= 60 ? Math.round(sq * 10) / 10 : 4;
   } catch (x) { console.warn('Could not size the model:', x?.message); return 4; }
 }
+// The 3D tab's two long lists fold away like "Add 3D models"; each remembers whether it was left open.
+const secOpen = (key, dflt) => { const s = foldState(); return key in s ? !!s[key] : dflt; };
 function modelsPanel(el) {
   const name = id => st.models.find(x => x.id === id)?.name || 'Model';
   const sel = st.props.find(p => p.id === st.selProp);
@@ -1149,12 +1151,12 @@ function modelsPanel(el) {
       <button class="primary small" style="width:100%" ${up ? 'disabled' : ''}>${up ? esc(up) : '⬆ Upload'}</button>
       <p class="note" style="margin:6px 0 0">Make or download models in tools like Blender and export them as .glb. Players can load a model only while it is on the table and not hidden.</p></form></details>
     ${st.uploadSkips?.length ? `<div class="card" id="mskips" style="padding:10px"><b>Not uploaded (${st.uploadSkips.length})</b><ul style="margin:6px 0;padding-left:18px">${st.uploadSkips.map(x => `<li><b>${esc(x.name)}</b>: ${esc(x.why)}</li>`).join('')}</ul><button class="small" id="mskipsx">OK</button></div>` : ''}
-    <h4 style="margin:10px 0 4px">Your models <span class="note">${st.models.length || ''}</span></h4>
+    <details class="vfold vsec" data-fold="sec:models" ${secOpen('sec:models', false) ? 'open' : ''}><summary>🧊 Your models <span class="note">${st.models.length || ''}</span></summary><div class="vsec-in">
     ${st.models.length > 8 ? '<input type="search" id="mfind" placeholder="Find a model…" aria-label="Find a model">' : ''}
     ${folderList('models', [...st.models].sort((a, b) => a.name.localeCompare(b.name)), x => modelFolder(x.name), x => `<li data-name="${esc(x.name.toLowerCase())}"><span class="main">${esc(x.name.replace(/^.{1,40}? - (?=.)/, ''))} <span class="note">${(x.bytes / 1048576).toFixed(1)} MB</span></span>${st.board ? `<button class="small" data-place="${x.id}" title="Put it on this board as scenery">➕ Place</button>` : ''}<button class="small" data-mren="${x.id}" aria-label="Rename ${esc(x.name)}" title="Rename. Name it &quot;Folder - Name&quot; to put it in a folder.">✏️</button><button class="small danger" data-mdel="${x.id}" aria-label="Delete ${esc(x.name)}">🗑</button></li>`, { empty: 'No models yet.', sort: true })}
-    <p class="note" style="margin:4px 0">A model named "Building - Tavern" goes in the folder Building. Use ✏️ to rename or move one.</p>
-    ${st.board ? `<h4 style="margin:10px 0 4px">Scenery on this board</h4>
-    ${folderList('props', st.props, p => modelFolder(name(p.model_id)), p => `<li class="${p.id === st.selProp ? 'sel' : ''}"><a href="#" class="main" data-psel="${p.id}">${p.locked ? '🔒 ' : ''}${esc(name(p.model_id))}</a>${p.hidden ? '<span class="tag gm">hidden</span>' : ''}</li>`, { empty: 'Nothing placed yet.', sort: true, open: p => p.id === st.selProp })}
+    <p class="note" style="margin:4px 0">A model named "Building - Tavern" goes in the folder Building. Use ✏️ to rename or move one.</p></div></details>
+    ${st.board ? `<details class="vfold vsec" data-fold="sec:props" data-small="1" ${secOpen('sec:props', true) || sel ? 'open' : ''}><summary>🏝 Scenery on this board <span class="note">${st.props.length || ''}</span></summary><div class="vsec-in">
+    ${folderList('props', st.props, p => modelFolder(name(p.model_id)), p => `<li class="${p.id === st.selProp ? 'sel' : ''}"><a href="#" class="main" data-psel="${p.id}">${p.locked ? '🔒 ' : ''}${esc(name(p.model_id))}</a>${p.hidden ? '<span class="tag gm">hidden</span>' : ''}</li>`, { empty: 'Nothing placed yet.', sort: true, open: p => p.id === st.selProp })}</div></details>
     ${sel ? `<div class="card" style="padding:10px"><b>${sel.locked ? '🔒 ' : ''}${esc(name(sel.model_id))}</b>
       <label class="check"><input type="checkbox" id="plock" ${sel.locked ? 'checked' : ''}> 🔒 Locked (can't be moved, turned, resized or removed)</label>
       <label class="fld"><span>Size (squares across)</span><input type="number" id="psize" min="0.1" max="200" step="0.5" value="${sel.size}" ${sel.locked ? 'disabled' : ''}></label>
