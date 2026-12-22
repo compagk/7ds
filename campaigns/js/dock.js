@@ -110,8 +110,8 @@ function drawList(body) {
   const dm = st.threads.map(t => `<button type="button" class="cdock-item" data-dock="open:dm:${t.id}"><span>${esc(t.label)}</span>${badge(S.unread.dms?.[t.id])}</button>`).join('');
   body.innerHTML = `<h4>Channels</h4>${ch}<h4>Private</h4>${dm || '<p class="note">No private conversations yet.</p>'}<button type="button" class="small primary" data-dock="new">✉️ New private message</button>
     <label class="check cdock-sound"><input type="checkbox" id="cdocksound" ${soundOn() ? 'checked' : ''}> 🔔 Play a sound for new messages</label>
-    ${alertsPossible() ? `<label class="check cdock-sound"><input type="checkbox" id="cdockalert" ${alertsOn() ? 'checked' : ''}> 🖥 Alert me when I'm in another app</label>`
-      : needsHomeScreen() && vapid() ? '<p class="note cdock-sound">📱 For alerts on iPhone: tap Share, then <b>Add to Home Screen</b>, open the site from there and turn alerts on.</p>' : ''}`;
+    ${alertsPossible() ? `<label class="check cdock-sound"><input type="checkbox" id="cdockalert" ${alertsOn() ? 'checked' : ''}> 🖥 Alert me when I'm in another app</label>` : ''}
+    ${alertsHelp()}`;
   $('#cdocksound', body).onchange = e => { localStorage.setItem(SOUND, e.target.checked ? 'on' : 'off'); if (e.target.checked) chime(); };
   const al = $('#cdockalert', body); if (al) al.onchange = async e => { e.target.checked = await setAlerts(e.target.checked); };
 }
@@ -182,6 +182,16 @@ const VAPID_PUBLIC = 'BPXGvtF82txH_7RqJtXr2H4vjG39L9RpLb8WlbeY3oDmfiGeakAD_m-mWh
 const vapid = () => window.SEVENDS_CONFIG?.vapid ?? VAPID_PUBLIC;
 const PUSHED = '7ds-push-on';
 export const pushPossible = () => !!vapid() && 'serviceWorker' in navigator && 'PushManager' in window;
+// Setup steps shown under the alert switch, for this kind of device first.
+const isIOS = () => /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+export function alertsHelp() {
+  const ios = '<li><b>iPhone or iPad:</b> open the site in Safari, tap Share (the square with an arrow), then <b>Add to Home Screen</b>. Open the site from that new icon, then tick the box and tap Allow.</li>';
+  const other = '<li><b>Android phone or computer:</b> tick the box, then tap or click <b>Allow</b> when the browser asks.</li>';
+  const here = isIOS() ? (navigator.standalone ? '<li><b>On this iPhone:</b> you opened the site from the Home Screen, so just tick the box and tap Allow.</li>' : ios) : other;
+  return `<details class="cdock-help"${needsHomeScreen() && vapid() ? ' open' : ''}><summary>How to get alerts on this device</summary><ul>${here}${isIOS() ? other : ios}
+    <li>Each device is set up on its own. On a phone set to vibrate, alerts buzz like any app's. The dice feed never sends alerts.</li>
+    <li>Said no by mistake? Allow notifications for this site in the browser's settings (on a computer, the icon left of the address), then tick the box again.</li></ul></details>`;
+}
 export const needsHomeScreen = () => /iPhone|iPad|iPod/.test(navigator.userAgent) && !navigator.standalone && !('PushManager' in window);
 const pushOn = () => localStorage.getItem(PUSHED) === 'on';
 const keyBytes = k => Uint8Array.from(atob(k.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));

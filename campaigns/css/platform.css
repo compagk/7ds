@@ -481,3 +481,7 @@ body.vtt-app .vtt{height:100vh}
 .cpick-up{align-self:flex-start;position:relative}
 @media (max-width:600px){.compose .line .btn.icon{min-width:36px;padding-left:6px;padding-right:6px}}
 .cpick [hidden]{display:none!important}
+/* Alert setup steps under the alert switch */
+.cdock-help{font-size:13px;margin:2px 10px 8px;color:var(--mute)}
+.cdock-help summary{cursor:pointer;color:var(--ink,inherit);font-weight:600}
+.cdock-help ul{margin:6px 0 0;padding-left:18px;display:grid;gap:4px}

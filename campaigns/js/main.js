@@ -1,6 +1,6 @@
 // Boot, sign-in, routing, dashboard, joining, profile.
 import { sb, S, $, $$, esc, q, toast, fail, dialog, closeDialog, act, ago, when, artUrl, uploadArt, clearHandlers, connectRealtime, ART, avatar } from './core.js';
-import { alertsOn, setAlerts, pushOff } from './dock.js';
+import { alertsOn, setAlerts, pushOff, alertsHelp } from './dock.js';
 
 const PENDING = '7ds-pending-invite';
 const back = () => location.origin + location.pathname;
@@ -271,7 +271,7 @@ async function profilePage(m) {
    </section></div>
    <div><section class="card"><h2>Preferences</h2>
     <label class="fld"><span>Theme</span><select id="theme"><option value="">Match my device</option><option value="light">Parchment (light)</option><option value="dark">Deep sea (dark)</option></select></label>
-    <label class="check"><input type="checkbox" id="notif" ${alertsOn() ? 'checked' : ''}> 🖥 Alert me about new chat and private messages when I'm in another app (also in the Chats list)</label>
+    <label class="check"><input type="checkbox" id="notif" ${alertsOn() ? 'checked' : ''}> 🖥 Alert me about new chat and private messages when I'm in another app (also in the Chats list)</label>${alertsHelp()}
    </section>
    <section class="card"><h2>Leave the harbor</h2><p>Signing out keeps everything saved to your account.</p><button id="out">Sign out</button></section>
    ${admin ? `<section class="card"><h2>Platform administration</h2><p>You are a platform administrator.</p><a class="btn" href="#/admin">Open administration</a></section>` : ''}</div></div>`;
