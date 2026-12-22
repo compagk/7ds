@@ -1,0 +1,96 @@
+// Browser check of play at the table: players' turn bar, the turn marker, files kept on the device,
+// the Overview's table button and the phone layout. Needs the local stack and web server only.
+//   SB_KEY=<local key> NODE_PATH=$(npm root -g) node play-e2e.mjs
+import { createRequire } from 'node:module';
+import fs from 'node:fs';
+import assert from 'node:assert/strict';
+import { createClient } from '@supabase/supabase-js';
+const { chromium } = createRequire(import.meta.url)('playwright');
+const BASE = process.env.BASE || 'http://127.0.0.1:8080', SHOTS = process.env.SHOTS || '/tmp/shots';
+const CFG = { url: process.env.SB_URL || 'http://127.0.0.1:54321', key: process.env.SB_KEY };
+fs.mkdirSync(SHOTS, { recursive: true });
+const run = Date.now().toString(36), errors = [], PASS = 'correct-horse-9';
+const ok = r => { if (r.error) throw r.error; return r.data; };
+const step = async (label, fn) => { process.stdout.write(label + ' … '); try { await fn(); console.log('ok'); } catch (e) { console.log('FAILED\n' + errors.join('\n')); for (const [i, p] of pages.entries()) await p.screenshot({ path: `${SHOTS}/play-fail-${i}.png` }).catch(() => {}); await browser.close(); throw e; } };
+const account = async name => { const sb = createClient(CFG.url, CFG.key, { auth: { persistSession: false } }), email = `${name.toLowerCase()}-${run}@example.com`; const r = ok(await sb.auth.signUp({ email, password: PASS, options: { data: { display_name: name } } })); return { sb, email, id: r.user.id }; };
+
+const gm = await account('Keeper'), mara = await account('Mara'), tobin = await account('Tobin');
+const cid = ok(await gm.sb.rpc('create_campaign', { p_name: 'Play test', p_description: '', p_settings: { starting_level: 3, max_level: 20, allow_import: true, godshards: true } }));
+const inv = ok(await gm.sb.from('campaign_invites').insert({ campaign_id: cid, label: '' }).select().single());
+for (const p of [mara, tobin]) ok(await p.sb.rpc('join_campaign', { p_code: inv.code }));
+const map = `${cid}/gm/map-${run}.jpg`;
+ok(await gm.sb.storage.from('files').upload(map, new Blob([fs.readFileSync(new URL('../assets/art/map.jpg', import.meta.url))], { type: 'image/jpeg' }), { contentType: 'image/jpeg' }));
+const board = ok(await gm.sb.from('vtt_boards').insert({ name: 'Harbor', campaign_id: cid, map_path: map, grid: 20, fog: false, reveals: [] }).select().single());
+const enc = ok(await gm.sb.from('encounters').insert({ campaign_id: cid, name: 'Dock fight', status: 'prepared' }).select().single());
+const fighter = (name, initiative, more = {}) => ({ encounter_id: enc.id, campaign_id: cid, name, kind: 'monster', init_bonus: 0, hp: 10, hp_max: 10, ac: 12, initiative, hidden: false, ...more });
+const cs = ok(await gm.sb.from('combatants').insert([fighter('Mara', 15, { kind: 'pc', member_user: mara.id }), fighter('Thug', 12), fighter('Tobin', 8, { kind: 'pc', member_user: tobin.id }), fighter('Lurker', 20, { hidden: true })]).select());
+
+const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] }), pages = [];
+async function open(who, opts = {}) {
+  const c = await browser.newContext({ viewport: { width: 1360, height: 860 }, ...opts }); await c.addInitScript(cfg => { window.SEVENDS_CONFIG = cfg; }, CFG);
+  const p = await c.newPage(); pages.push(p);
+  p.on('pageerror', e => errors.push(`[${who.email}] ${e.message}`));
+  p.downloads = []; p.on('request', r => { if (/\/object\/sign\/files\/.*token=/.test(r.url())) p.downloads.push(r.url()); });
+  await p.goto(BASE + '/campaigns/'); await p.fill('#authform input[name=email]', who.email); await p.fill('#authform input[name=password]', PASS); await p.click('#authform button[type=submit]'); await p.waitForSelector('.ctile');
+  return p;
+}
+const go = (p, page) => p.goto(`${BASE}/campaigns/#/c/${cid}/${page}`);
+const bar = (p, text) => p.waitForFunction(t => { const b = document.querySelector('#vturn'); return b && !b.hidden && b.offsetParent && b.textContent.includes(t); }, text, { timeout: 8000 });
+const M = await open(mara), G = await open(gm), T = await open(tobin, { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+
+await step('the Overview has no table button until a board is on the table', async () => {
+  await go(M, 'home'); await M.waitForSelector('.banner h1'); assert.equal(await M.locator('#gotable').count(), 0);
+  ok(await gm.sb.from('vtt_state').upsert({ campaign_id: cid, board_id: board.id }));
+  await M.reload(); await M.click('#gotable'); await M.waitForSelector('#vmap');
+});
+await step('no turn bar without a fight', async () => { await M.waitForTimeout(500); assert.equal(await M.locator('#vturn').isVisible(), false); });
+await step('the bar appears when the fight starts and tells Mara it is their turn', async () => {
+  await go(T, 'table'); await T.waitForSelector('#vmap');
+  await go(G, 'encounters/' + enc.id); await G.click('#start');
+  await bar(M, 'Your turn!'); await bar(M, 'Next: Thug'); await bar(T, "Mara's turn"); await M.waitForSelector('.toast:has-text("Your turn!")');
+  await T.screenshot({ path: `${SHOTS}/play-phone.png` });
+});
+await step('the bar opens to the full order without foes\' hit points', async () => {
+  await M.click('.turnbar-b'); await M.waitForSelector('.turnbar-l li.cur:has-text("Mara")'); await M.screenshot({ path: `${SHOTS}/play-bar.png` });
+  assert.match(await M.textContent('.turnbar-l li:has-text("Thug")'), /Unhurt/); assert.equal(await M.locator('.turnbar-l li:has-text("Lurker")').count(), 0);
+});
+await step('Next turn moves the bar', async () => { await G.click('#next'); await bar(M, "Thug's turn"); await bar(T, 'Next: you'); });
+await step('a revealed foe with a higher initiative does not take the turn', async () => {
+  await G.locator('li.hidden-c:has-text("Lurker") [data-hide]').click(); await G.waitForSelector('li.cur:has-text("Thug")');
+  await M.waitForSelector('.turnbar-l li:has-text("Lurker")'); await bar(M, "Thug's turn");
+  assert.equal(ok(await gm.sb.from('encounters').select('turn').eq('id', enc.id).single()).turn, 2);
+});
+await step('Next turn pressed elsewhere is followed by the open tracker', async () => {
+  ok(await gm.sb.from('encounters').update({ turn: 3 }).eq('id', enc.id)); await G.waitForSelector('li.cur:has-text("Tobin")'); await bar(T, 'Your turn!');
+});
+await step('removing whoever is acting at the end starts the next round', async () => {
+  await G.locator('li.cur [data-rm]').click(); await G.click('#dlg button[value=yes]'); await bar(M, 'Round 2'); await bar(M, "Lurker's turn");
+});
+await step('the bar goes away when the fight ends', async () => { await G.click('#end'); await G.click('#dlg button[value=yes]'); await M.waitForFunction(() => document.querySelector('#vturn').hidden); });
+await step('the map comes from this device on the next visit, and a sign-out removes it', async () => {
+  assert.equal(M.downloads.length, 1); await M.reload(); await M.waitForFunction(() => document.querySelector('#vmap')?.naturalWidth > 0);
+  assert.equal(M.downloads.length, 1); assert.match(await M.getAttribute('#vmap', 'src'), /^blob:/);
+  const kept = () => M.evaluate(async () => (await caches.keys()).filter(k => k.startsWith('7ds-files-')).length);
+  assert.equal(await kept(), 1); await M.goto(BASE + '/campaigns/#/profile'); await M.click('#out'); await M.waitForSelector('#authform'); await M.waitForTimeout(500); assert.equal(await kept(), 0);
+});
+await step('a kept file is not shown once the server refuses it', async () => {
+  await T.reload(); await T.waitForFunction(() => document.querySelector('#vmap')?.naturalWidth > 0);
+  ok(await gm.sb.storage.from('files').remove([map])); await T.reload(); await T.waitForSelector('#vtitle:has-text("Harbor")'); await T.waitForTimeout(800);
+  assert.equal(await T.locator('img#vmap').count(), 0);
+});
+await step('dice options fold away and whisper boxes show only for whispers', async () => {
+  await go(G, 'table'); await G.waitForSelector('#droll'); assert.equal(await G.locator('#dvis').isVisible(), false);
+  await G.click('.dopts summary'); assert.equal(await G.locator('#dwho').isVisible(), false);
+  await G.selectOption('#dvis', 'whisper'); assert.equal(await G.locator('#dwho').isVisible(), true); assert.equal(await G.textContent('#dvisnow'), 'Whisper');
+});
+await step('a live update does not swallow a click or forget a chosen file in the DM\'s panel', async () => {
+  await G.click('[data-tab=tokens]'); await G.waitForSelector('#tparty');
+  const b = await G.locator('#tparty').boundingBox(); await G.mouse.move(b.x + 20, b.y + 10); await G.mouse.down();
+  ok(await gm.sb.from('vtt_boards').update({ name: 'Harbor by night' }).eq('id', board.id)); await G.waitForSelector('#vtitle:has-text("Harbor by night")'); await G.waitForTimeout(500);
+  await G.mouse.up(); await G.waitForSelector('[data-t]:has-text("Mara")');
+  await G.click('[data-tab=models]'); await G.waitForSelector('#mup'); await G.setInputFiles('#mup input[type=file]', { name: 'Pier.glb', mimeType: '', buffer: Buffer.from('x') });
+  ok(await gm.sb.from('vtt_boards').update({ name: 'Harbor' }).eq('id', board.id)); await G.waitForFunction(() => /^Harbor$/.test(document.querySelector('#vtitle').textContent.trim())); await G.waitForTimeout(600);
+  assert.equal(await G.$eval('#mup input[type=file]', i => i.files.length), 1);
+});
+await step('the folded chat button is small on phones', async () => { const b = await T.locator('.cwin-list').boundingBox(); assert.ok(b.width < 120, 'width ' + b.width); });
+assert.deepEqual(errors, []); await browser.close(); console.log('all ok');

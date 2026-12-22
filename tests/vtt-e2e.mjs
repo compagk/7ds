@@ -194,7 +194,7 @@ await step('a roll shows 3D dice for the roller and the rest of the table', asyn
   await shot(mara, 'vtt-17-dice3d'); await shot(gm, 'vtt-18-gm-dice3d');
   await mara.waitForSelector('canvas.dice3d', { state: 'hidden', timeout: 8000 });
   // turned off, no dice
-  await mara.uncheck('#d3d'); await mara.fill('#dexpr', '1d4'); await mara.click('#droll'); await mara.waitForTimeout(1200);
+  await mara.evaluate(() => { document.querySelector('.dopts').open = true; }); await mara.uncheck('#d3d'); await mara.fill('#dexpr', '1d4'); await mara.click('#droll'); await mara.waitForTimeout(1200);
   if (await mara.locator('canvas.dice3d.show').count()) throw new Error('3D dice showed while turned off');
   await mara.check('#d3d');
   // The dice column lists the table's recent rolls, live.

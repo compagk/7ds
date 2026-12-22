@@ -438,7 +438,7 @@ body.vtt-app .vtt{height:100vh}
   .cdock-row{right:0;left:0;bottom:var(--kb,0px);max-width:none;flex-direction:column-reverse;align-items:stretch;gap:0}
   .cwin{width:100%!important;height:78vh;height:78dvh;max-height:calc(var(--vvh,100dvh) - 8px);border-radius:14px 14px 0 0;padding-bottom:env(safe-area-inset-bottom)}
   .cwin.min:not(.cwin-list){display:none}
-  .cwin-list.min{position:fixed;right:10px;bottom:10px;width:auto;min-width:0;height:auto;border-radius:999px;border:2px solid var(--gold);box-shadow:0 6px 20px #0006}
+  .cwin-list.min{position:fixed;right:10px;bottom:10px;width:auto!important;min-width:0;height:auto;border-radius:999px;border:2px solid var(--gold);box-shadow:0 6px 20px #0006}
   .cwin-list.min .cwin-head{border:0}
   .cwin-list.min .cwin-name{display:none}
   .cwin-list:not(.min)~.cwin{display:none}
@@ -509,3 +509,18 @@ body.vtt-app .vtt{height:100vh}
 .cpg-mark{margin:0;font-size:11px;color:var(--mute);text-align:right}
 .jumpnow{position:sticky;bottom:6px;align-self:center;margin-top:6px;z-index:3;border-radius:999px;padding:6px 14px;font-size:13px;background:var(--sea);color:#fff;border:0;box-shadow:0 4px 14px rgba(0,0,0,.3);cursor:pointer}
 .jumpnow[hidden]{display:none}
+
+/* Anything marked hidden stays hidden, whatever its class says about layout. */
+[hidden]{display:none!important}
+.dopts{margin-top:8px}
+#dvisnow{color:var(--brass);font-weight:700}
+
+/* Players' turn order above the map */
+.turnbar{border-bottom:1px solid var(--line);background:var(--paper2)}
+.turnbar.mine{background:var(--brassbg);box-shadow:inset 4px 0 0 var(--gold)}
+.turnbar-b{display:flex;align-items:center;gap:10px;width:100%;min-height:40px;padding:4px 12px;border:0;border-radius:0;background:none;text-align:left}
+.turnbar-b b{flex:0 1 auto;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.turnbar-r,.turnbar-b .note{flex:none;white-space:nowrap}
+.turnbar-b .note{flex:0 1 auto;overflow:hidden;text-overflow:ellipsis}
+.turnbar-x{margin-left:auto}
+.turnbar-l{max-height:40vh;overflow:auto;padding:4px 10px 10px}

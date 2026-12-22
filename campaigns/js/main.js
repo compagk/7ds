@@ -1,5 +1,5 @@
 // Boot, sign-in, routing, dashboard, joining, profile.
-import { sb, S, $, $$, esc, q, toast, fail, dialog, closeDialog, act, ago, when, artUrl, uploadArt, clearHandlers, connectRealtime, ART, avatar } from './core.js';
+import { sb, S, $, $$, esc, q, toast, fail, dialog, closeDialog, act, ago, when, artUrl, uploadArt, clearHandlers, connectRealtime, ART, avatar, dropKeptFiles } from './core.js';
 import { alertsOn, setAlerts, pushOff, alertsHelp } from './dock.js';
 
 const PENDING = '7ds-pending-invite';
@@ -13,6 +13,7 @@ sb.auth.onAuthStateChange((ev, ses) => {
     const changed = (u?.id || null) !== (S.user?.id || null);
     if (changed) import('./library.js').then(m => m.resetLibraryCache?.()).catch(() => {});
     S.user = u;
+    if (!u) dropKeptFiles().catch(() => {}); // signed out: no private files stay on this device
     if (ev === 'PASSWORD_RECOVERY') { newPasswordDialog(); }
     if (changed || !booted) {
       booted = true;

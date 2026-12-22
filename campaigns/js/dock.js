@@ -338,7 +338,7 @@ function unlock() {
   const a = player(); a.muted = true;
   a.play().then(() => { a.pause(); a.currentTime = 0; a.muted = false; unlocked = true; }).catch(() => { a.muted = false; });
 }
-function chime() {
+export function chime() {
   try { const a = player(); a.muted = false; a.currentTime = 0; a.play().then(() => { unlocked = true; }).catch(() => {}); } catch { /* no sound available */ }
 }
 addEventListener('pointerdown', unlock, { capture: true });

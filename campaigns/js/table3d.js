@@ -207,7 +207,7 @@ export async function open3d(wrap, ctx) {
         if (t.model_id) placeModel(t.model_id, across * 0.9, see).then(m => { if (m && tokObjs.get(t.id) === o) { o.add(m); const h = new T.Box3().setFromObject(m).getSize(new T.Vector3()).y; tag.position.y = h + across * 0.4; redraw(); } else if (!m && tokObjs.get(t.id) === o) { o.add(standee(t, across, see)); tag.position.y = across * 1.45; redraw(); } });
         else { o.add(standee(t, across, see)); tag.position.y = across * 1.45; }
       }
-      const [x, z] = toWorld(t.x, t.y); o.position.set(x, standY(x, z, Math.max(0.6, t.size * cellW) * 0.35), z);
+      const [x, z] = toWorld(t.x, t.y); o.position.x = x; o.position.z = z; // (its height is set below, once scenery is in place)
       o.visible = t.x >= crop.x - 1e-6 && t.x <= crop.x + crop.w + 1e-6 && t.y >= crop.y - 1e-6 && t.y <= crop.y + crop.h + 1e-6;
     }
     for (const [id, o] of tokObjs) if (!seen.has(id)) { tokensG.remove(o); tokObjs.delete(id); }
@@ -235,7 +235,7 @@ export async function open3d(wrap, ctx) {
       const pad = o.children.find(c => c.userData.pad); if (pad) pad.material.opacity = sel === p.id ? 0.45 : 0;
     }
     for (const [id, o] of propObjs) if (!seenP.has(id)) { propsG.remove(o); propObjs.delete(id); }
-    // Scenery moved above, so set token heights again now that it is in place.
+    // Scenery is in place now, so set how high each token stands.
     for (const t of toks) { const o = tokObjs.get(t.id); if (o) o.position.y = standY(o.position.x, o.position.z, Math.max(0.6, t.size * cellW) * 0.35); }
     redraw();
   }
@@ -255,9 +255,28 @@ export async function open3d(wrap, ctx) {
     }
     return 0;
   }
+  // Looking down through a detailed model is slow, and most tokens stand still, so each spot's height
+  // is remembered until any solid scenery is added, removed, moved, turned, resized or lifted.
+  // Scenery that isn't under the spot at all is skipped.
+  const heights = new Map(); let solidKey = '', solids = [];
+  function solidsNow() {
+    const bodies = solidBodies(), key = bodies.map(b => { const o = b.parent; return [b.uuid, o.position.x, o.position.y, o.position.z, o.rotation.y].join(); }).join('|');
+    if (key !== solidKey) {
+      solidKey = key; heights.clear(); propsG.updateMatrixWorld(true);
+      solids = bodies.map(body => ({ body, box: new T.Box3().setFromObject(body) }));
+    }
+    return solids;
+  }
   function standY(x, z, r) {
-    const bodies = solidBodies(); if (!bodies.length) return 0;
-    propsG.updateMatrixWorld(true);
+    const all = solidsNow(); if (!all.length) return 0;
+    const bodies = all.filter(({ box: b }) => x + r >= b.min.x && x - r <= b.max.x && z + r >= b.min.z && z - r <= b.max.z).map(s => s.body);
+    if (!bodies.length) return 0;
+    const spot = x.toFixed(3) + ',' + z.toFixed(3) + ',' + r.toFixed(3);
+    if (heights.has(spot)) return heights.get(spot);
+    if (heights.size > 4000) heights.clear();
+    const y = lookDown(x, z, r, bodies); heights.set(spot, y); return y;
+  }
+  function lookDown(x, z, r, bodies) {
     const ys = [topAt(x, z, bodies)];
     for (let i = 0; i < 8; i++) ys.push(topAt(x + Math.cos(i * Math.PI / 4) * r, z + Math.sin(i * Math.PI / 4) * r, bodies));
     ys.sort((a, b) => a - b); return ys[4];
