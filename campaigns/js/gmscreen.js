@@ -1,16 +1,17 @@
 // The GM screen: a page of cards the DM puts together, made for a second monitor beside the table.
 // Each card shows something from the campaign or the books. Cards are for reading: hit points, turns
 // and scene progress are changed at the table and show here at once. (Notes can be written in.)
-// The layout and how it is saved are in screenwin.js.
+// The layout and how it is saved are in screenwin.js; where cards go on the page is in screengrid.js.
 import { sb, S, $, $$, esc, q, toast, fail, act, dialog, closeDialog, confirmBox, on, route, fmt, clean, uid, sg, keptFile, fileUrl, uploadFile, tell } from './core.js';
 import { screenStore, cardKey, pageAt, addCard, addPage, inScreenWindow } from './screenwin.js';
+import { COLS, arrange, settle, group, placeAt, linkTo, takeOut, resizeTo, swap, nextTo } from './screengrid.js';
 import { loadDocs, loadToc, enhanceBook, dropTitle, QUICK } from './library.js';
 import { sceneView } from './adventure.js';
 import { loadSheets } from './party.js';
 import { fightModel, activePlayers, isDown } from './fightmodel.js';
 import { hpMax, hp, ac, PB, M, passive, saveBonus, skillBonus, weaponAttack, rCap, dCap, ABIL, SKILLS, UNBOUND_RANKS, GODSHARD_RANKS, CONDITION_TEXT } from './rules.js';
 
-const ROW = 38;                 // height of one grid row, gap included (see .gs-grid)
+const ROW = 38, GAP = 8;        // height of one row, and the space between cards that is part of it
 const SIZE = '7ds-screen-text'; // text size, per browser: it depends on the monitor
 const SIZES = [0.85, 1, 1.15, 1.3, 1.5];
 
@@ -31,12 +32,12 @@ export async function screenPage(m) {
       <button class="small primary" data-add aria-expanded="false">➕ Add</button></header>
     <div class="gs-main"><div class="gs-scroll"><div class="gs-grid"></div><p class="gs-empty muted" hidden>This page is empty. Press ➕ Add and pick what you want to see here.</p></div>
       <aside class="gs-drawer" aria-label="Add to the screen" hidden></aside></div></div>`;
-  const size = by => { const i = Math.max(0, Math.min(SIZES.length - 1, (SIZES.indexOf(+localStorage.getItem(SIZE) || 1) + SIZES.length) % SIZES.length + by)); localStorage.setItem(SIZE, SIZES[i]); $('.gs-grid', m).style.setProperty('--gs-text', SIZES[i]); refit(); };
+  const size = by => { const i = Math.max(0, Math.min(SIZES.length - 1, (SIZES.indexOf(+localStorage.getItem(SIZE) || 1) + SIZES.length) % SIZES.length + by)); localStorage.setItem(SIZE, SIZES[i]); $('.gs-grid', m).style.setProperty('--gs-text', SIZES[i]); relayout(); };
   $$('[data-size]', m).forEach(b => b.onclick = () => size(+b.dataset.size)); size(0);
   $('[data-fs]', m).onclick = () => (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen()).catch(fail);
   $('[data-add]', m).onclick = () => drawer($('.gs-drawer', m).hidden);
   dragging($('.gs-grid', m));
-  const ro = new ResizeObserver(() => { if (!m.isConnected) return ro.disconnect(); refit(); }); ro.observe($('.gs-scroll', m));
+  const ro = new ResizeObserver(() => { if (!m.isConnected) return ro.disconnect(); relayout(); }); ro.observe($('.gs-scroll', m));
   // Something was added elsewhere on the site, or changed on another device.
   const again = async () => { if (gs !== my || !m.isConnected || store.busy()) return; const was = JSON.stringify(store.data); await store.load(); if (gs === my && JSON.stringify(store.data) !== was) draw(); };
   on('win:screen', () => again().catch(fail));
@@ -53,17 +54,16 @@ function change(f) {
 }
 
 // ---------------------------------------------------------------- pages and grid
-const cols = () => getComputedStyle($('.gs-grid', gs.m)).gridTemplateColumns.split(' ').length;
-
 function draw() {
   drawPages();
   const grid = $('.gs-grid', gs.m), list = page().cards, keep = new Set(list.map(c => c.id));
   for (const [id, c] of gs.cards) if (!keep.has(id)) { c.end(); c.el.remove(); gs.cards.delete(id); }
-  list.forEach((card, i) => {
+  for (const card of list) {
     let c = gs.cards.get(card.id);
     if (!c) { c = makeCard(card); gs.cards.set(card.id, c); grid.append(c.el); c.load(); }
-    c.card = card; c.el.style.order = i; fit(c);
-  });
+    c.card = card;
+  }
+  layout();
   $('.gs-empty', gs.m).hidden = !!list.length;
   marks();
 }
@@ -91,24 +91,68 @@ function pageDialog(p) {
   });
 }
 
+const room = () => $('.gs-grid', gs.m).clientWidth;
+const stacked = () => room() < 700; // a phone or a narrow window: one card below the other
+const ordinary = () => stacked() ? 3 : Math.min(6, Math.floor(room() / 350)); // cards of ordinary width side by side
+
 // A card without a height of its own is as tall as its content, up to a limit.
-function fit(c) {
-  const k = KINDS[c.card.k], w = Math.min(c.card.w || k.w || 1, cols());
-  let h = c.card.h;
-  if (!h) {
-    const b = $('.gs-body', c.el), in1 = b.firstElementChild;
-    h = Math.max(3, Math.min(k.max || 13, Math.ceil(((in1?.getBoundingClientRect().height || 60) + $('.gs-head', c.el).offsetHeight + 34) / ROW)));
-  }
-  c.el.style.gridColumn = 'span ' + w; c.el.style.gridRow = 'span ' + h;
+function high(card) {
+  if (card.h) return card.h;
+  const { el } = gs.cards.get(card.id), fill = $('.gs-note,.gs-pdf', el);
+  const inside = fill ? (fill.matches('.gs-pdf') ? 440 : 210) : $('.gs-in', el).getBoundingClientRect().height || 60;
+  return Math.max(3, Math.min(KINDS[card.k]?.max || 13, Math.ceil((inside + $('.gs-head', el).offsetHeight + 34) / ROW)));
 }
-function refit() { gs?.cards.forEach(fit); }
+
+// A copy of this page's cards in which every card has a place.
+function placed() {
+  const cards = JSON.parse(JSON.stringify(page().cards)), per = ordinary();
+  for (const c of cards) gs.cards.get(c.id).el.style.width = stacked() ? `calc(100% - ${GAP}px)` : across(c.c || Math.min(per, c.w || 1) * COLS / per); // the height depends on it
+  settle(cards, high, per);
+  return cards;
+}
+const across = c => `calc(${c / COLS * 100}% - ${GAP}px)`;
+// Where everything is on this monitor.
+function spots(cards) {
+  const at = arrange(cards, high);
+  if (stacked()) { let y = 0; for (const [, p] of [...at].sort(([, a], [, b]) => a.y - b.y || a.x - b.x)) { Object.assign(p, { x: 0, c: COLS, y }); y += p.h; } }
+  return at;
+}
+function spot(el, p) { Object.assign(el.style, { left: p.x / COLS * 100 + '%', width: across(p.c), top: p.y * ROW + 'px', height: p.h * ROW - GAP + 'px' }); }
+
+function layout(cards = placed()) {
+  const at = spots(cards); let end = 0;
+  for (const c of cards) {
+    const { el } = gs.cards.get(c.id), p = at.get(c.id), to = c.l && !c.l[2] && cards.find(o => o.id === c.l[0]), b = $('.gs-link', el);
+    spot(el, p); end = Math.max(end, p.y + p.h);
+    b.hidden = !to; if (to) { b.title = `Linked to ${titleOf(to)}. Press to unlink.`; b.setAttribute('aria-label', b.title); }
+  }
+  $('.gs-grid', gs.m).style.height = end * ROW + 'px';
+}
+// After content arrived or the window changed; once for everything that happens at the same time.
+function relayout() {
+  const my = gs; if (!my || my.due) return; my.due = true;
+  queueMicrotask(() => { my.due = false; if (gs === my && !my.held && my.m.isConnected && page().cards.every(c => my.cards.has(c.id))) layout(); });
+}
+
+// Changes to places are worked out here and saved as the new places of the cards they touched, so
+// that a change made on another device in the meantime stays.
+const PLACE = ['x', 'c', 'y', 'h', 'l'];
+const places = cards => cards.map(c => [c.id, Object.fromEntries(PLACE.map(k => [k, c[k]]))]);
+function moved(cards) { const was = new Map(places(page().cards).map(([id, p]) => [id, JSON.stringify(p)])); return places(cards).filter(([id, p]) => JSON.stringify(p) !== was.get(id)); }
+function setPlaces(cards, list) { for (const [id, p] of list) { const c = cards.find(x => x.id === id); if (c) for (const k of PLACE) if (p[k] == null) delete c[k]; else c[k] = p[k]; } }
+function arrangeBy(f) {
+  const cards = placed(); if (f(cards) === false) return;
+  const list = moved(cards), pid = page().id;
+  change(d => { const p = d.pages.find(x => x.id === pid); if (p) setPlaces(p.cards, list); });
+}
 
 function remove(id) {
-  const p = page(), at = p.cards.findIndex(c => c.id === id), card = p.cards[at], pid = p.id; if (!card) return;
-  change(d => { const x = d.pages.find(y => y.id === pid); if (x) x.cards = x.cards.filter(c => c.id !== id); });
+  const p = page(), i = p.cards.findIndex(c => c.id === id), pid = p.id; if (i < 0) return;
+  const before = placed(), card = before[i], list = moved(takeOut(placed(), high, id)), old = places(before).filter(([x]) => list.some(([y]) => x === y));
+  change(d => { const x = d.pages.find(y => y.id === pid); if (x) { x.cards = x.cards.filter(c => c.id !== id); setPlaces(x.cards, list); } });
   toast(`${esc(titleOf(card))} removed from the screen. <button type="button" class="small" data-undo>Undo</button>`, { ms: 7000 });
   const t = $('#toasts').lastElementChild;
-  $('[data-undo]', t).onclick = () => { t.remove(); change(d => { const x = d.pages.find(y => y.id === pid) || pageAt(d); if (!x.cards.some(c => c.id === id)) x.cards.splice(at, 0, card); }); };
+  $('[data-undo]', t).onclick = () => { t.remove(); change(d => { const x = d.pages.find(y => y.id === pid) || pageAt(d); if (!x.cards.some(c => c.id === id)) { x.cards.splice(i, 0, { ...card }); setPlaces(x.cards, old); } }); };
 }
 
 const titleOf = card => card.t || KINDS[card.k]?.title || 'Card';
@@ -116,7 +160,7 @@ const titleOf = card => card.t || KINDS[card.k]?.title || 'Card';
 function makeCard(card) {
   const k = KINDS[card.k], el = document.createElement('section');
   el.className = 'gs-card k-' + (k ? card.k : 'none'); el.dataset.id = card.id; el.setAttribute('aria-label', titleOf(card));
-  el.innerHTML = `<header class="gs-head" title="Drag to move"><button type="button" class="gs-grip" aria-label="Move ${esc(titleOf(card))}. Use the arrow keys." title="Drag to move, or use the arrow keys">⠿</button><h3><span aria-hidden="true">${k?.icon || '❔'}</span> <span class="gs-t">${esc(titleOf(card))}</span></h3><span class="gs-tools"></span><button type="button" class="gs-x" aria-label="Remove ${esc(titleOf(card))}" title="Remove from the screen">✕</button></header>
+  el.innerHTML = `<header class="gs-head" title="Drag to move"><button type="button" class="gs-grip" aria-label="Move ${esc(titleOf(card))}. Use the arrow keys." title="Drag to move, or use the arrow keys">⠿</button><h3><span aria-hidden="true">${k?.icon || '❔'}</span> <span class="gs-t">${esc(titleOf(card))}</span></h3><span class="gs-tools"></span><button type="button" class="gs-link" hidden>🔗</button><button type="button" class="gs-x" aria-label="Remove ${esc(titleOf(card))}" title="Remove from the screen">✕</button></header>
     <div class="gs-body" tabindex="0"><div class="gs-in"><div class="loading"></div></div></div>
     <button type="button" class="gs-size" aria-label="Resize ${esc(titleOf(card))}. Use the arrow keys." title="Drag to resize. Double-click to fit the content."></button>`;
   const offs = [], c = { card, el, dead: false };
@@ -127,7 +171,7 @@ function makeCard(card) {
     alive: () => !c.dead && el.isConnected,
     on: (t, f) => offs.push(on(t, x => { if (!c.dead) f(x); })),
     title: t => { $('.gs-t', el).textContent = t; },
-    fit: () => { if (!c.dead) fit(c); },
+    fit: () => { if (!c.dead) relayout(); },
   };
   c.load = async () => {
     try { if (!k) throw new Error('This card needs a newer version of the site. Reload the page.'); await k.draw(inner, ctx); }
@@ -136,6 +180,7 @@ function makeCard(card) {
   };
   inner.addEventListener('load', ctx.fit, true); inner.addEventListener('toggle', ctx.fit, true); // pictures arriving, folds opening
   $('.gs-x', el).onclick = () => remove(card.id);
+  $('.gs-link', el).onclick = () => arrangeBy(cards => { const x = cards.find(y => y.id === card.id); if (x.l) x.l[2] = 1; });
   el.addEventListener('click', links);
   return c;
 }
@@ -150,63 +195,86 @@ function links(e) {
 }
 
 // ---------------------------------------------------------------- moving and resizing
+// A dragged card links to the side of the card it is held over, or goes to the empty place it is held
+// over. A gold outline shows beforehand where it will be. Cards linked to it come along, unless it is
+// held over one of those: then only the dragged card moves.
 function dragging(grid) {
-  const place = (id, before) => change(d => {
-    const p = pageAt(d), i = p.cards.findIndex(c => c.id === id); if (i < 0) return;
-    const [c] = p.cards.splice(i, 1), j = before ? p.cards.findIndex(x => x.id === before) : -1;
-    p.cards.splice(j < 0 ? p.cards.length : j, 0, c);
-  });
-  const resize = (id, w, h) => change(d => { const c = pageAt(d).cards.find(x => x.id === id); if (c) { c.w = w; if (h) c.h = h; else delete c.h; } });
-  const spans = el => ({ w: +el.style.gridColumn.replace(/\D/g, '') || 1, h: +el.style.gridRow.replace(/\D/g, '') || 4 });
-  const clearMarks = () => $$('.gs-drop,.gs-before,.gs-after', gs.m).forEach(x => x.classList.remove('gs-drop', 'gs-before', 'gs-after'));
+  const ghost = document.createElement('div'); ghost.className = 'gs-ghost';
+  const clearMarks = () => { ghost.remove(); $$('.gs-drop', gs.m).forEach(x => x.classList.remove('gs-drop')); };
+  const col = () => grid.clientWidth / COLS;
+  const tall = h => Math.max(3, Math.min(40, h));
+
+  // What dropping the card at the pointer does: a change to the places, or null.
+  function aim(id, ev, grab) {
+    const under = document.elementFromPoint(ev.clientX, ev.clientY), other = under?.closest('.gs-card'); if (!under?.closest('.gs-scroll')) return null;
+    if (other) {
+      const r = other.getBoundingClientRect(), to = other.dataset.id;
+      const near = { t: ev.clientY - r.top, b: r.bottom - ev.clientY, ...stacked() ? {} : { l: ev.clientX - r.left, r: r.right - ev.clientX } };
+      const side = Object.keys(near).sort((a, b) => near[a] - near[b]).find(k => linkTo(placed(), high, id, to, k));
+      return side ? cards => linkTo(cards, high, id, to, side) : null;
+    }
+    if (stacked()) return null;
+    const g = grid.getBoundingClientRect(), y = Math.round((ev.clientY - grab.y - g.top) / ROW);
+    let x = Math.round((ev.clientX - grab.x - g.left) / col());
+    const now = placed(), mine = group(now, id), wide = now.find(c => c.id === id).c; // it lines up with the edges of other cards
+    const pull = now.filter(c => !mine.has(c.id)).flatMap(c => [c.x, c.x + c.c]).flatMap(e => [e, e - wide]).filter(e => e >= 0 && e + wide <= COLS).sort((a, b) => Math.abs(a - x) - Math.abs(b - x))[0];
+    if (pull != null && Math.abs(pull - x) <= 2) x = pull;
+    return cards => placeAt(cards, high, id, x, y);
+  }
 
   grid.addEventListener('pointerdown', e => {
     const el = e.target.closest('.gs-card'); if (!el || e.button) return;
     const corner = e.target.closest('.gs-size'), head = e.target.closest('.gs-head');
     if (!corner && (!head || (e.target.closest('button,select,a,input') && !e.target.closest('.gs-grip')))) return;
     if (e.pointerType !== 'mouse' && !corner && !e.target.closest('.gs-grip')) return; // a finger on the title scrolls the page
-    const id = el.dataset.id, x0 = e.clientX, y0 = e.clientY, box = el.getBoundingClientRect(), n = cols();
-    let on = false, to = null, size = null;
+    const my = gs, id = el.dataset.id, x0 = e.clientX, y0 = e.clientY, box = el.getBoundingClientRect(), grab = { x: x0 - box.left, y: y0 - box.top };
+    let on = false, tab = null, plan = null, team = [];
     const move = ev => {
       if (!on && Math.hypot(ev.clientX - x0, ev.clientY - y0) < 6) return;
-      if (!on) { on = true; el.classList.add(corner ? 'gs-sizing' : 'gs-moving'); document.body.classList.add('gs-busy'); }
+      if (!on) {
+        on = my.held = true; document.body.classList.add('gs-busy');
+        if (corner) el.classList.add('gs-sizing'); else { team = [...group(page().cards, id)].map(x => gs.cards.get(x).el); team.forEach(x => x.classList.add('gs-moving')); el.classList.add('gs-lead'); }
+      }
       ev.preventDefault();
       if (corner) {
-        const col = grid.clientWidth / n;
-        size = { w: Math.max(1, Math.min(n, Math.round((box.width + ev.clientX - x0) / col))), h: Math.max(3, Math.min(40, Math.round((box.height + ev.clientY - y0) / ROW))) };
-        el.style.gridColumn = 'span ' + size.w; el.style.gridRow = 'span ' + size.h; return;
+        const h = tall(Math.round((box.height + GAP + ev.clientY - y0) / ROW)), w = Math.round((box.width + GAP + ev.clientX - x0) / col());
+        plan = cards => resizeTo(cards, high, id, stacked() ? cards.find(c => c.id === id).c : w, h);
+        const cards = placed(); plan(cards); layout(cards); return;
       }
       const sc = $('.gs-scroll', gs.m), s = sc.getBoundingClientRect();
-      if (ev.clientY > s.bottom - 50) sc.scrollTop += 18; else if (ev.clientY < s.top + 40) sc.scrollTop -= 18;
-      clearMarks(); to = null;
-      const under = document.elementFromPoint(ev.clientX, ev.clientY), tab = under?.closest('[data-page]'), other = under?.closest('.gs-card');
-      if (tab && tab.dataset.page !== page().id) { tab.classList.add('gs-drop'); to = { page: tab.dataset.page }; }
-      else if (other && other !== el) {
-        const r = other.getBoundingClientRect(), first = ev.clientX < r.left + r.width / 2, list = page().cards.filter(c => c.id !== id), i = list.findIndex(c => c.id === other.dataset.id);
-        other.classList.add(first ? 'gs-before' : 'gs-after'); to = { before: (first ? list[i] : list[i + 1])?.id || null };
-      } else if (!other && under && grid.contains(under)) to = { before: null };
+      if (ev.clientY > s.bottom - 50) sc.scrollTop += 18; else if (ev.clientY < s.top + 40 && ev.clientY > s.top) sc.scrollTop -= 18;
+      clearMarks(); plan = null;
+      tab = document.elementFromPoint(ev.clientX, ev.clientY)?.closest('[data-page]'); if (tab?.dataset.page === page().id) tab = null;
+      if (tab) { tab.classList.add('gs-drop'); return; }
+      plan = aim(id, ev, grab);
+      if (plan) { const cards = placed(); plan(cards); spot(ghost, spots(cards).get(id)); grid.append(ghost); }
     };
     const up = ev => {
       removeEventListener('pointermove', move); removeEventListener('pointerup', up); removeEventListener('pointercancel', up);
-      el.classList.remove('gs-moving', 'gs-sizing'); document.body.classList.remove('gs-busy'); clearMarks();
+      my.held = false; if (gs !== my) return;
+      el.classList.remove('gs-sizing', 'gs-lead'); team.forEach(x => x.classList.remove('gs-moving')); document.body.classList.remove('gs-busy'); clearMarks();
       if (!on) return;
-      if (ev.type === 'pointercancel') return draw();
-      if (size) return resize(id, size.w, size.h);
-      if (to?.page) {
-        const pid = to.page, name = gs.store.data.pages.find(p => p.id === pid)?.name;
-        change(d => { const a = pageAt(d), b = d.pages.find(p => p.id === pid), c = a.cards.find(x => x.id === id); if (!b || !c) return; addCard(d, c, pid); a.cards = a.cards.filter(x => x.id !== id); });
-        toast(`Moved to ${esc(name)}.`);
-      } else if (to) place(id, to.before);
+      if (ev.type === 'pointercancel' || !(tab || plan)) return draw();
+      if (plan) return arrangeBy(plan);
+      const pid = tab.dataset.page, from = page().id, name = gs.store.data.pages.find(p => p.id === pid)?.name, list = moved(takeOut(placed(), high, id));
+      change(d => {
+        const a = d.pages.find(p => p.id === from), b = d.pages.find(p => p.id === pid), c = a?.cards.find(x => x.id === id); if (!b || !c) return;
+        const { x, c: wide, y, l, ...card } = c; addCard(d, card, pid);
+        a.cards = a.cards.filter(o => o.id !== id); setPlaces(a.cards, list);
+      });
+      toast(`Moved to ${esc(name)}.`);
     };
     addEventListener('pointermove', move); addEventListener('pointerup', up); addEventListener('pointercancel', up);
   });
-  grid.addEventListener('dblclick', e => { const el = e.target.closest('.gs-size')?.closest('.gs-card'); if (el) resize(el.dataset.id, spans(el).w, 0); });
+  grid.addEventListener('dblclick', e => { const id = e.target.closest('.gs-size')?.closest('.gs-card').dataset.id; if (id) arrangeBy(cards => resizeTo(cards, high, id, cards.find(c => c.id === id).c, 0)); });
   grid.addEventListener('keydown', e => {
-    const b = e.target.closest('.gs-grip,.gs-size'), step = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key]; if (!b || !step) return;
+    const b = e.target.closest('.gs-grip,.gs-size'), step = { ArrowLeft: [-1, 0, 'l'], ArrowRight: [1, 0, 'r'], ArrowUp: [0, -1, 't'], ArrowDown: [0, 1, 'b'] }[e.key]; if (!b || !step) return;
     e.preventDefault();
-    const el = b.closest('.gs-card'), id = el.dataset.id, list = page().cards, i = list.findIndex(c => c.id === id);
-    if (b.classList.contains('gs-size')) { const s = spans(el); resize(id, Math.max(1, Math.min(cols(), s.w + step[0])), Math.max(3, Math.min(40, s.h + step[1]))); return; }
-    const by = step[0] + step[1]; if (by < 0 && i > 0) place(id, list[i - 1].id); else if (by > 0 && i < list.length - 1) place(id, list[i + 2]?.id || null);
+    const id = b.closest('.gs-card').dataset.id;
+    arrangeBy(cards => {
+      if (b.classList.contains('gs-size')) { const c = cards.find(x => x.id === id); return resizeTo(cards, high, id, c.c + step[0] * 2, step[1] ? tall(high(c) + step[1]) : c.h); }
+      const other = nextTo(cards, high, id, step[2]); return other ? swap(cards, id, other) : false;
+    });
   });
 }
 
@@ -391,7 +459,6 @@ async function handCard(el, ctx) {
   ctx.title(r.title);
   const pdf = /\.pdf$/i.test(r.file_path || ''), url = r.file_path ? await (pdf ? fileUrl : keptFile)(r.file_path) : '';
   if (!ctx.alive()) return;
-  if (pdf && !ctx.card.h) ctx.body.closest('.gs-card').dataset.tall = '1';
   el.innerHTML = !r.file_path ? `<div class="prose">${fmt(r.body)}</div>` : !url ? '<p class="muted">The file is not available.</p>'
     : pdf ? `<iframe class="gs-pdf" src="${esc(url)}" title="${esc(r.title)}"></iframe>` : `<a href="${esc(url)}" target="_blank" rel="noopener" title="Open full size"><img class="gs-img" src="${esc(url)}" alt="${esc(r.title)}"></a>`;
 }
