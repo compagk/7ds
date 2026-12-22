@@ -155,6 +155,24 @@ await step('lists open over the map without moving it, and nothing ends up behin
   await G.click('.cdock-item'); await G.waitForSelector('.cwin:not(.cwin-list) textarea'); await G.waitForTimeout(400); assert.deepEqual(await under(), []); await G.screenshot({ path: `${SHOTS}/play-room.png` });
   await G.click('.cwin:not(.cwin-list) .cwin-x'); await G.click('[data-dmore]'); await G.click('#vpanelx');
 });
+await step('the DM drags the lists, dice and creature card where they like; they open upward when low, and stay put', async () => {
+  const box = sel => G.locator(sel).boundingBox(), near = (a, b, d = 6) => assert.ok(Math.abs(a - b) <= d, `${a} is not near ${b}`);
+  const drag = async (sel, x, y) => { const b = await box(sel); await G.mouse.move(b.x + 40, b.y + b.height / 2); await G.mouse.down(); await G.mouse.move(b.x + 60, b.y + 30, { steps: 3 }); await G.mouse.move(x + 40, y + b.height / 2, { steps: 6 }); await G.waitForTimeout(80); await G.mouse.up(); await G.waitForTimeout(250); };
+  const map = await box('.vtt-map'); await tab(G, 'enc'); await G.waitForSelector('#vpanel .fd-list li'); await G.waitForTimeout(300); const usual = await box('.vtt-side');
+  // Near the top: opens down from its title.
+  await drag('.vtt-sidehead', map.x + 500, map.y + 40); let h = await box('.vtt-sidehead'), l = await box('.vtt-side'); near(h.x, map.x + 500); near(h.y, map.y + 40); near(l.y, h.y, 14);
+  // At the bottom: the title stays under the pointer and the list opens upward.
+  await drag('.vtt-sidehead', map.x + 500, map.y + map.height - 70); h = await box('.vtt-sidehead'); l = await box('.vtt-side'); near(h.y, map.y + map.height - 70, 12); assert.ok(l.y < h.y - 150, 'opened upward'); assert.ok(l.y >= map.y && l.y + l.height <= map.y + map.height);
+  await G.screenshot({ path: `${SHOTS}/play-moved.png` });
+  // Another list keeps its own place; this one is remembered, also after loading the page again.
+  await tab(G, 'boards'); await G.waitForTimeout(250); near((await box('.vtt-side')).x, usual.x); await tab(G, 'enc'); await G.waitForTimeout(250); near((await box('.vtt-sidehead')).y, h.y);
+  // The card and the dice move by their titles, without the title's buttons going off.
+  const folded = await G.locator('#vcard.folded').count(); await drag('.fc-head', map.x + 90, map.y + 30); near((await box('.fc-head')).x, map.x + 90, 12); assert.equal(await G.locator('#vcard.folded').count(), folded);
+  await drag('.vd-head', map.x + 90, map.y + map.height - 60); near((await box('#vdice')).x, map.x + 90, 12); await G.click('[data-dmore]'); await G.waitForTimeout(250); const d = await box('#vdice'); assert.ok(d.y >= map.y && d.y + d.height <= map.y + map.height && d.y < (await box('.vd-head')).y - 100, 'the dice open upward'); await G.click('[data-dmore]');
+  await G.reload(); await G.waitForSelector('.fs-c'); await tab(G, 'enc'); await G.waitForSelector('#vpanel .fd-list li'); await G.waitForTimeout(300); await G.waitForTimeout(400); near((await box('.vtt-sidehead')).y, h.y); near((await box('#vdice')).x, map.x + 90, 12);
+  // One button puts everything back.
+  await G.click('#vhome'); await G.waitForTimeout(250); const back = await box('.vtt-side'); near(back.x, usual.x); near(back.y, usual.y); assert.ok(await G.locator('#vhome').isHidden()); await G.click('#vpanelx');
+});
 await step('initiative and removal in the Fight list, and the end of the fight, reach everyone', async () => {
   await tab(G, 'enc'); await G.fill('.fd-list li:has-text("Cutthroat") [data-ini]', '18'); await G.keyboard.press('Enter'); await G.waitForSelector('.fs-c:first-child:has-text("Cutthroat")'); await bar(T, "Sailor's turn");
   await G.click('.fd-list li:has-text("Spy") [data-rm]'); await G.click('#dlg button[value=yes]'); await G.waitForFunction(() => !document.querySelector('.fs-hid'));

@@ -291,10 +291,18 @@ details.x>div{padding:0 12px 12px}
 .vtt.gm{grid-template-columns:minmax(0,1fr)}
 .vtt>aside,.vtt>section{background:var(--paper);border:1px solid var(--line);border-radius:12px;min-height:0}
 /* the DM's open list lies over the map, beside its buttons (makeroom.js keeps it clear of the chat bar) */
-.vtt-side{position:absolute;left:74px;top:8px;bottom:10px;width:320px;z-index:5;overflow:auto;padding:10px;background:var(--paper);border:1px solid var(--line);border-radius:12px;box-shadow:0 8px 30px rgba(0,0,0,.45)}
+.vtt-side{position:absolute;left:74px;top:8px;bottom:10px;width:320px;z-index:5;display:flex;flex-direction:column;padding:10px;background:var(--paper);border:1px solid var(--line);border-radius:12px;box-shadow:0 8px 30px rgba(0,0,0,.45)}
 .vtt.wide .vtt-side{width:clamp(340px,31vw,460px)}
 @media(min-width:901px){.vtt.gm:not(.panel-open) .vtt-side{display:none}}
-.vtt-sidehead{margin-bottom:6px}.vtt-sidehead h2{margin:0;font-size:18px}
+.vtt-side>#vpanel{flex:1 1 auto;min-height:0;overflow:auto}
+/* windows the DM can drag by the title; .up = no room below, so it opens upward from the title */
+.vtt-side.up,.fcard.up,.vdice.up{flex-direction:column-reverse}
+.vtt-side.up .vtt-sidehead{margin:6px 0 0}
+.vtt-side.front,.fcard.front,.vdice.front{z-index:6}
+@media(min-width:601px){.fc-head,.fc-head button,.vd-head,.vd-head button{touch-action:none}.fc-head,.fc-t,.vd-head{cursor:grab}}
+@media(min-width:901px){.vtt-sidehead,.vtt-sidehead button{touch-action:none}.vtt-sidehead{cursor:grab}}
+.moving,.moving *{cursor:grabbing!important;user-select:none}
+.vtt-sidehead{margin-bottom:6px;flex:none}.vtt-sidehead h2{margin:0;font-size:18px}
 /* the map fills the stage; the DM's buttons, dice and creature card lie over its edges */
 .vtt-map{flex:1;min-height:0;position:relative;display:flex;flex-direction:column}
 .vtt-tabs{position:absolute;left:8px;top:8px;z-index:4;display:flex;flex-direction:column;gap:4px;max-height:calc(100% - 16px);overflow:auto;scrollbar-width:none}
@@ -323,9 +331,10 @@ details.x>div{padding:0 12px 12px}
 .fs-c.down{opacity:.5}.fs-c.down .fs-n{text-decoration:line-through}
 .fs-hid{flex:none;white-space:nowrap}
 /* the card for whoever is acting, or was tapped */
-.fcard{position:absolute;left:50%;bottom:10px;transform:translateX(-50%);z-index:4;overflow:auto;width:min(600px,calc(100% - 168px));background:var(--paper);border:1px solid var(--gold);border-radius:12px;box-shadow:0 8px 30px rgba(0,0,0,.45);padding:6px 10px 8px}
+.fcard{position:absolute;left:50%;bottom:10px;transform:translateX(-50%);z-index:4;display:flex;flex-direction:column;width:min(600px,calc(100% - 168px));background:var(--paper);border:1px solid var(--gold);border-radius:12px;box-shadow:0 8px 30px rgba(0,0,0,.45);padding:6px 10px 8px}
 .fcard.folded{width:min(420px,calc(100% - 168px))}
-.fc-head{display:flex;align-items:center;gap:6px}
+.fc-body{flex:1 1 auto;min-height:0;overflow:auto}
+.fc-head{flex:none;display:flex;align-items:center;gap:6px}
 .fc-t{flex:1;min-width:0;display:flex;align-items:center;gap:8px;background:none;border:0;padding:2px 0;min-height:32px;text-align:left}
 .fc-t>b{font-size:17px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .fc-hp{margin-left:auto;white-space:nowrap}.fc-hp>b{font-size:19px}
