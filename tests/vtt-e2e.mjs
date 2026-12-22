@@ -120,6 +120,24 @@ await step('players see the board under fog, their tokens, and not the hidden on
   if (!(await mara.locator('.vtok.mine[aria-label="Mara"]').count())) throw new Error('Mara does not own her token');
   await shot(mara, 'vtt-02-player-fog');
 });
+await step('leaving the table and coming straight back keeps live updates working', async () => {
+  const table = await mara.evaluate(() => location.hash);
+  await mara.evaluate(t => { location.hash = t.replace(/\/table$/, '/live'); setTimeout(() => { location.hash = t; }, 1); }, table);
+  await mara.waitForSelector('.vtok[aria-label="Mara"]', { timeout: 60000 }); await mara.waitForTimeout(2500);
+  const bad = errors.filter(e => /postgres_changes|after `subscribe\(\)`/.test(e));
+  if (bad.length) throw new Error(bad.join('\n'));
+  if (await mara.locator('.toast.err, .toast:has-text("subscribe")').count()) throw new Error('error shown: ' + await mara.locator('.toast').first().textContent());
+});
+await step('full screen hides the site header so the table fills the screen', async () => {
+  for (const p of [gm, mara]) {
+    await p.click('#vfs');
+    await p.waitForFunction(() => document.body.classList.contains('vtt-app'));
+    const r = await p.evaluate(() => ({ bar: getComputedStyle(document.querySelector('#bar')).display, h: document.querySelector('.vtt').getBoundingClientRect().height, ih: innerHeight, label: document.querySelector('#vfs').textContent }));
+    if (r.bar !== 'none' || Math.abs(r.h - r.ih) > 2 || !/Exit/.test(r.label)) throw new Error('not full screen: ' + JSON.stringify(r));
+  }
+  await shot(mara, 'vtt-02b-player-full-screen');
+  for (const p of [gm, mara]) { await p.click('#vfs'); await p.waitForFunction(() => !document.body.classList.contains('vtt-app') && getComputedStyle(document.querySelector('#bar')).display !== 'none'); }
+});
 await step('the DM reveals part of the map and players see it live', async () => {
   const fogDark = p => p.evaluate(() => { const c = document.querySelector('#vfog'); const g = c.getContext('2d'); return g.getImageData(Math.floor(c.width * .3), Math.floor(c.height * .3), 1, 1).data[3]; });
   if ((await fogDark(mara)) < 200) throw new Error('fog not drawn for player');
