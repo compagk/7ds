@@ -1,5 +1,5 @@
 // Interactive Adventure Guide: Adventure > Chapter > Location > Scene, with progress, decisions and actions.
-import { sb, S, $, $$, esc, q, toast, fail, act, dialog, closeDialog, route, fmt, confirmBox, ago, fileUrl, uploadFile, clean } from './core.js';
+import { sb, S, $, $$, esc, q, toast, fail, act, dialog, closeDialog, route, fmt, confirmBox, ago, fileUrl, uploadFile, clean, tell } from './core.js';
 import { enhanceBook } from './library.js';
 import { createEncounter } from './combat.js';
 import { rewardDialog, loadSheets } from './party.js';
@@ -54,7 +54,7 @@ export async function guidePage(m, id) {
   wireNode(m, node);
   act($('#addroot', m), () => nodeDialog(null, 'adventure', () => guidePage(m, id)));
   act($('#importb', m), () => importDialog(m));
-  if (node.kind === 'scene' && S.camp.current_node !== id) { S.camp.current_node = id; sb.from('campaigns').update({ current_node: id }).eq('id', S.camp.id).then(() => {}); }
+  if (node.kind === 'scene' && S.camp.current_node !== id) { S.camp.current_node = id; tell('scene', id); sb.from('campaigns').update({ current_node: id }).eq('id', S.camp.id).then(() => {}); }
 }
 
 function emptyGuide(m) {
@@ -246,8 +246,26 @@ export async function scenePanel(el, id, { launch } = {}) {
   id = id || cache.nodes[0].id;
   const node = await q(sb.from('adventure_nodes').select('*').eq('id', id).single());
   el.innerHTML = `${seq.length ? '' : `<p class="note">This adventure has no scenes yet. <a href="${route('adventure', id)}" target="_blank" rel="noopener">Add some in the Adventure Guide</a>.</p>`}<div class="row"><select id="scenepick" aria-label="Jump to scene" style="flex:1">${seq.map(s => `<option value="${s.id}" ${s.id === id ? 'selected' : ''}>${ICON[cache.prog.get(s.id)?.status || 'open']} ${esc(pathOf(s.id).slice(1, -1).map(x => x.title).join(' › '))} › ${esc(s.title)}</option>`).join('')}</select><a class="btn small" href="${route('adventure', id)}" target="_blank" rel="noopener">Open full</a></div><div id="node">${await nodeHtml(node)}</div>`;
-  const go = nid => { S.camp.current_node = nid; sb.from('campaigns').update({ current_node: nid }).eq('id', S.camp.id).then(() => {}); return scenePanel(el, nid, { launch }).then(() => el.scrollIntoView({ block: 'nearest' }), fail); };
+  const go = nid => { S.camp.current_node = nid; tell('scene', nid); sb.from('campaigns').update({ current_node: nid }).eq('id', S.camp.id).then(() => {}); return scenePanel(el, nid, { launch }).then(() => el.scrollIntoView({ block: 'nearest' }), fail); };
   wireNode(el, node, go, () => scenePanel(el, id, { launch }).catch(fail), launch);
   $('#scenepick', el).onchange = e => go(e.target.value);
   $$('a[href*="/adventure/"]', el).forEach(a => { if (a.target === '_blank') return; a.onclick = e => { e.preventDefault(); go(a.getAttribute('href').split('/').pop()); }; });
+}
+
+// A scene to read from, for the GM screen: the guide's page without its buttons, so progress and
+// decisions are only ever recorded in one place. id = null shows the scene being played.
+// pick(id) is called for links to other parts of the adventure. Resolves to the part shown.
+export async function sceneView(el, id, pick) {
+  await loadTree();
+  id = id || (cache.nodes.some(n => n.id === S.camp.current_node) ? S.camp.current_node : scenesInOrder()[0]?.id || cache.nodes[0]?.id);
+  const node = id && await q(sb.from('adventure_nodes').select('*').eq('id', id).maybeSingle());
+  if (!node) { el.innerHTML = `<p class="muted">${cache.nodes.length ? 'This scene is no longer in the adventure.' : 'No adventure is loaded yet. Load one in the Adventure guide.'}</p>`; return null; }
+  const box = document.createElement('div'); box.innerHTML = await nodeHtml(node);
+  const art = box.firstElementChild; art.className = 'gs-scene';
+  $$('button', art).forEach(b => b.remove()); $('h2', art)?.remove();
+  el.replaceChildren(art);
+  $$('a[href*="/adventure/"]', art).forEach(a => { a.onclick = e => { e.preventDefault(); pick(a.getAttribute('href').split('/').pop()); }; });
+  const bt = $('#booktext', art);
+  if (bt) { bt.removeAttribute('id'); bt.addEventListener('toggle', () => { if (bt.open && !bt.dataset.done) { bt.dataset.done = 1; enhanceBook(bt, node.content?.source || 'adventure-book', S.camp.id).catch(fail); } }); }
+  return node;
 }

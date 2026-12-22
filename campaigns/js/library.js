@@ -1,7 +1,8 @@
 // Reference library: chapter navigation, full-text search, bookmarks, cross-references, quick reference.
-import { sb, S, $, $$, esc, q, toast, fail, act, clean } from './core.js';
+import { sb, S, $, $$, esc, q, toast, fail, act, clean, isGM } from './core.js';
+import { pinButton } from './screenwin.js';
 
-const QUICK = {
+export const QUICK = {
   'player-handbook': ['Actions & conditions', 'Conditions and resource pools', 'Attacks & timing', 'Damage & recovery', 'Skills at work', 'Resolve and mastery', 'A moment to breathe', 'Technique limits', 'Glossary'],
   'gm-manual': ['How Hard Is This Fight?', 'Challenge and Experience', 'Encounters and rulings', 'Quick rules', 'Treasure and commissions', 'Shops and rumors', 'Divine adjudication'],
   'adventure-book': ['At the table', 'Session navigator', 'Quick rules', 'Combat profiles', 'Encounter support', 'Shops and rumors'],
@@ -13,11 +14,11 @@ let docs = null, docsAt = 0; const toc = new Map();
 export function resetLibraryCache() { docs = null; toc.clear(); }
 const link = (cid, ...p) => (cid ? `#/c/${cid}/library/` : '#/library/') + p.filter(Boolean).map(encodeURIComponent).join('/');
 
-async function loadDocs() {
+export async function loadDocs() {
   if (!docs || !docs.length || Date.now() - docsAt > 5 * 60e3) { docs = await q(sb.from('library_docs').select('doc,title,kind,audience,summary,pdf_path,sort').order('sort')); docsAt = Date.now(); toc.clear(); }
   return docs;
 }
-async function loadToc(doc) {
+export async function loadToc(doc) {
   if (!toc.get(doc)?.length) toc.set(doc, await q(sb.from('library_sections').select('id,ord,level,title,page,pages').eq('doc', doc).order('ord')));
   return toc.get(doc);
 }
@@ -58,10 +59,11 @@ export async function page(m, parts, cid) {
   const body = $('#docbody', m);
   const sec = await q(sb.from('library_sections').select('*').eq('doc', docId).eq('id', cur.id).single());
   body.innerHTML = `<div class="row"><span class="note">${esc(doc.title)}${sec.page ? ' · page ' + sec.page : ''}</span><span class="spacer"></span>
-    <button class="small" id="bmk">${marked ? '🔖 Bookmarked' : '🔖 Bookmark'}</button>${doc.pdf_path ? `<button class="small" id="orig">📄 Original page</button>` : docId === 'player-handbook' ? `<a class="btn small" href="../handbook.pdf#page=${sec.pdf_page || sec.page || 1}" target="_blank" rel="noopener">📄 Original page</a>` : ''}</div>
+    <button class="small" id="bmk">${marked ? '🔖 Bookmarked' : '🔖 Bookmark'}</button>${cid && isGM() ? '<button class="small" id="pin" title="Keep this page on your GM screen">🖥 Add to GM screen</button>' : ''}${doc.pdf_path ? `<button class="small" id="orig">📄 Original page</button>` : docId === 'player-handbook' ? `<a class="btn small" href="../handbook.pdf#page=${sec.pdf_page || sec.page || 1}" target="_blank" rel="noopener">📄 Original page</a>` : ''}</div>
     <h2>${esc(sec.title)}</h2>${sec.html ? dropTitle(clean(sec.html), sec.title) : `<p class="prose">${esc(sec.body)}</p>`}
     <div class="row" style="justify-content:space-between;margin-top:20px">${i > 0 ? `<a class="btn" href="${link(cid, docId, sections[i - 1].id)}">‹ ${esc(sections[i - 1].title)}</a>` : '<span></span>'}${i < sections.length - 1 ? `<a class="btn primary" href="${link(cid, docId, sections[i + 1].id)}">${esc(sections[i + 1].title)} ›</a>` : ''}</div>`;
   enhance(body, docId, cid, all);
+  if ($('#pin', body)) pinButton($('#pin', body), () => ({ k: 'book', doc: docId, sec: cur.id, t: cur.title }));
   act($('#bmk', body), async () => {
     if (marked) await q(sb.from('library_bookmarks').delete().eq('doc', docId).eq('section', cur.id).eq('user_id', S.user.id));
     else await q(sb.from('library_bookmarks').insert({ doc: docId, section: cur.id, title: cur.title }));
@@ -84,7 +86,7 @@ export async function page(m, parts, cid) {
 }
 
 // The book's own first heading usually repeats the section title shown above it.
-function dropTitle(html, title) {
+export function dropTitle(html, title) {
   const norm = t => t.toLowerCase().replace(/[^a-z0-9]+/g, '');
   return html.replace(/^(<section[^>]*>)?((?:<figure>.*?<\/figure>\s*)?(?:<p class="label">[^<]*<\/p>\s*)?)<h2>([^<]*)<\/h2>/, (all, sec, pre, h) => norm(h.replace(/&amp;/g, '&')) === norm(title) ? (sec || '') + pre : all);
 }

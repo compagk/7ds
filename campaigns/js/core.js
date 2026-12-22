@@ -193,7 +193,18 @@ export function clearHandlers() { handlers.clear(); }
 function emit(table, payload) { if (!S.camp) return; /* a late event after leaving the campaign */ handlers.get(table)?.forEach(f => { try { f(payload); } catch (e) { console.warn(e); } }); handlers.get('*')?.forEach(f => f(table, payload)); }
 const CAMP_TABLES = ['messages', 'message_reactions', 'dm_messages', 'dice_rolls', 'encounter_public', 'combatant_public', 'campaign_members', 'campaign_sessions',
   'session_rsvps', 'handouts', 'codex', 'journal_entries', 'campaign_activity', 'encounters', 'combatants'];
+// The same person's other windows on this campaign in this browser (the table and the GM screen).
+// tell('note', x) there arrives here as on('win:note', …); a window never hears itself.
+let windows = null;
+export const tell = (what, data) => windows?.postMessage({ what, data });
+function connectWindows(cid) {
+  windows?.close(); windows = null;
+  if (!window.BroadcastChannel || !S.user) return;
+  windows = new BroadcastChannel(`7ds-${cid}-${S.user.id}`);
+  windows.onmessage = ({ data: m }) => { if (S.camp?.id !== cid) return; if (m.what === 'scene') S.camp.current_node = m.data; emit('win:' + m.what, m.data); };
+}
 export function connectRealtime(cid) {
+  connectWindows(cid);
   if (S.rt) { sb.removeChannel(S.rt); S.rt = null; }
   let ch = sb.channel('camp-' + cid);
   for (const t of CAMP_TABLES) ch = ch.on('postgres_changes', { event: '*', schema: 'public', table: t, filter: `campaign_id=eq.${cid}` }, p => emit(t, p));

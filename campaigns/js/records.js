@@ -1,5 +1,6 @@
 // Quest log and codex, GM notes, journal, handouts and sessions.
-import { sb, S, $, $$, esc, q, toast, fail, act, dialog, closeDialog, on, isGM, route, fmt, ago, when, toLocalInput, uploadFile, hydrateFiles, confirmBox, nameOf } from './core.js';
+import { sb, S, $, $$, esc, q, toast, fail, act, dialog, closeDialog, on, isGM, route, fmt, ago, when, toLocalInput, uploadFile, hydrateFiles, confirmBox, nameOf, tell } from './core.js';
+import { pinButton } from './screenwin.js';
 
 const KINDS = { quest: ['Quests', 'Quest', '📜'], npc: ['NPCs', 'NPC', '🧑'], faction: ['Factions', 'Faction', '🏴'], location: ['Locations', 'Location', '🏝'], event: ['World events', 'Event', '🌊'], item: ['Important items', 'Item', '💎'], lore: ['Lore', 'Lore', '📚'] };
 const STATUS = { quest: ['active', 'rumor', 'completed', 'failed'], npc: ['', 'ally', 'friendly', 'neutral', 'wary', 'hostile', 'dead'], faction: ['', 'allied', 'friendly', 'neutral', 'unfriendly', 'hostile'], location: ['', 'unvisited', 'visited', 'cleared'], event: ['', 'upcoming', 'underway', 'past'], item: ['', 'held', 'lost', 'sought'], lore: [''] };
@@ -79,7 +80,7 @@ export async function codexPage(m, kind = 'quest', focus) {
   const groups = kind === 'quest' ? [['Active', r => !r.status || r.status === 'active'], ['Rumors and leads', r => r.status === 'rumor'], ['Completed', r => r.status === 'completed'], ['Failed', r => r.status === 'failed']] : [['', () => true]];
   const item = r => `<li id="x-${r.id}"><div class="main"><div class="t">${esc(r.name)} ${r.status && kind !== 'quest' ? `<span class="tag">${esc(r.status)}</span>` : ''}${r.value != null && (kind === 'faction' || kind === 'npc') ? ` <span class="tag ${r.value > 0 ? 'ok' : r.value < 0 ? 'warn' : ''}">${kind === 'faction' ? 'Reputation' : 'Attitude'} ${r.value > 0 ? '+' : ''}${r.value}</span>` : ''} ${gm ? audTag(r) : ''}</div>
      ${r.summary ? `<div class="prose">${fmt(r.summary)}</div>` : ''}${gm && noteOf(r.id) ? `<div class="secret prose">${fmt(noteOf(r.id))}</div>` : ''}${r.data?.updates?.length ? `<ul class="act">${r.data.updates.map(u => `<li>${esc(u.text)}<time>${esc(ago(u.at))}</time></li>`).join('')}</ul>` : ''}</div>
-     ${gm ? `<div class="row"><button class="small" data-edit="${r.id}">Edit</button>${r.audience === 'gm' ? `<button class="small primary" data-share="${r.id}">Share with party</button>` : ''}</div>` : ''}</li>`;
+     ${gm ? `<div class="row"><button class="small" data-pin="${r.id}" title="Add to your GM screen" aria-label="Add ${esc(r.name)} to your GM screen">🖥</button><button class="small" data-edit="${r.id}">Edit</button>${r.audience === 'gm' ? `<button class="small primary" data-share="${r.id}">Share with party</button>` : ''}</div>` : ''}</li>`;
   const label = gm ? KINDS[kind][0] : kind === 'quest' ? 'Quest log' : KINDS[kind][0];
   m.innerHTML = `<div class="pagehead"><div><h1>${gm && kind !== 'quest' ? 'NPCs, factions & places' : label}</h1><p>${gm ? 'Everything starts hidden. Share an entry with the whole party or with chosen players when they learn of it.' : 'What your crew knows so far.'}</p></div>${gm ? `<div class="row"><button id="frombook">📚 Load from the book</button><button class="primary" id="add">➕ New ${KINDS[kind][1].toLowerCase()}</button></div>` : ''}</div>
    ${!gm ? `<nav class="tabs">${Object.entries(KINDS).map(([k, [l, , ic]]) => `<a href="${route('quests', k)}" class="${k === kind ? 'on' : ''}">${ic} ${l}</a>`).join('')}</nav>` : tabs}
@@ -87,6 +88,7 @@ export async function codexPage(m, kind = 'quest', focus) {
   if (gm) {
     act($('#add', m), () => codexDialog(kind, null, () => codexPage(m, kind)));
     act($('#frombook', m), () => bookCodexDialog(() => codexPage(m, kind)));
+    $$('[data-pin]', m).forEach(b => pinButton(b, () => { const r = rows.find(x => x.id === b.dataset.pin); return { k: 'codex', ref: r.id, t: r.name }; }));
     $$('[data-edit]', m).forEach(b => act(b, () => codexDialog(kind, rows.find(r => r.id === b.dataset.edit), () => codexPage(m, kind))));
     $$('[data-share]', m).forEach(b => act(b, async () => { const r = rows.find(x => x.id === b.dataset.share); await q(sb.from('codex').update({ audience: 'party' }).eq('id', r.id)); toast(`${esc(r.name)} is now visible to the party.`); codexPage(m, kind); }));
   }
@@ -132,8 +134,9 @@ export async function notesPage(m, focus) {
   act($('#nn', m), async () => { const n = await q(sb.from('gm_notes').insert({ campaign_id: S.camp.id, subject_type: 'campaign', title: 'New note' }).select().single()); location.hash = route('notes', n.id); });
   if (!cur) return;
   let t; const f = $('#nf', m);
-  f.oninput = () => { $('#nst').textContent = 'Saving…'; clearTimeout(t); t = setTimeout(async () => { try { await q(sb.from('gm_notes').update({ title: f.title.value, body: f.body.value }).eq('id', cur.id)); $('#nst').textContent = 'Saved'; } catch (x) { $('#nst').textContent = 'Not saved: ' + x.message; } }, 700); };
-  act($('#ndel', m), async () => { if (!await confirmBox('Delete this note?', 'Delete', true)) return; await q(sb.from('gm_notes').delete().eq('id', cur.id)); location.hash = route('notes'); });
+  f.oninput = () => { $('#nst').textContent = 'Saving…'; clearTimeout(t); t = setTimeout(async () => { try { await q(sb.from('gm_notes').update({ title: f.title.value, body: f.body.value }).eq('id', cur.id)); tell('note', { id: cur.id, title: f.title.value, body: f.body.value }); $('#nst').textContent = 'Saved'; } catch (x) { $('#nst').textContent = 'Not saved: ' + x.message; } }, 700); };
+  on('win:note', n => { if (n.id !== cur.id || n.gone || !f.isConnected || f.contains(document.activeElement)) return; f.title.value = n.title; f.body.value = n.body; });
+  act($('#ndel', m), async () => { if (!await confirmBox('Delete this note?', 'Delete', true)) return; await q(sb.from('gm_notes').delete().eq('id', cur.id)); tell('note', { id: cur.id, gone: true }); location.hash = route('notes'); });
 }
 
 // ---------------------------------------------------------------- journal
@@ -190,13 +193,14 @@ export async function handoutsPage(m, focus) {
    ${rows.length ? `<div class="cards">${rows.map(h => `<article class="card" id="h-${h.id}" ${h.id === focus ? 'style="border-color:var(--brass);border-width:2px"' : ''}><div class="row"><h3 style="margin:0">${esc(h.title)}</h3><span class="tag">${h.kind}</span>${gm ? audTag(h) : ''}</div>
      ${h.file_path ? (/\.pdf$/i.test(h.file_path) ? `<p><a class="btn" data-file="${esc(h.file_path)}" target="_blank" rel="noopener">📄 Open PDF</a></p>` : `<a data-file="${esc(h.file_path)}" target="_blank" rel="noopener"><img data-file="${esc(h.file_path)}" alt="${esc(h.title)}" style="width:100%;max-height:420px;object-fit:contain;border-radius:8px;margin-top:8px;background:var(--paper2)"></a>`) : ''}
      ${h.body ? `<div class="prose" style="margin-top:8px">${fmt(h.body)}</div>` : ''}${h.revealed_at ? `<p class="note">Shared ${esc(ago(h.revealed_at))}</p>` : ''}
-     ${gm ? `<div class="row" style="margin-top:8px"><button class="small" data-he="${h.id}">Edit</button>${h.audience !== 'party' ? `<button class="small primary" data-hr="${h.id}">Reveal to party</button>` : `<button class="small" data-hh="${h.id}">Hide again</button>`}<button class="small" data-hs="${h.id}" title="Pops it up on every player's screen">🖥 Show to the table</button></div>` : ''}</article>`).join('')}</div>`
+     ${gm ? `<div class="row" style="margin-top:8px"><button class="small" data-he="${h.id}">Edit</button>${h.audience !== 'party' ? `<button class="small primary" data-hr="${h.id}">Reveal to party</button>` : `<button class="small" data-hh="${h.id}">Hide again</button>`}<button class="small" data-hs="${h.id}" title="Pops it up on every player's screen">🎭 Show to the table</button><button class="small" data-pin="${h.id}" title="Add to your GM screen">🖥 GM screen</button></div>` : ''}</article>`).join('')}</div>`
      : `<div class="empty">${gm ? 'No handouts yet.' : 'Nothing has been shared with you yet.'}</div>`}`;
   await hydrateFiles(m);
   if (focus) $('#h-' + focus, m)?.scrollIntoView({ behavior: 'smooth' });
   if (!gm) { on('handouts', () => handoutsPage(m, focus)); return; }
   act($('#nh', m), () => handoutDialog(null, () => handoutsPage(m)));
   act($('#hbook', m), () => bookHandoutsDialog(() => handoutsPage(m)));
+  $$('[data-pin]', m).forEach(b => pinButton(b, () => { const h = rows.find(x => x.id === b.dataset.pin); return { k: 'hand', ref: h.id, t: h.title }; }));
   $$('[data-hs]', m).forEach(b => act(b, async () => { await q(sb.rpc('vtt_spotlight', { p_campaign: S.camp.id, p_handout: b.dataset.hs })); toast('Showing it to everyone at the table.'); handoutsPage(m); }));
   $$('[data-he]', m).forEach(b => act(b, () => handoutDialog(rows.find(r => r.id === b.dataset.he), () => handoutsPage(m))));
   $$('[data-hr]', m).forEach(b => act(b, async () => { await q(sb.rpc('reveal_handout', { p_handout: b.dataset.hr, p_audience: 'party', p_users: [], p_announce: true })); toast('Revealed and announced in General.'); handoutsPage(m); }));

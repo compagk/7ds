@@ -1,7 +1,7 @@
 // Play tools for the tabletop (chat lives in the docked bar).
 //   dice:  the roller, one-tap rolls from the player's sheet, and the campaign's recent rolls
 //   notes: a GM note to jot in while playing, saved as you type (DM; gm_notes is GM-only on the server)
-import { sb, S, $, $$, esc, q, fail, on, isGM, route } from './core.js';
+import { sb, S, $, $$, esc, q, fail, on, isGM, route, tell } from './core.js';
 import { rollerPanel, wireRoller, rollCard, myCharacter, quickRolls } from './dice.js';
 
 const NAMES = { dice: '🎲 Dice', notes: '📝 Notes' };
@@ -40,6 +40,7 @@ async function notes(p) {
   const list = await q(sb.from('gm_notes').select('id,title,body,updated_at').eq('campaign_id', S.camp.id).eq('subject_type', 'campaign').order('updated_at', { ascending: false }));
   const k = '7ds-tools-note-' + S.camp.id;
   let cur = list.find(n => n.id === localStorage.getItem(k)) || list[0] || null;
+  let t = 0;
   const draw = () => {
     p.innerHTML = `<div class="row"><select aria-label="Note" style="flex:1;width:auto">${list.map(n => `<option value="${n.id}" ${n === cur ? 'selected' : ''}>${esc(n.title || 'Untitled')}</option>`).join('') || '<option value="">Session notes (new)</option>'}</select><button type="button" class="small" data-new>+ New</button></div>
       <textarea rows="14" style="margin-top:8px" aria-label="Note text" placeholder="Jot down names, loot, what the party promised…">${esc(cur?.body || '')}</textarea>
@@ -47,14 +48,22 @@ async function notes(p) {
       <p class="note">Only Dungeon Masters can read these.</p>`;
     $('select', p).onchange = e => { cur = list.find(n => n.id === e.target.value) || null; localStorage.setItem(k, cur?.id || ''); draw(); };
     $('[data-new]', p).onclick = async () => { try { cur = await q(sb.from('gm_notes').insert({ campaign_id: S.camp.id, subject_type: 'campaign', title: 'Session notes ' + new Date().toLocaleDateString() }).select().single()); list.unshift(cur); localStorage.setItem(k, cur.id); draw(); $('textarea', p).focus(); } catch (x) { fail(x); } };
-    let t; const ta = $('textarea', p), stl = $('[data-st]', p);
+    const ta = $('textarea', p), stl = $('[data-st]', p);
     ta.oninput = () => { stl.textContent = 'Saving…'; clearTimeout(t); t = setTimeout(async () => {
-      try {
+      t = 0; try {
         if (!cur) { cur = await q(sb.from('gm_notes').insert({ campaign_id: S.camp.id, subject_type: 'campaign', title: 'Session notes ' + new Date().toLocaleDateString(), body: ta.value }).select().single()); list.unshift(cur); localStorage.setItem(k, cur.id); }
         else await q(sb.from('gm_notes').update({ body: ta.value }).eq('id', cur.id));
-        cur.body = ta.value; stl.textContent = 'Saved';
+        cur.body = ta.value; stl.textContent = 'Saved'; tell('note', { id: cur.id, title: cur.title, body: cur.body });
       } catch (x) { stl.textContent = 'Not saved: ' + x.message; }
     }, 600); };
   };
+  // The same note may be open in another window (the GM screen): take over what was written there.
+  on('win:note', n => {
+    if (!p.isConnected) return;
+    const x = list.find(y => y.id === n.id), mine = cur && cur.id === n.id;
+    if (n.gone) { if (x) list.splice(list.indexOf(x), 1); if (mine) { cur = list[0] || null; draw(); } return; }
+    if (x) Object.assign(x, n); else list.unshift(n);
+    if (mine && !t) $('textarea', p).value = n.body;
+  });
   draw();
 }
