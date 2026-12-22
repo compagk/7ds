@@ -288,10 +288,12 @@ details.x>div{padding:0 12px 12px}
 /* Virtual tabletop */
 .vtt{display:grid;grid-template-columns:300px minmax(0,1fr) 340px;gap:10px;height:calc(100vh - 60px);padding:10px}
 .vtt.player{grid-template-columns:minmax(0,1fr) 420px}
-.vtt.gm{grid-template-columns:minmax(0,1fr)}.vtt.gm.panel-open{grid-template-columns:320px minmax(0,1fr)}.vtt.gm.panel-open.wide{grid-template-columns:clamp(340px,31vw,460px) minmax(0,1fr)}
-@media(min-width:901px){.vtt.gm:not(.panel-open)>.vtt-side{display:none}}
+.vtt.gm{grid-template-columns:minmax(0,1fr)}
 .vtt>aside,.vtt>section{background:var(--paper);border:1px solid var(--line);border-radius:12px;min-height:0}
-.vtt-side{overflow:auto;padding:10px}
+/* the DM's open list lies over the map, beside its buttons (makeroom.js keeps it clear of the chat bar) */
+.vtt-side{position:absolute;left:74px;top:8px;bottom:10px;width:320px;z-index:5;overflow:auto;padding:10px;background:var(--paper);border:1px solid var(--line);border-radius:12px;box-shadow:0 8px 30px rgba(0,0,0,.45)}
+.vtt.wide .vtt-side{width:clamp(340px,31vw,460px)}
+@media(min-width:901px){.vtt.gm:not(.panel-open) .vtt-side{display:none}}
 .vtt-sidehead{margin-bottom:6px}.vtt-sidehead h2{margin:0;font-size:18px}
 /* the map fills the stage; the DM's buttons, dice and creature card lie over its edges */
 .vtt-map{flex:1;min-height:0;position:relative;display:flex;flex-direction:column}
@@ -300,7 +302,7 @@ details.x>div{padding:0 12px 12px}
 .vtt-tabs button span{font-size:18px}
 .vtt-tabs button.on{background:var(--sea);color:#f6ecd3;border-color:var(--gold)}
 .vtt.gm .vtt-scroll{padding-left:74px}
-.vtt.gm .v3d-ui{left:74px}
+.vtt.gm .v3d-ui{left:var(--side,74px)}
 .vtt.gm .vtt-map:has(.fcard:not([hidden]):not(.folded)) .vtt-scroll{padding-bottom:190px}
 /* when the bar is short of room its buttons keep only their pictures (each has a title) */
 .vtt.gm .vtt-stage{container-type:inline-size}
@@ -321,7 +323,7 @@ details.x>div{padding:0 12px 12px}
 .fs-c.down{opacity:.5}.fs-c.down .fs-n{text-decoration:line-through}
 .fs-hid{flex:none;white-space:nowrap}
 /* the card for whoever is acting, or was tapped */
-.fcard{position:absolute;left:50%;bottom:10px;transform:translateX(-50%);z-index:4;width:min(600px,calc(100% - 168px));background:var(--paper);border:1px solid var(--gold);border-radius:12px;box-shadow:0 8px 30px rgba(0,0,0,.45);padding:6px 10px 8px}
+.fcard{position:absolute;left:50%;bottom:10px;transform:translateX(-50%);z-index:4;overflow:auto;width:min(600px,calc(100% - 168px));background:var(--paper);border:1px solid var(--gold);border-radius:12px;box-shadow:0 8px 30px rgba(0,0,0,.45);padding:6px 10px 8px}
 .fcard.folded{width:min(420px,calc(100% - 168px))}
 .fc-head{display:flex;align-items:center;gap:6px}
 .fc-t{flex:1;min-width:0;display:flex;align-items:center;gap:8px;background:none;border:0;padding:2px 0;min-height:32px;text-align:left}
@@ -444,7 +446,7 @@ body.vtt-app .vtt{height:100vh}
 /* Phones and tablets */
 .vtt-board{-webkit-touch-callout:none;-webkit-user-select:none}
 @media(max-width:900px){
-  .vtt,.vtt.gm.panel-open,.vtt.gm.panel-open.wide{padding:6px;gap:6px;grid-template-columns:minmax(0,1fr);height:auto}
+  .vtt{padding:6px;gap:6px;grid-template-columns:minmax(0,1fr);height:auto}
   .vtt-stage,.vtt.player .vtt-stage{order:-1;height:calc(100dvh - 76px)}
   body.vtt-app .vtt .vtt-stage,body.vtt-app .vtt.player .vtt-stage{height:calc(100dvh - 12px)}
   .vtt-bar{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;touch-action:pan-x}
@@ -458,9 +460,8 @@ body.vtt-app .vtt{height:100vh}
   .vdice{top:62px;right:8px}
   .fcard,.fcard.folded{width:calc(100% - 16px);bottom:54px}
   .fstrip{flex-wrap:wrap}.fs-list{order:2;flex:1 0 100%}.fs-round b{display:inline;font-size:16px}.fstrip [data-next]{margin-left:auto}
-  .vtt.gm .vtt-side{position:fixed;left:0;right:0;bottom:0;height:min(62dvh,600px);max-height:none;z-index:58;transform:translateY(105%);transition:transform .2s;border-radius:14px 14px 0 0;box-shadow:0 -8px 30px #0007;visibility:hidden}
+  .vtt.gm .vtt-side{left:0;right:0;top:auto;bottom:0;width:auto;height:min(62dvh,600px);z-index:6;transform:translateY(105%);transition:transform .2s;border-radius:14px 14px 0 0;box-shadow:0 -8px 30px #0007;visibility:hidden}
   .vtt.gm.panel-open .vtt-side{transform:none;visibility:visible}
-  .vtt.gm.wide .vtt-side{height:72dvh}
 }
 @media(pointer:coarse){
   .vtt.gm .vtt-bar button,.vtt.gm .fstrip button,.fc-row button,.fc-row input,.fc-row select,.fcard .fc-t,.vd-head button,.fd-list button,.fd-list .fd-ini,#vpanel button.small{min-height:44px}
@@ -475,6 +476,9 @@ body.vtt-app .vtt{height:100vh}
   .vtt.gm .vtt-stage{height:calc(100dvh - 12px)}
   .fstrip{gap:6px;padding:4px 6px}.fs-round{order:0}.fstrip [data-foes]{font-size:13px}
   .fcard,.fcard.folded{bottom:60px}
+  .vtt.gm.wide .vtt-side{height:72dvh}
+  /* an open list lies over the round Chats button; an open chat lies over the list */
+  body:not(:has(.cwin:not(.min))) .vtt.gm.panel-open .vtt-stage{z-index:58}
   body:has(.vtt.gm) #toasts{top:170px;width:92vw}
 }
 

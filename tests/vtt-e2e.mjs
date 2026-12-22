@@ -490,13 +490,13 @@ await step('WASD and the arrow keys slide your own view, in 3D and on the flat m
   await mara.locator('.vtt-chat #dexpr').fill('');
   // Flat map: zoom in, then the arrow keys scroll it.
   await gm.click('#v3d'); await gm.waitForSelector('#v3dwrap', { state: 'hidden' });
-  for (let i = 0; i < 4; i++) await gm.click('#zin');
+  for (let i = 0; i < 6; i++) await gm.click('#zin');
   await gm.locator('#vtitle').click();
   const sx0 = await gm.$eval('#vscroll', e => e.scrollLeft);
   await gm.keyboard.down('ArrowRight'); await gm.waitForTimeout(300); await gm.keyboard.up('ArrowRight');
   const sx1 = await gm.$eval('#vscroll', e => e.scrollLeft);
   if (!(sx1 > sx0 + 20)) throw new Error(`arrow key did not scroll the map: ${sx0} -> ${sx1}`);
-  for (let i = 0; i < 4; i++) await gm.click('#zout');
+  for (let i = 0; i < 6; i++) await gm.click('#zout');
   await gm.click('#v3d'); await gm.waitForSelector('canvas.v3d-canvas');
   await gm.waitForFunction(() => document.querySelector('#v3dwrap').__t3?.screenOf);
 });
