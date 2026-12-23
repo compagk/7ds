@@ -42,6 +42,16 @@ def esc(s):
     return html.escape(s, quote=True)
 
 
+def split_rows(rows):
+    """Undo rows the table finder ran together: every cell then holds the same number of lines, one per row."""
+    out = []
+    for r in rows:
+        cells = [(c or '').split('\n') for c in r]
+        n = len(cells[0])
+        out += [list(c) for c in zip(*cells)] if n > 3 and all(len(c) == n for c in cells) else [r]
+    return out
+
+
 def is_display(font):
     return any(font.startswith(f) for f in DISPLAY)
 
@@ -116,6 +126,7 @@ class Page:
                 for tb in self.page.find_tables().tables:
                     rows = tb.extract()
                     if len(rows) < 2 or max(len(r) for r in rows) < 2: continue
+                    rows = split_rows(rows)
                     tables.append((tb.bbox, rows))
             except Exception:
                 pass
