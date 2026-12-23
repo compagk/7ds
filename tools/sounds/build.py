@@ -109,6 +109,20 @@ JO = oga('chasing-the-leviathan-adventure-world-music-album', 'jomusic')
 
 # ------------------------------------------------------------------ music: id, name, mood, original, credit, loop
 MUSIC = [
+    ('determined-pursuit', 'Determined pursuit', 'epic', 'opengameart-music-73/determined-pursuit-epic-orchestra-loop/*.wav', oga('determined-pursuit-epic-orchestra-loop', 'Emma_MA'), 1),
+    ('great-battle', 'The great battle', 'epic', 'opengameart-music-78/qazijamjam-orchestral-battle-theme/*.wav', oga('qazijamjam-orchestral-battle-theme', 'Emma_MA'), 0),
+    ('ancient-legend', 'The ancient legend', 'epic', 'opengameart-music-42/the-ancient-legend/the_ancient_legend_2.mp3', oga('the-ancient-legend', 'vitalezzz'), 0),
+    ('hero-anthem', "Heroes' anthem", 'epic', 'opengameart-music-74/jrpg-trailer-theme/*.ogg', oga('jrpg-trailer-theme', 'Juhani Junkala (SubspaceAudio)'), 1),
+    ('boss-battle', 'Boss battle (rock and orchestra)', 'epic', 'opengameart-music-77/boss-battle-theme/*Theme_1.mp3', oga('boss-battle-theme', 'Cleyton Kauffman'), 0),
+    ('honor', 'Honor and drums', 'epic', 'opengameart-music-68/epic-main-menu-theme-loop/*.wav', oga('epic-main-menu-theme-loop', 'Cleyton Kauffman'), 1),
+    ('battlegrounds', 'Battlegrounds', 'epic', 'opengameart-music-58/fantasy-battlegrounds/battleground_remastered_0.mp3', oga('fantasy-battlegrounds', 'Doge'), 0),
+    ('final-stand', 'Final stand', 'epic', 'opengameart-music-34/final-stand/final_stand_0.mp3', oga('final-stand', 'iamoneabe'), 1),
+    ('against-all-odds', 'Against all odds', 'epic', 'opengameart-music-68/epic-transformation-124/*.ogg', oga('epic-transformation-124', 'Dizzy Crow'), 0),
+    ('war-march', 'War march', 'epic', 'opengameart-music-33/epic-march-loop/*.wav', oga('epic-march-loop', 'Eldritch Grim'), 1),
+    ('army-advances', 'The army advances', 'epic', 'opengameart-music-19/march-of-manganda/*.wav', oga('march-of-manganda', 'Eldritch Grim'), 1),
+    ('raiders-march', "Raiders' march", 'epic', 'opengameart-music-7/raiders-march/raiders_march_-_loop.ogg', oga('raiders-march', 'Bobjt'), 1),
+    ('death-to-the-king', 'Death to the king', 'epic', 'opengameart-music-33/death-to-the-king/*.wav', oga('death-to-the-king', 'Eldritch Grim'), 1),
+    ('longships', 'Longships at the shore', 'epic', 'opengameart-music-25/viking-tales/vikings_at_shore.wav', oga('viking-tales', 'Eldritch Grim'), 1),
     ('sailors-chant', "A sailor's chant", 'sea', 'opengameart-music-45/a-sailors-chant/oga_jam_menu_music_loopable_0.ogg', oga('a-sailors-chant', 'Thimras'), 1),
     ('sea-salt', 'Merchants and sea salt', 'sea', 'opengameart-music-20/merchants-and-sea-salt/merchants_and_sea_salt.wav', oga('merchants-and-sea-salt', 'NBJDLukasAbsolute'), 0),
     ('lake-aria', 'Lake aria', 'sea', L + '01-*.ogg', JO, 0),
@@ -139,8 +153,9 @@ MUSIC = [
     ('victory', 'Victory', 'endings', 'opengameart-music-51/medieval-victory-theme/victory_0.mp3', oga('medieval-victory-theme', 'RandomMind'), 0),
     ('defeat', 'Defeat', 'endings', 'opengameart-music-59/medieval-defeat-theme/defeat_0.mp3', oga('medieval-defeat-theme', 'RandomMind'), 0),
     ('lament', "Lament for a warrior's soul", 'endings', 'opengameart-music-69/fantasy-lament-for-a-warriors-soul/*REUPLOAD.mp3', oga('fantasy-lament-for-a-warriors-soul', 'RandomMind'), 0),
+    ('fallen-hero', 'A hero has fallen', 'endings', 'opengameart-music-17/gladiators-lament-epic-tragic-music/*.mp3', oga('gladiators-lament-epic-tragic-music', 'Sorth'), 0),
 ]
-MOODS = [('sea', 'At sea'), ('town', 'Taverns & towns'), ('explore', 'Exploring'), ('battle', 'Battle'), ('dark', 'Dark & mysterious'), ('endings', 'Endings')]
+MOODS = [('epic', 'Epic'), ('sea', 'At sea'), ('town', 'Taverns & towns'), ('explore', 'Exploring'), ('battle', 'Battle'), ('dark', 'Dark & mysterious'), ('endings', 'Endings')]
 
 # ------------------------------------------------------------------ parts used by the scenes and effects below
 BLANKET = 'blanket/'
@@ -163,6 +178,33 @@ def gale(sec, seed_parts=((2, 1, .1), (5, .7, .4), (9, .5, .7), (17, .25, .2))):
     return peak(band(w, 90, 500) * a + band(noise(sec, .6), 500, 1500) * a ** 2.5 * .55 + band(noise(sec, 0), 900, 1300, 4) * swell(sec, ((3, 1, .6), (7, .8, .1), (13, .5, .5)), 0) ** 3 * .25, .7)
 
 def a_sea(): return loopify(load(SEA, 4, 74), 4)
+def hits(sec, at, one, seed=3):
+    """Many feet or fists landing not quite together."""
+    x = np.zeros((int(sec * SR), 2)); g = np.random.default_rng(seed)
+    for t in at:
+        for _ in range(9): put(x, one, max(0, t + g.normal(0, .018)), g.uniform(.25, .5), g.uniform(-.9, .9))
+    return x
+def stomp():
+    t = np.arange(int(.35 * SR)) / SR; w = band(noise(.35, 1), 60, 700)[:len(t)] * np.exp(-t / .045)[:, None]; b = np.sin(2 * np.pi * (52 * t + 1.2 * (1 - np.exp(-t / .02)))) * np.exp(-t / .07); return fade(peak(w + b[:, None] * .8), .001, .1)
+def a_march(): # an army on the move: 20 bars of two steps, armor, and a drum
+    sec = 40; bed = peak(room(hits(sec, [i * .5 for i in range(80)], stomp()), 1.2, .3, 2000, True), .6)
+    for i in range(80): put(bed, trim(load(f'{RPG}chain_0{1 + i % 3}.ogg')), i * .5 + .06 + (i * 7 % 5) / 60, .05, .8 * np.sin(i * 2.3))
+    d = drum()
+    for i in range(20):
+        for j, g in ((0, .5), (1, .28), (1.5, .28)): put(bed, d, i * 2 + j, g, -.2)
+    return bed + band(noise(sec, 1.4), 60, 400) * swell(sec, ((2, 1, 0), (5, .5, .3)), .5) * .02
+def a_inferno(): # a great fire: the hearth, slowed down and deepened, over a roar
+    a = loopify(load(BLANKET + 'fireplace.ogg', speed=.55), 2); sec = min(45, len(a) / SR); a = loopify(a[:int(sec * SR)], 2); sec = len(a) / SR
+    n = band(noise(sec, 1.5), 40, 900); n = np.resize(n, a.shape); return peak(band(a, None, 5000), .4) + n * np.resize(swell(sec, ((5, 1, 0), (13, .6, .3), (31, .4, .6)), .45), (len(a), 1)) * .22
+def a_doom(): # something is coming: low strings that lean on each other, and a slow pulse
+    sec = 48; t = np.arange(sec * SR) / SR; y = np.zeros((len(t), 2))
+    for k, (f, g) in enumerate(((36.75, 1), (55, .7), (73.5, .7), (77.875, .35), (110, .25), (116.5, .16))):
+        for ch in (0, 1):
+            for det in (-3, 2): # (whole turns over the loop, so it joins up)
+                p = 2 * np.pi * (round(f * sec) + det + ch) / sec * t; y[:, ch] += g * sum(np.sin(h * p + k + h) / h ** 1.05 for h in range(1, 17)) * swell(sec, ((2 + k % 3, 1, k * .17), (5, .4, k * .4)), .15)[:, 0]
+    y = band(y / np.abs(y).max(), 30, 1600) + band(noise(sec, 1.5), 40, 300) * .03; d = drum()
+    for i in range(12): put(y, d, i * 4, .35); put(y, d, i * 4 + .55, .2)
+    return room(y, 3, .3, 2000, True)
 def a_shore():
     bed = np.zeros((52 * SR, 2)); f = sorted(glob.glob(os.path.join(RAW, 'opengameart-sound-effect-11/beach-ocean-waves/*.flac'))); at = 0
     for i in range(20): put(bed, fade(peak(load(os.path.relpath(f[(i * 3) % 4], RAW), speed=.8 + .1 * (i % 3)), .5), .5, 1.2), i * 2.6, .7 + .3 * ((i * 7) % 5) / 4, .5 * np.sin(i * 2.1))
@@ -228,6 +270,9 @@ SCENES = [
     ('deep', '🌀', 'Dread from the deep', a_deep, [oga('4-atmospheric-ghostly-loops', 'Independent.nu')], -23),
     ('underwater', '🫧', 'Underwater', a_underwater, [C_WET], -25), ('melee', '⚔️', 'Fighting all around', a_melee, [C_SWORD, C_BFH, ('stephan', 'https://soundbible.com/1664-Restaurant-Ambiance.html')], -23),
     ('cannonade', '💥', 'Distant cannon fire', a_cannonade, [C_NAVY, C_SEA], -23),
+    ('march', '🥾', 'Army marching', a_march, [C_RPG], -21),
+    ('inferno', '🌋', 'Raging fire', a_inferno, [('ezwa', 'https://soundbible.com/1543-Fireplace.html')], -22),
+    ('doom', '⏳', 'Something is coming', a_doom, [MADE], -22),
 ]
 
 # ------------------------------------------------------------------ effects
@@ -259,10 +304,85 @@ def chain(): x = np.zeros((int(3.6 * SR), 2)); [put(x, trim(load(f'{RPG}chain_0{
 def big(p, speed=1, sec=1.6): return lambda: room(clip(p, speed=speed)(), sec, .35, 2500)
 def swords(): x = np.zeros((int(2.2 * SR), 2)); [put(x, clash(i), t, .9, p) for i, t, p in ((1, 0, -.2), (4, .42, .3), (7, .78, 0), (2, 1.3, .2))]; return x
 
+# ---- the big moments of a film trailer. Most are made here from oscillators and noise, some with a CC0 recording inside.
+def tone(sec): return np.arange(int(sec * SR)) / SR
+def boom(sec=5, f=34, drop=60):
+    t = tone(sec); s = np.tanh(2.2 * np.sin(2 * np.pi * (f * t + drop * .16 * (1 - np.exp(-t / .16)))) * np.exp(-t / (sec * .24)))
+    w = band(noise(sec, .8), 40, 2600)[:len(t)] * (np.exp(-t / .09) + .12 * np.exp(-t / 1.1))[:, None] * .5; return room(fade(s[:, None] * .9 + w, .001, .8), 3.5, .5, 1600)
+def braam(f=55, sec=4.6, bite=1.0):
+    t = tone(sec); e = np.interp(t, [0, .05, .5, sec * .55, sec], [0, 1, .85, .6, 0]); y = np.zeros((len(t), 2))
+    for r, g in ((1, 1), (1.5, .55), (2, .6), (.5, .8), (3, .22)):
+        for k, det in enumerate((-.006, -.002, .003, .007)):
+            p = 2 * np.pi * f * r * (1 + det) * t; o = sum(np.sin(h * p + k * h) / h * np.exp(-h * (.05 + .16 * (1 - e)) / bite) for h in range(1, 22)); y[:, k % 2] += g * o; y[:, 1 - k % 2] += g * o * .5
+    y = np.tanh(1.8 * y / np.abs(y).max()) * e[:, None]; return room(peak(band(y, 28, 3200)), 3.2, .5, 2200)
+def braam_boom(f): x = np.zeros((int(8 * SR), 2)); put(x, braam(f), 0, .8); put(x, boom(4.5), 0, .7); return x
+def riser():
+    sec = 6; t = tone(sec); u = t / sec; f = 70 * 2 ** (3.2 * u ** 1.6); p = 2 * np.pi * np.cumsum(f) / SR; y = sum(np.sin(p * r) * g for r, g in ((1, 1), (1.006, 1), (1.498, .5), (2.01, .4)))
+    w = noise(sec, .4)[:len(t)]; n = 24; step = len(t) // n; b = np.zeros_like(w)
+    for i in range(n): # noise whose pitch climbs, in overlapping slices
+        c = 250 * 2 ** (4.6 * i / n); a, z = max(0, (i - 1) * step), min(len(t), (i + 2) * step); b[a:z] += band(w[a:z], c * .7, c * 1.4) * np.hanning(z - a)[:, None]
+    x = (y[:, None] * .25 + b * .5) * (u ** 2.4 * (1 + .25 * np.sin(2 * np.pi * np.cumsum(4 + 14 * u) / SR)))[:, None]; x = peak(fade(x, .05, .02), .7); o = np.zeros((int(11 * SR), 2)); put(o, x, 0); put(o, boom(4.5), 6, 1); return o
+def taiko(f=62, sec=1.8):
+    t = tone(sec); y = np.sin(2 * np.pi * (f * t + 2.2 * (1 - np.exp(-t / .025)))) * np.exp(-t / .28) + .4 * np.sin(2 * np.pi * f * 1.59 * t) * np.exp(-t / .12); return fade(y[:, None] + band(noise(sec, .5), 200, 3500)[:len(t)] * np.exp(-t / .012)[:, None] * .35, .001, .2)
+def taikos(at): # drummers in a hall
+    def f():
+        x = np.zeros((int((at[-1][0] + 3) * SR), 2)); g = np.random.default_rng(5); lo, hi = taiko(54), taiko(84, 1.2)
+        for t, v, b in at:
+            for _ in range(4): put(x, lo if b else hi, max(0, t + g.normal(0, .008)), v * .4, g.uniform(-.8, .8))
+        return room(np.tanh(x), 2.4, .4, 2500)
+    return f
+ROLL = [(i * .125, .3 + .7 * i / 16, 0) for i in range(16)] + [(2, 1.2, 1), (2.5, 1.2, 1), (2.75, .8, 0), (3, 1.4, 1)]
+BEAT = [(b * 1.5 + t, v, k) for b in range(3) for t, v, k in ((0, 1.2, 1), (.375, .6, 0), (.5625, .6, 0), (.75, 1, 1), (1.125, .8, 0), (1.3125, .7, 0))] + [(4.5, 1.5, 1)]
+def brass(notes, sec, bright=1.0): # notes: (start, length, frequency)
+    x = np.zeros((int(sec * SR), 2)); g = np.random.default_rng(9)
+    for a, d, f in notes:
+        t = tone(d + .25); e = np.interp(t, [0, .06, .2, d, d + .25], [0, 1, .8, .75, 0])
+        for k in range(3):
+            q = 2 * np.pi * np.cumsum(f * (1 + g.normal(0, .002)) * (1 + .004 * np.sin(2 * np.pi * 5.2 * t + k)) * (1 - .02 * np.exp(-t / .03))) / SR; y = sum(np.sin(h * q) / h ** (2.3 - 1.2 * e * bright) for h in range(1, 19) if h * f < 9000) * e; put(x, np.stack([y, y], 1), a, .3, (k - 1) * .6)
+    return room(band(peak(x), 80, 5000), 2.8, .5, 3000)
+A2, D3, E3, F3, A3, D4, E4, FS4, A4, D5 = 110, 146.83, 164.81, 174.61, 220, 293.66, 329.63, 369.99, 440, 587.33
+def fanfare(): x = np.zeros((int(9 * SR), 2)); put(x, brass([(0, .35, D3), (0, .35, A3), (.5, .14, D3), (.5, .14, A3), (.68, .14, D3), (.68, .14, A3), (.86, .8, A3), (.86, .8, D4), (.86, .8, FS4), (1.8, .4, D4), (1.8, .4, A4), (2.3, 2.4, D3), (2.3, 2.4, A3), (2.3, 2.4, D4), (2.3, 2.4, FS4), (2.3, 2.4, A4), (2.3, 2.4, D5)], 5.2), 0); [put(x, taiko(60), t, .35) for t in (0, .86, 2.3)]; return x
+def war_horns(): return brass([(0, 2.2, D3), (.05, 2.2, D3 / 2), (2.5, 3.2, D3 / 2), (2.5, 3.2, A2), (2.55, 3.2, D3)], 6.2, .95)
+def choir(chord, sec=4.5): # many voices on "ah"
+    t = tone(sec); g = np.random.default_rng(4); x = np.zeros((len(t), 2)); e = np.interp(t, [0, .12, sec * .5, sec], [0, 1, .85, 0])
+    for f in chord:
+        for k in range(6):
+            q = 2 * np.pi * np.cumsum(f * (1 + g.normal(0, .004)) * (1 + .009 * np.sin(2 * np.pi * g.uniform(4.6, 6) * t + k))) / SR; y = np.zeros(len(t))
+            for h in range(1, int(5200 / f)): c = h * f; y += np.sin(h * q + g.uniform(0, 6)) * (np.exp(-((c - 650) / 170) ** 2) + .55 * np.exp(-((c - 1080) / 190) ** 2) + .25 * np.exp(-((c - 2650) / 350) ** 2) + .06) / h ** .35
+            pan = g.uniform(-.8, .8); x += (y * e)[:, None] * [1 - pan, 1 + pan]
+    return room(peak(x + band(noise(sec, .5), 900, 5000)[:len(t)] * e[:, None] * np.abs(x).max() * .01), 3.6, .7, 4000)
+def choir_hit(chord): x = np.zeros((int(8 * SR), 2)); put(x, choir(chord), 0, .9); put(x, boom(4), 0, .55); return x
+def flame(sec=3.2): t = tone(sec); return (band(noise(sec, .9), 70, 2600)[:len(t)] * (np.interp(t, [0, .25, sec * .6, sec], [0, 1, .8, 0]) * (1 + .35 * np.sin(2 * np.pi * 13 * t) * np.sin(2 * np.pi * 3.7 * t)))[:, None])
+ROAR = 'opengameart-sound-effect-9/cc0-deep-monster-roar/monster_roar.wav'
+def dragon():
+    x = np.zeros((int(9 * SR), 2)); r = trim(load(ROAR, speed=.8)); put(x, fade(peak(r), .01, .4), 0, .9); at = min(3, len(r) / SR * .75); put(x, peak(flame()), at, .75); put(x, boom(3), at, .35); return room(x, 2.4, .3, 2200)
+def titan(): x = np.zeros((int(10 * SR), 2)); put(x, fade(peak(trim(load(ROAR, speed=.5))), .02, .8), .4, 1); put(x, peak(fade(load(QUAKE, speed=.6), .5, 2)), 0, .4); return room(x, 3.5, .55, 1200)
+QUAKE = 'opengameart-sound-effect-11/earthquake-and-open-sesame/shake.flac'
+def fleet():
+    x = np.zeros((int(9 * SR), 2)); f = [fade(trim(load(NAVY + 'cannon_fire_1.ogg', speed=v)), .002, .4) for v in (1, .85, .72)]; g = np.random.default_rng(2)
+    for i in range(22): put(x, f[i % 3], .16 * i + g.uniform(0, .12), g.uniform(.45, 1), -.95 + 1.9 * i / 21)
+    return room(np.tanh(x * .8), 3, .35, 1400)
+def powder(): x = np.zeros((int(9 * SR), 2)); put(x, clip(BANG + 'bang_03.ogg', speed=.4)(), 0, 1); put(x, boom(5.5, 30, 90), 0, .9); put(x, clip(BANG + 'bang_09.ogg', speed=.45)(), .35, .7, .4); put(x, clip(BFH + 'bfh1_breaking_01.ogg', speed=.6)(), 1.2, .4, -.5); put(x, clip(BFH + 'bfh1_breaking_03.ogg', speed=.55)(), 1.9, .35, .5); return room(np.tanh(x), 3.2, .4, 1800)
+HORN = 'opengameart-sound-effect-11/their-coming-generic-horn-sound/'
+C_HORN = oga('their-coming-generic-horn-sound', 'StumpyStrust'); C_QUAKE = oga('earthquake-and-open-sesame', 'mieki256'); C_ROAR = oga('cc0-deep-monster-roar', 'trazzz123')
+
 TROLL = 'opengameart-sound-effect-10/big-scary-troll-sounds/'
 C_TROLL = oga('big-scary-troll-sounds', 'Darsycho'); C_CR = oga('80-cc0-creature-sfx', 'rubberduck')
 # id, icon, name, group, versions (one is picked at random each time), credits, version levels
 EFFECTS = [
+    ('braam', '🎬', 'Braam', 'epic', [lambda: braam_boom(55), lambda: braam_boom(49), lambda: braam_boom(41.2)], [MADE]),
+    ('titan-horn', '📣', 'Horn of doom', 'epic', [clip(HORN + 'theircoming3_0.ogg', b=.6), clip(HORN + 'theircoming_0.ogg', b=1)], [C_HORN]),
+    ('boom', '💢', 'Deep boom', 'epic', [boom], [MADE]),
+    ('riser', '📈', 'Rise and hit', 'epic', [riser], [MADE]),
+    ('taiko', '🪘', 'Great drums', 'epic', [taikos(BEAT), taikos(ROLL)], [MADE]),
+    ('war-horns', '📯', 'War horns', 'epic', [war_horns], [MADE]),
+    ('fanfare', '🎺', "Heroes' fanfare", 'epic', [fanfare], [MADE]),
+    ('choir', '👼', 'Choir strikes', 'epic', [lambda: choir_hit((D3, A3, D4, F3 * 2, A4)), lambda: choir_hit((D3, D4, FS4, A4, D5))], [MADE]),
+    ('dragon', '🐲', 'Dragon attack', 'epic', [dragon], [C_ROAR]),
+    ('titan', '🗿', 'A titan wakes', 'epic', [titan], [C_ROAR, C_QUAKE]),
+    ('quake', '🌍', 'Earthquake', 'epic', [lambda: room(fade(load(QUAKE), .05, 1), 2, .3, 1500)], [C_QUAKE]),
+    ('fleet', '🎆', 'The whole fleet fires', 'epic', [fleet], [C_NAVY]),
+    ('powder', '🧨', 'Powder room explodes', 'epic', [powder], [C_BANG, C_BFH]),
     ('cannon', '💣', 'Cannon', 'battle', [clip(NAVY + 'cannon_fire_1.ogg', b=.4), big(BANG + 'cannon_01.ogg', .8), big(BANG + 'cannon_04.ogg', .7)], [C_NAVY, C_BANG]),
     ('broadside', '🚢', 'Broadside', 'battle', [lambda: (lambda x, f: ([put(x, f, t, g, p) for t, g, p in ((0, .9, -.7), (.35, .8, -.3), (.62, 1, .1), (1.05, .85, .4), (1.4, .9, .8))], x)[1])(np.zeros((int(5.6 * SR), 2)), fade(trim(load(NAVY + 'cannon_fire_1.ogg')), .002, .4))], [C_NAVY]),
     ('ship-hit', '🪵', 'Ship is hit', 'battle', [clip(NAVY + 'cannon_hit_1.ogg', b=.4), clip(NAVY + 'cannon_hit_ship_short.ogg', b=.3)], [C_NAVY]),
@@ -308,10 +428,12 @@ EFFECTS = [
     ('heart', '🫀', 'Heartbeat', 'magic', [heart], [MADE]),
     ('laugh', '😈', 'Evil laugh', 'magic', [clip('opengameart-sound-effect-10/evil-laugh/laugh-evil-1_0.ogg')], [oga('evil-laugh', 'AntumDeluge')]),
 ]
-GROUPS = [('battle', 'Battle'), ('sea', 'Ship & sea'), ('creatures', 'Creatures'), ('places', 'Doors & things'), ('magic', 'Magic & dread')]
+GROUPS = [('epic', 'Epic moments'), ('battle', 'Battle'), ('sea', 'Ship & sea'), ('creatures', 'Creatures'), ('places', 'Doors & things'), ('magic', 'Magic & dread')]
 
 # Ready-made mixes: a piece of music (or none) and scene sounds with their levels.
 MIXES = [
+    ('boss-fight', '🐲', 'Boss fight', 'boss-battle', {'doom': .5}), ('epic-fleet', '🎆', 'Clash of fleets', 'great-battle', {'cannonade': .6, 'open-sea': .5}),
+    ('army', '🥾', 'Army at the gates', 'war-march', {'march': .8}), ('last-stand', '🛡', 'Last stand', 'final-stand', {'melee': .5, 'inferno': .5}), ('doom', '⏳', 'Doom approaches', '', {'doom': 1, 'gale': .4}),
     ('calm-sea', '⛵', 'Fair sailing', 'lake-aria', {'open-sea': .8, 'ropes': .7}), ('storm-sea', '⛈', 'Storm at sea', '', {'storm': 1, 'ropes': .8, 'gale': .5}),
     ('port', '⚓', 'In port', 'sea-salt', {'harbor': .9}), ('inn', '🍺', 'At the tavern', 'old-tower-inn', {'tavern': .8, 'fire': .6}),
     ('approach', '🔭', 'Sails sighted', 'ship-approaching', {'open-sea': .7}), ('ship-battle', '💥', 'Ship battle', 'pirate-battle', {'cannonade': .9, 'open-sea': .4}),
@@ -336,7 +458,7 @@ def main():
         if want(i): x = level(f(), lu); write('a-' + i, x, True, 6); lens['a-' + i] = round(len(x) / SR, 4); print('scene', i, lens['a-' + i], flush=True)
     for i, ic, n, g, vs, cr in EFFECTS:
         if want(i):
-            for k, f in enumerate(vs, 1): x = trim(peak(f()), -50); write(f'e-{i}-{k}', fade(limit(x * 1.4, .89), .001, .03), False, 5, i not in ('broadside', 'duel', 'spell')); lens[f'e-{i}-{k}'] = round(len(x) / SR, 2)
+            for k, f in enumerate(vs, 1): x = trim(peak(f()), -50); write(f'e-{i}-{k}', fade(limit(x * 1.4, .89), .001, .03), False, 5, g != 'epic' and i not in ('broadside', 'duel', 'spell')); lens[f'e-{i}-{k}'] = round(len(x) / SR, 2)
             print('effect', i, flush=True)
     data = {
         'moods': [list(m) for m in MOODS], 'groups': [list(g) for g in GROUPS],
