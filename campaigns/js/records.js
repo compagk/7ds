@@ -147,46 +147,101 @@ export async function notesPage(m, focus) {
 }
 
 // ---------------------------------------------------------------- journal
-const JK = { note: 'Note', discovery: 'Discovery', location: 'Location', npc: 'Person', quest: 'Quest update', item: 'Important item', summary: 'Session summary', map: 'Map', lore: 'Lore' };
-const JS = { draft: ['Draft (only you)', ''], submitted: ['Waiting for DM approval', 'warn'], published: ['Shared with the party', 'ok'], gm: ['GM only', 'gm'] };
+// Private entries are read by their writer and the DMs. A player asks to publish one; a DM approves or denies it.
+const JS = { draft: ['Private (writer and DM)', ''], submitted: ['Waiting for DM approval', 'warn'], published: ['Published', 'ok'], gm: ['DM only', 'gm'] };
+const byGm = r => S.party.find(p => p.user_id === r.author)?.role === 'gm';
+const setEntry = (id, status) => q(sb.from('journal_entries').update({ status }).eq('id', id));
 export async function journalPage(m, filter = 'all') {
-  const gm = isGM();
-  const rows = await q(sb.from('journal_entries').select('*').eq('campaign_id', S.camp.id).order('updated_at', { ascending: false }));
-  const waiting = rows.filter(r => r.status === 'submitted' && r.author !== S.user.id);
-  const focus = rows.find(r => r.id === filter)?.id; if (focus) filter = 'all'; // the address of one entry
-  const shown = rows.filter(r => filter === 'all' ? true : filter === 'mine' ? r.author === S.user.id : filter === 'review' ? r.status === 'submitted' : r.kind === filter);
-  m.innerHTML = `<div class="pagehead"><div><h1>Campaign journal</h1><p>${gm ? 'Players write here. Entries reach the whole party once you approve them.' : 'Write down what your crew discovers. The Dungeon Master approves entries before the whole party sees them.'}</p></div><button class="primary" id="nj">✒️ New entry</button></div>
-   <nav class="tabs"><a href="${route('journal', 'all')}" class="${filter === 'all' ? 'on' : ''}">Everything</a><a href="${route('journal', 'mine')}" class="${filter === 'mine' ? 'on' : ''}">Mine</a>${gm ? `<a href="${route('journal', 'review')}" class="${filter === 'review' ? 'on' : ''}">To approve ${waiting.length ? `<span class="badge">${waiting.length}</span>` : ''}</a>` : ''}
-    ${Object.entries(JK).map(([k, l]) => `<a href="${route('journal', k)}" class="${filter === k ? 'on' : ''}">${l}</a>`).join('')}</nav>
-   ${shown.length ? shown.map(r => `<article class="card ${r.id === focus ? 'here' : ''}"><div class="row"><h3 style="margin:0">${esc(r.title)}</h3><span class="tag">${esc(JK[r.kind])}</span>${r.status !== 'published' || gm ? `<span class="tag ${JS[r.status][1]}">${JS[r.status][0]}</span>` : ''}<span class="spacer"></span><span class="note">${esc(nameOf(r.author))} · ${esc(ago(r.updated_at))}</span></div>
+  const gm = isGM(), me = S.user.id;
+  let rows = [], waiting = [], find = '', focus;
+  const load = async () => {
+    const [entries, recaps] = await Promise.all([
+      q(sb.from('journal_entries').select('*').eq('campaign_id', S.camp.id)),
+      q(sb.from('campaign_sessions').select('id,number,title,recap,starts_at,ended_at,updated_at').eq('campaign_id', S.camp.id).eq('recap_published', true).neq('recap', ''))
+    ]);
+    rows = [...entries.map(r => ({ ...r, at: r.updated_at, who: nameOf(r.author) })),
+      ...recaps.map(s => ({ id: s.id, recap: true, title: `${s.number ? `Session ${s.number}` : 'Session'}${s.title ? ': ' + s.title : ''}`, body: s.recap, at: s.ended_at || s.starts_at || s.updated_at, who: '' }))]
+      .sort((a, b) => new Date(b.at) - new Date(a.at));
+    waiting = entries.filter(r => r.status === 'submitted' && r.author !== me);
+  };
+  await load();
+  focus = rows.find(r => r.id === filter)?.id; // the address of one entry
+  if (!['mine', 'review'].includes(filter) || (filter === 'review' && !gm)) filter = 'all';
+  m.innerHTML = `<div class="pagehead"><div><h1>Campaign journal</h1><p>${gm ? 'The story so far: published entries and session recaps. You can read players’ private entries, and you approve what they publish.' : 'The story so far: published entries and session recaps. Your own entries stay between you and the Dungeon Master until you publish them.'}</p></div><button class="primary" id="nj">✒️ New entry</button></div>
+   <nav class="tabs" id="jtabs"></nav>
+   <input type="search" id="jfind" placeholder="Search the journal…" aria-label="Search the journal" style="margin-bottom:12px">
+   <div id="jlist"></div>`;
+  const buttons = r => {
+    if (r.recap) return `<a class="btn small" href="${route(gm ? 'sessions' : 'calendar', r.id)}">📅 Open the session</a>`;
+    const mine = r.author === me, b = (to, label, cls = '') => `<button class="small ${cls}" data-js="${r.id}" data-to="${to}">${label}</button>`;
+    return (gm && r.status === 'submitted' && !mine ? b('published', 'Approve', 'primary') + `<button class="small" data-deny="${r.id}">Deny</button>` : '')
+      + (gm && mine && r.status !== 'published' ? b('published', 'Publish', 'primary') : '')
+      + (!gm && mine && r.status === 'draft' ? b('submitted', 'Publish to the campaign', 'primary') : '')
+      + (!gm && mine && r.status === 'submitted' ? b('draft', 'Keep private') : '')
+      + (r.status === 'published' && (mine || gm) ? b(byGm(r) ? 'gm' : 'draft', 'Make private') : '')
+      + (mine || gm ? `<button class="small" data-je="${r.id}">Edit</button>` : '');
+  };
+  const card = r => `<article class="card ${r.id === focus ? 'here' : ''}"><div class="row"><h3 style="margin:0">${esc(r.title)}</h3>${r.recap ? '<span class="tag">Session recap</span>' : r.status !== 'published' ? `<span class="tag ${JS[r.status][1]}">${JS[r.status][0]}</span>` : ''}<span class="spacer"></span><span class="note">${r.who ? esc(r.who) + ' · ' : ''}${esc(ago(r.at))}</span></div>
      ${r.image_url ? `<img data-file="${esc(r.image_url)}" alt="" style="max-width:100%;max-height:360px;border-radius:8px;margin-top:8px">` : ''}<div class="prose" style="margin-top:6px">${fmt(r.body)}</div>
-     <div class="row" style="margin-top:8px">${r.author === S.user.id || gm ? `<button class="small" data-je="${r.id}">Edit</button>` : ''}${gm && r.status !== 'published' ? `<button class="small primary" data-js="${r.id}" data-to="published">Share with party</button>` : ''}${gm && r.status === 'published' ? `<button class="small" data-js="${r.id}" data-to="gm">Hide from players</button>` : ''}${!gm && r.author === S.user.id && r.status === 'draft' ? `<button class="small primary" data-js="${r.id}" data-to="submitted">Send to the DM</button>` : ''}</div></article>`).join('')
-     : '<div class="empty">No entries here yet.</div>'}`;
-  await hydrateFiles(m);
+     <div class="row" style="margin-top:8px">${buttons(r)}</div></article>`;
+  const draw = async () => {
+    const tab = (k, label) => `<a href="${route('journal', k)}" class="${filter === k ? 'on' : ''}">${label}</a>`;
+    $('#jtabs', m).innerHTML = tab('all', 'Everything') + tab('mine', 'Mine') + (gm && (waiting.length || filter === 'review') ? tab('review', `To approve ${waiting.length ? `<span class="badge">${waiting.length}</span>` : ''}`) : '');
+    const words = find.toLowerCase().split(/\s+/).filter(Boolean);
+    const shown = (filter === 'mine' ? rows.filter(r => r.author === me) : filter === 'review' ? waiting : rows)
+      .filter(r => { const t = `${r.title} ${r.body} ${r.who}`.toLowerCase(); return words.every(w => t.includes(w)); });
+    const list = $('#jlist', m);
+    list.innerHTML = shown.map(card).join('') || `<div class="empty">${words.length ? 'Nothing in the journal matches that.' : filter === 'review' ? 'Nothing is waiting for you.' : 'No entries here yet.'}</div>`;
+    const entry = id => rows.find(r => r.id === id);
+    $$('[data-je]', list).forEach(b => act(b, () => journalDialog(entry(b.dataset.je), refresh)));
+    $$('[data-js]', list).forEach(b => act(b, async () => { const to = b.dataset.to; await setEntry(b.dataset.js, to); toast(to === 'published' ? 'Published to the campaign.' : to === 'submitted' ? 'Sent to the Dungeon Master to approve.' : 'This entry is private now.'); await refresh(); }));
+    $$('[data-deny]', list).forEach(b => act(b, () => denyDialog(entry(b.dataset.deny), refresh)));
+    await hydrateFiles(list);
+  };
+  const refresh = async () => { await load(); if (m.isConnected && $('#jlist', m)) await draw(); };
+  $('#jfind', m).oninput = e => { find = e.target.value.trim(); draw().catch(fail); };
+  act($('#nj', m), () => journalDialog(null, refresh));
+  await draw();
   if (focus) $('.here', m)?.scrollIntoView({ block: 'center' });
-  act($('#nj', m), () => journalDialog(null, () => journalPage(m, filter)));
-  $$('[data-je]', m).forEach(b => act(b, () => journalDialog(rows.find(r => r.id === b.dataset.je), () => journalPage(m, filter))));
-  $$('[data-js]', m).forEach(b => act(b, async () => { await q(sb.from('journal_entries').update({ status: b.dataset.to }).eq('id', b.dataset.js)); toast(b.dataset.to === 'published' ? 'Shared with the party.' : b.dataset.to === 'submitted' ? 'Sent to the Dungeon Master.' : 'Hidden from players.'); journalPage(m, filter); }));
-  on('journal_entries', () => { if (!$('#dlg').open) journalPage(m, filter); });
+  for (const t of ['journal_entries', 'campaign_sessions']) on(t, () => { if (!$('#dlg').open) refresh().catch(fail); });
+}
+
+// Denying returns the entry to its writer as a private one, and tells them in a private message.
+function denyDialog(r, done) {
+  const d = dialog(`<form id="jdf"><h2>Deny “${esc(r.title)}”?</h2><p>It goes back to being private. ${esc(r.who)} gets a private message from you saying so.</p>
+   <label class="fld"><span>Reason (optional)</span><textarea name="why" rows="3" maxlength="1000"></textarea></label>
+   <div class="row end"><button type="button" onclick="this.closest('dialog').close()">Cancel</button><button class="primary">Deny</button></div></form>`);
+  $('#jdf', d).onsubmit = async e => {
+    e.preventDefault(); const b = $('button.primary', d), why = e.target.why.value.trim(); if (b.disabled) return; b.disabled = true;
+    try {
+      await setEntry(r.id, 'draft');
+      closeDialog(); done?.();
+      const th = await q(sb.rpc('start_dm', { p_campaign: S.camp.id, p_users: [r.author] }));
+      await q(sb.from('dm_messages').insert({ thread_id: th, campaign_id: S.camp.id, body: `Your journal entry “${r.title}” wasn't approved, so it is still private.${why ? '\n' + why : ''}` }));
+      toast(`Denied. ${esc(r.who)} has a message about it.`);
+    } catch (x) { fail(x); b.disabled = false; }
+  };
 }
 
 function journalDialog(r, done) {
-  const gm = isGM();
+  const gm = isGM(), theirs = r && r.author !== S.user.id;
+  // A DM editing a player's entry leaves it as private, waiting or published as it was.
+  const choices = theirs ? [] : gm ? [['published', 'Publish to the campaign'], ['gm', 'Private: only Dungeon Masters']] : [['draft', 'Private: only you and the Dungeon Master'], ['submitted', 'Publish to the campaign, once the Dungeon Master approves']];
+  const now = !r ? choices[0]?.[0] : gm ? (r.status === 'published' ? 'published' : 'gm') : r.status === 'draft' ? 'draft' : 'submitted';
   const d = dialog(`<form id="jf"><h2>${r ? 'Edit entry' : 'New journal entry'}</h2>
-   <div class="grid2"><label class="fld"><span>Title</span><input name="title" maxlength="160" required value="${esc(r?.title || '')}"></label>
-   <label class="fld"><span>Kind</span><select name="kind">${Object.entries(JK).map(([k, l]) => `<option value="${k}" ${r?.kind === k ? 'selected' : ''}>${l}</option>`).join('')}</select></label></div>
+   <label class="fld"><span>Title</span><input name="title" maxlength="160" required value="${esc(r?.title || '')}"></label>
    <label class="fld"><span>Entry</span><textarea name="body" rows="8" maxlength="20000">${esc(r?.body || '')}</textarea></label>
    <label class="fld"><span>Picture or sketch (optional)</span><input type="file" name="img" accept="image/*"></label>
-   <label class="fld"><span>Visibility</span><select name="status">${(gm ? ['published', 'gm', 'draft'] : ['submitted', 'draft']).map(s => `<option value="${s}" ${(r?.status || (gm ? 'published' : 'submitted')) === s ? 'selected' : ''}>${JS[s][0]}</option>`).join('')}</select></label>
-   ${r && !gm && r.status === 'published' ? '<p class="note">Changing a shared entry sends it back to the Dungeon Master for approval.</p>' : ''}
-   <div class="row end">${r ? '<button type="button" class="danger" id="jdel">Delete</button><span class="spacer"></span>' : ''}<button type="button" onclick="this.closest('dialog').close()">Cancel</button><button class="primary">Save</button></div></form>`, { wide: true });
+   ${choices.length ? `<fieldset style="border:1px solid var(--line);border-radius:8px"><legend>Who can see it</legend>${choices.map(([k, l]) => `<label class="check"><input type="radio" name="status" value="${k}" ${k === now ? 'checked' : ''}> ${l}</label>`).join('')}</fieldset>` : ''}
+   ${r && !gm && r.status === 'published' ? '<p class="note">Changing a published entry sends it back to the Dungeon Master for approval.</p>' : ''}
+   <div class="row end" style="margin-top:12px">${r ? '<button type="button" class="danger" id="jdel">Delete</button><span class="spacer"></span>' : ''}<button type="button" onclick="this.closest('dialog').close()">Cancel</button><button class="primary">Save</button></div></form>`, { wide: true });
   $('#jf', d).onsubmit = async e => {
     e.preventDefault(); const f = e.target; const v = Object.fromEntries(new FormData(f));
     try {
       const file = f.img.files[0]; const img = file ? await uploadFile(file, 'shared/' + S.user.id) : r?.image_url || null;
-      const row = { campaign_id: S.camp.id, title: v.title.trim(), kind: v.kind, body: v.body, status: v.status, image_url: img };
+      const row = { campaign_id: S.camp.id, title: v.title.trim(), body: v.body, image_url: img, ...(v.status ? { status: v.status } : {}) };
       if (r) await q(sb.from('journal_entries').update(row).eq('id', r.id)); else await q(sb.from('journal_entries').insert(row));
-      closeDialog(); toast('Journal saved.'); done?.();
+      closeDialog(); toast(v.status === 'submitted' ? 'Sent to the Dungeon Master to approve.' : 'Journal saved.'); done?.();
     } catch (x) { fail(x); }
   };
   act($('#jdel', d), async () => { if (!await confirmBox('Delete this entry?', 'Delete', true)) return; await q(sb.from('journal_entries').delete().eq('id', r.id)); closeDialog(); done?.(); });
