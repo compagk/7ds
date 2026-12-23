@@ -175,6 +175,8 @@ button:disabled{opacity:.45;cursor:not-allowed}
 .pcard{padding:0;overflow:hidden;display:flex;flex-direction:column;text-align:left;border-width:2px;background:var(--paper2)}
 .pcard img{width:100%;aspect-ratio:4/5;object-fit:cover;object-position:top;display:block;transition:transform .3s}.pcard:hover img{transform:scale(1.04)}
 .pcard span{padding:8px 10px;display:flex;flex-direction:column}.pcard small{color:var(--mute)}
+/* The chosen island's text opens right under its row; dense lets the next cards fill the gap. */
+.igrid{grid-auto-flow:dense}.igrid .detail{grid-column:1/-1;margin:0}.igrid .pcard img{aspect-ratio:3/2}.detail.island{margin:12px 0}.detail.island>img{align-self:flex-start;width:300px;max-width:100%;aspect-ratio:3/2}.isle summary{cursor:pointer;min-height:40px;display:list-item;padding:8px 0;font-weight:700}
 .pcard.on,.ocard.on,.kcard.on,.dcard.on,.scard.on,.opt.on{border-color:var(--brass);background:var(--brassbg);box-shadow:0 0 0 2px var(--brass)}
 .detail{display:flex;gap:16px;margin-top:16px;background:var(--paper2);border-radius:12px;padding:14px;flex-wrap:wrap}.detail>img{width:150px;aspect-ratio:3/4;object-fit:cover;object-position:top;border-radius:10px}.detail>div{flex:1 1 280px}.detail h3{margin-top:0}
 .opts{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:8px}.opt{text-align:left;display:flex;flex-direction:column}.opt small{color:var(--mute)}
