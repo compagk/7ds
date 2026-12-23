@@ -236,8 +236,8 @@ function denyDialog(r, done) {
 
 function journalDialog(r, done) {
   const gm = isGM(), theirs = r && r.author !== S.user.id;
-  // A DM editing a player's entry leaves it as private, waiting or published as it was.
-  const choices = theirs ? [] : gm ? [['published', 'Publish to the campaign'], ['gm', 'Private: only Dungeon Masters']] : [['draft', 'Private: only you and the Dungeon Master'], ['submitted', 'Publish to the campaign, once the Dungeon Master approves']];
+  // New entries start private (the first choice). A DM editing a player's entry leaves it as private, waiting or published as it was.
+  const choices = theirs ? [] : gm ? [['gm', 'Private: only Dungeon Masters'], ['published', 'Publish to the campaign']] : [['draft', 'Private: only you and the Dungeon Master'], ['submitted', 'Publish to the campaign, once the Dungeon Master approves']];
   const now = !r ? choices[0]?.[0] : gm ? (r.status === 'published' ? 'published' : 'gm') : r.status === 'draft' ? 'draft' : 'submitted';
   const d = dialog(`<form id="jf"><h2>${r ? 'Edit entry' : 'New journal entry'}</h2>
    <label class="fld"><span>Title</span><input name="title" maxlength="160" required value="${esc(r?.title || '')}"></label>
