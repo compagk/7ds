@@ -31,7 +31,7 @@ ok(await mara.sb.rpc('select_character', { p_campaign: cid, p_char: 'c1' }));
 const npc = ok(await gm.sb.from('codex').insert({ campaign_id: cid, kind: 'npc', name: 'Old Pike', summary: 'Mends nets.' }).select().single());
 ok(await gm.sb.from('monsters').insert({ campaign_id: cid, name: 'Dock rat', data: { ac: 11, hp: 4, cr: '0', text: 'Bite +2.' } }));
 const node = async (kind, title, parent_id, content = {}) => ok(await gm.sb.from('adventure_nodes').insert({ campaign_id: cid, kind, title, parent_id, sort: 0, content }).select().single());
-const adv = await node('adventure', 'Trial', null), s1 = await node('scene', 'The quay', adv.id, { summary: 'Fog on the water.', encounters: [{ name: 'Brawl', foes: [{ name: 'Bruiser', ac: 12, hp: 20, text: 'Fists +4.' }] }] }), s2 = await node('scene', 'The hold', adv.id, { summary: 'Dark below.' });
+const adv = await node('adventure', 'Trial', null), s1 = await node('scene', 'The quay', adv.id, { summary: 'Fog on the water.', readaloud: ['Fog rolls over the quay and swallows the lamps.', 'A bell rings twice.'], encounters: [{ name: 'Brawl', foes: [{ name: 'Bruiser', ac: 12, hp: 20, text: 'Fists +4.' }] }] }), s2 = await node('scene', 'The hold', adv.id, { summary: 'Dark below.' });
 ok(await gm.sb.from('campaigns').update({ current_node: s1.id }).eq('id', cid));
 
 const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
@@ -173,6 +173,29 @@ await step('two devices changing the screen at the same time both keep their cha
 await step('the scene card follows the scene chosen at the table', async () => {
   await W.click('.gs-pages button:has-text("Main")'); await W.waitForSelector('.k-scene:has-text("Fog on the water.")'); assert.equal(await W.locator('.k-scene button.primary').count(), 0);
   await G.click('[data-tab=scene]'); await G.selectOption('#scenepick', s2.id); await W.waitForSelector('.k-scene:has-text("Dark below.")');
+});
+await step('the teleprompter follows the scene, scrolls at a reading pace and stops after each passage', async () => {
+  await W.click('[data-add]'); await W.fill('.gs-drawer input[type=search]', 'teleprompter'); await W.click('[aria-label="Add Teleprompter"]'); await W.click('[data-close]');
+  await W.waitForSelector('.tp:has-text("“The hold” has no read-aloud text")'); assert.equal(await W.isDisabled('.tp [data-play]'), true);
+  await G.selectOption('#scenepick', s1.id); await W.waitForSelector('.tp-at:has-text("1 of 2")'); assert.equal(await W.locator('.tp-p').count(), 2);
+  const y = () => W.$eval('.tp-stage', e => e.scrollTop), secs = async () => { const t = Date.now(); await W.click('.tp [data-play]'); await W.waitForSelector('.tp [data-play]:has-text("Pause")'); await W.waitForFunction(() => !document.querySelector('.tp.on')); return (Date.now() - t) / 1000; };
+  const t = await secs(); assert.ok(t > 3.5 && t < 6.5, `9 words at 130 a minute take about 4 seconds: ${t}`); // the next passage is ready at the reading line
+  await W.waitForSelector('.tp-at:has-text("2 of 2")'); const line = await W.$eval('.tp-stage', e => { const b = e.getBoundingClientRect(); return (e.querySelectorAll('.tp-p')[1].getBoundingClientRect().top - b.top) / b.height; }); assert.ok(Math.abs(line - .24) < .02, 'at the line: ' + line);
+  await secs(); await W.click('.tp [data-play]:has-text("Again")'); await W.waitForFunction(() => document.querySelector('.tp-stage').scrollTop < 40); await W.focus('.tp-stage'); await W.keyboard.press(' '); await W.waitForSelector('.tp [data-play]:has-text("Play")');
+  const was = await y(); await W.waitForTimeout(300); assert.equal(await y(), was, 'paused'); await W.keyboard.press('PageDown'); await W.waitForSelector('.tp-at:has-text("2 of 2")'); await W.keyboard.press('Home'); assert.equal(await y(), 0);
+});
+await step('the teleprompter reads the DM\'s own script, which follows edits made on a note card beside it', async () => {
+  await W.click('.tp [data-new]'); await W.fill('#tpf input', 'Opening'); await W.fill('#tpf textarea', 'Welcome <b>back</b>, sailors.\n---\nLast time you ran.'); await W.click('#tpf .primary');
+  await W.waitForSelector('.tp-p:has-text("Welcome <b>back</b>, sailors.")'); assert.equal(await W.locator('.tp-p').count(), 2); assert.equal(await W.locator('.k-prompter .gs-t').textContent(), 'Opening');
+  await W.keyboard.press('ArrowUp'); await W.waitForSelector('.tp-wpm:has-text("140 wpm")'); const px = () => W.$eval('.tp-text', e => parseFloat(getComputedStyle(e).fontSize)), small = await px(); await W.click('.tp [data-size="1"]'); assert.ok(await px() > small);
+  await until('saved', async () => (await layout()).pages.some(p => p.cards.some(c => c.k === 'prompter' && c.src?.startsWith('note:'))));
+  await W.reload(); await W.waitForSelector('.tp-p:has-text("Last time")'); await W.waitForSelector('.tp-wpm:has-text("140 wpm")'); assert.equal(await W.locator('.tp select').evaluate(e => e.selectedOptions[0].text), 'Opening');
+  await W.click('[data-add]'); await W.fill('.gs-drawer input[type=search]', 'opening'); await W.click('[aria-label="Add Opening"]'); await W.click('[data-close]');
+  await W.locator('.k-note .gs-note').fill('Welcome aboard.'); await W.waitForSelector('.tp-p:has-text("Welcome aboard.")'); await W.click('.tp [data-edit]'); assert.equal(await W.inputValue('#tpf textarea'), 'Welcome aboard.');
+  await W.fill('#tpf textarea', 'Welcome home.'); await W.click('#tpf .primary'); await W.waitForFunction(() => document.querySelector('.k-note .gs-note').value === 'Welcome home.'); await W.locator('.k-note .gs-x').click();
+  await go(G, 'screen'); await G.waitForSelector('.tp-p:has-text("Welcome home.")'); await G.click('.tp [data-full]'); await G.waitForFunction(() => document.fullscreenElement?.matches('.tp') && parseFloat(getComputedStyle(document.querySelector('.tp-text')).fontSize) > 60);
+  await G.waitForTimeout(300); await G.screenshot({ path: `${SHOTS}/screen-prompter-full.png` }); await G.click('.tp [data-full]'); await G.waitForFunction(() => !document.fullscreenElement); await go(G, 'table'); await G.waitForSelector('#vscreen');
+  await W.selectOption('.tp select', 'scene:' + s1.id); await W.waitForSelector('.tp-p:has-text("A bell rings twice.")'); await W.locator('.k-prompter').screenshot({ path: `${SHOTS}/screen-prompter.png` });
 });
 await step('the fight card follows the fight, with the stat block of whoever is acting', async () => {
   const e = ok(await gm.sb.from('encounters').insert({ campaign_id: cid, name: 'Dock fight', status: 'prepared' }).select().single());
