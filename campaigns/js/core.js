@@ -230,7 +230,7 @@ export function go(hash) { if (location.hash === hash) dispatchEvent(new HashCha
 // Book and adventure HTML comes from the converted PDFs. It is cleaned against an allow-list
 // before display, so stored content can never run scripts or load outside resources.
 const ALLOW_TAGS = new Set(['P', 'H2', 'H3', 'H4', 'H5', 'B', 'I', 'EM', 'STRONG', 'A', 'BLOCKQUOTE', 'ASIDE', 'DETAILS', 'SUMMARY', 'TABLE', 'THEAD', 'TBODY', 'TR', 'TH', 'TD', 'FIGURE', 'IMG', 'FIGCAPTION', 'SECTION', 'NAV', 'UL', 'OL', 'LI', 'BR', 'SPAN', 'SMALL', 'MARK']);
-const ALLOW_ATTR = { '*': ['class'], A: ['data-doc', 'data-page'], IMG: ['data-lib', 'alt', 'loading'], SECTION: ['data-page'], DETAILS: ['open'] };
+const ALLOW_ATTR = { '*': ['class'], A: ['data-doc', 'data-page'], IMG: ['data-lib', 'data-island', 'alt', 'loading'], SECTION: ['data-page'], DETAILS: ['open'] };
 export function clean(html) {
   const doc = new DOMParser().parseFromString(`<div>${html || ''}</div>`, 'text/html');
   const walk = el => {
@@ -243,6 +243,8 @@ export function clean(html) {
       }
       const ok = [...ALLOW_ATTR['*'], ...(ALLOW_ATTR[n.tagName] || [])];
       for (const a of [...n.attributes]) if (!ok.includes(a.name)) n.removeAttribute(a.name);
+      // Island pictures are the site's own public files, so they need no signed link.
+      if (n.tagName === 'IMG' && /^[a-z-]+$/.test(n.dataset.island || '')) { n.removeAttribute('data-lib'); n.setAttribute('src', `../assets/islands/${n.dataset.island}.jpg`); continue; }
       if (n.tagName === 'IMG' && !/^[a-z0-9-]+\/img\/[\w.-]+$/.test(n.getAttribute('data-lib') || '')) { n.remove(); continue; }
       walk(n);
     }
