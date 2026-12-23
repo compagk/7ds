@@ -84,8 +84,11 @@ export function openDock(where = {}) {
 function render(fresh = false) {
   const row = $('#cdockrow'); if (!row) return;
   const have = new Map($$('.cwin', row).map(s => [s.dataset.w, s])), keep = new Set();
-  for (const w of [{ list: true }, ...st.wins]) {
-    const k = w.list ? 'list' : wkey(w); keep.add(k);
+  const all = [{ list: true }, ...st.wins];
+  for (const w of all) keep.add(w.list ? 'list' : wkey(w));
+  for (const [k, s] of have) if (!keep.has(k)) s.remove();
+  for (const [i, w] of all.entries()) {
+    const k = w.list ? 'list' : wkey(w);
     let s = have.get(k);
     if (!s) {
       s = Object.assign(document.createElement('section'), { className: 'cwin' + (w.list ? ' cwin-list' : '') });
@@ -94,7 +97,9 @@ function render(fresh = false) {
         ? `<header class="cwin-head"><button type="button" class="cwin-t" id="cdockbtn" data-dock="list" aria-expanded="false" title="Chat and private messages">💬 <span class="cwin-name">Chats</span> ${badge(0)}</button></header><div class="cwin-body" id="cdocklist"></div>`
         : `<header class="cwin-head"><button type="button" class="cwin-t" data-dock="min:${k}" aria-expanded="true" title="Fold or open this chat"><span class="cwin-name"></span> ${badge(0)}</button>${w.kind === 'dm' ? `<button type="button" class="cwin-x cwin-people" data-dock="people:${k}"></button>` : ''}<button type="button" class="cwin-x" data-dock="close:${k}" aria-label="Close this chat">✕</button></header><div class="cwin-body"></div>`;
     }
-    row.append(s); // in order, the Chats tab first: the row runs right to left
+    // In order, the Chats tab first: the row runs right to left. A window already in its place is left
+    // alone, because taking it out and putting it back sends its messages to the top.
+    if (row.children[i] !== s) row.insertBefore(s, row.children[i] || null);
     const open = w.list ? st.list : !w.min, drawn = !!s.dataset.drawn;
     s.classList.toggle('min', !open);
     s.querySelector('.cwin-t').setAttribute('aria-expanded', open);
@@ -106,7 +111,6 @@ function render(fresh = false) {
     if (open && (fresh || !drawn)) { s.dataset.drawn = '1'; drawPane(w, s.querySelector('.cwin-body')); }
     else if (!open && drawn) { const t = s.querySelector('textarea'); if (t?.value) st.drafts[k] = t.value; s.querySelector('.cwin-body').innerHTML = ''; delete s.dataset.drawn; }
   }
-  for (const [k, s] of have) if (!keep.has(k)) s.remove();
   // (Phones: an open chat fills the bottom of the screen, so the round Chats button steps aside
   // instead of covering its message box; the chat's own title bar folds or closes it.)
   row.classList.toggle('win-open', st.wins.some(w => !w.min));
