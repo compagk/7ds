@@ -49,6 +49,7 @@ SB_KEY=... NODE_PATH=$(npm root -g) node nav-e2e.mjs            # links between 
 SB_KEY=... NODE_PATH=$(npm root -g) node ask-e2e.mjs            # right-click "Ask GM assist" (ASSISTANT=<its site folder> also checks the paste)
 SB_KEY=... ADMIN_SQL='docker exec -i <db container> psql -U postgres' NODE_PATH=$(npm root -g) node bugs-e2e.mjs  # bug reports, from a player to the administrator
 SB_KEY=... NODE_PATH=$(npm root -g) node journal-e2e.mjs        # the journal: private entries, approval, recaps, search
+SB_KEY=... NODE_PATH=$(npm root -g) node sound-e2e.mjs          # the soundboard, for the DM and for players who listen in
 node --test refscan.test.mjs                                   # what counts as a page number (needs nothing else)
 node --test brewsort.test.mjs                                  # sorting a document into homebrew (needs nothing else)
 node --test screengrid.test.mjs                                # where its cards go (needs nothing else)

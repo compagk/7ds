@@ -1,6 +1,8 @@
 // Campaign shell: navigation, overview, character choice, crew and invitations, settings.
 import { sb, S, $, $$, esc, q, toast, fail, dialog, closeDialog, act, ago, when, artUrl, uploadArt, clearHandlers, connectRealtime, on, ART, avatar, isGM, route, confirmBox, peopleArt, nameOf, PEOPLES, go } from './core.js';
 import { setChrome, fillSwitcher } from './main.js';
+import { hookSound, leaveSound } from './sound.js';
+import { soundButton } from './soundboard.js';
 import { mountDock, removeDock, dockBadge, popMessage, showing } from './dock.js';
 import { entryRoute, memberRoute, activityRoute, loadNodes, nodeFor } from './ways.js';
 import { reportDialog } from './bugs.js';
@@ -110,8 +112,9 @@ let currentPage = 'home';
 
 export async function open(cid, parts, view) {
   const page = parts[0] || 'home';
+  if (S.camp?.id !== cid) leaveSound(); // (while it is still known who we were there)
   await load(cid);
-  clearHandlers(); hookGlobal();
+  clearHandlers(); hookGlobal(); hookSound(); soundButton();
   currentPage = page;
   fillSwitcher(cid);
   const screen = page === 'screen' && isGM();

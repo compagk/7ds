@@ -358,6 +358,7 @@ const KINDS = {
   scene: { icon: '📖', title: 'Current scene', max: 16, draw: sceneCard },
   prompter: { icon: '📜', title: 'Teleprompter', max: 13, draw: prompterCard },
   conditions: { icon: '🩹', title: 'Conditions', max: 14, draw: async el => { el.innerHTML = `<dl class="gs-dl">${CONDITION_TEXT.map(([n, t]) => `<div><dt>${esc(n)}</dt><dd>${esc(t)}</dd></div>`).join('')}</dl>`; } },
+  sound: { icon: '🔊', title: 'Soundboard', max: 16, draw: async el => (await import('./soundboard.js')).soundboard(el) },
   char: { icon: '🧑', title: 'Character', max: 16, draw: charCard },
   book: { icon: '📚', title: 'Book page', max: 14, draw: bookCard },
   foe: { icon: '🐙', title: 'Creature', max: 14, draw: async (el, { card }) => {
@@ -515,7 +516,7 @@ async function buildIndex() {
   const seen = new Set(), sceneFoes = [];
   for (const n of nodes) for (const e of n.encounters || []) for (const f of e.foes || []) { const k = f.name + '|' + (f.text || ''); if (seen.has(k)) continue; seen.add(k); sceneFoes.push({ cat: 'foes', t: f.name, sub: n.title, card: { k: 'scenefoe', ref: n.id, part: f.name, t: f.name } }); }
   return [
-    ...['party', 'fight', 'scene', 'prompter', 'conditions'].map(k => ({ cat: 'live', t: KINDS[k].title, sub: { party: 'hit points, AC, passives, saves', fight: 'turn order and stat blocks', scene: 'follows the scene you are playing', prompter: 'the book’s read-aloud text or what you type, scrolling by itself', conditions: 'what each one does' }[k], card: { k } })),
+    ...['party', 'fight', 'scene', 'prompter', 'conditions', 'sound'].map(k => ({ cat: 'live', t: KINDS[k].title, sub: { party: 'hit points, AC, passives, saves', fight: 'turn order and stat blocks', scene: 'follows the scene you are playing', prompter: 'the book’s read-aloud text or what you type, scrolling by itself', conditions: 'what each one does', sound: 'music, scene sounds and effects' }[k], card: { k } })),
     ...foes.map(x => ({ cat: 'foes', t: x.name, sub: 'Your bestiary', card: { k: 'foe', ref: x.id, t: x.name } })), ...sceneFoes, ...await bookFoes(),
     ...brew.map(x => ({ cat: 'brew', t: x.name, sub: GROUPS[x.kind].one, card: { k: 'brew', ref: x.id, t: x.name } })),
     ...codex.map(x => ({ cat: 'codex', t: x.name, sub: CODEX[x.kind] || '', card: { k: 'codex', ref: x.id, t: x.name } })),
