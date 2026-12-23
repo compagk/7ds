@@ -55,7 +55,7 @@ await step('a quest links its page and its handout, which open over the page', a
 await step('a player gets links only to what they may open, in quests and in chat', async () => {
   P = await enter(pl); await P.goto(`${BASE}/campaigns/#/c/${cid}/quests`); await P.waitForSelector('#main a.xref[data-hand]');
   assert.deepEqual((await texts(P, '#main a.xref')).sort(), ['Player Handbook page 8', 'Recipe for Quince Jam']);
-  const ch = ok(await pl.sb.from('channels').select('id').eq('campaign_id', cid).limit(1))[0]; ok(await pl.sb.from('messages').insert({ campaign_id: cid, channel_id: ch.id, author: pl.id, body: 'look at page 7, Refs Book' }));
+  const ch = ok(await pl.sb.from('channels').select('id').eq('campaign_id', cid).limit(1))[0]; ok(await dm.sb.from('messages').insert({ campaign_id: cid, channel_id: ch.id, author: dm.id, body: 'look at page 7, Refs Book' }));
   await P.goto(`${BASE}/campaigns/#/c/${cid}/chat/${ch.id}`); await P.waitForSelector('.msg a.xref'); assert.equal((await texts(P, '.msg a.xref'))[0], 'page 7');
   await P.click('.msg a.xref'); await P.waitForSelector('#refdlg .book');
 });
