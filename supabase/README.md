@@ -43,6 +43,8 @@ SB_KEY=... NODE_PATH=$(npm root -g) node play-e2e.mjs           # a fight at the
 SB_KEY=... NODE_PATH=$(npm root -g) node screen-e2e.mjs         # the GM screen in its own window
 SB_KEY=... NODE_PATH=$(npm root -g) node homebrew-e2e.mjs       # homebrew, from the DM's page to a player's sheet
 SB_KEY=... NODE_PATH=$(npm root -g) node invites-e2e.mjs        # inviting players to a session
+SB_KEY=... NODE_PATH=$(npm root -g) node refs-e2e.mjs           # links on page numbers and handout names
+node --test refscan.test.mjs                                   # what counts as a page number (needs nothing else)
 node --test brewsort.test.mjs                                  # sorting a document into homebrew (needs nothing else)
 node --test screengrid.test.mjs                                # where its cards go (needs nothing else)
 SB_KEY=... LIB=<library-out> NODE_PATH=$(npm root -g) node library-e2e.mjs
