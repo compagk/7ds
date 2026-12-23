@@ -707,3 +707,10 @@ body.gs-busy{user-select:none;cursor:grabbing}body.gs-busy iframe{pointer-events
 .hb-tips{padding-left:20px}.hb-tips li{margin:4px 0}
 .hb-check li{align-items:flex-start}.hb-check li.off .main{opacity:.6}.hb-check input[type=checkbox]{margin-top:5px}.hb-check select{width:auto}.hb-miss{color:var(--red)}
 @media(max-width:600px){.hb-check li{flex-wrap:wrap}.hb-check .main{flex:1 1 70%}}
+
+/* Mentions of book pages, handouts and maps, anywhere on the site */
+a.xref{border-bottom:1px dotted currentColor;color:var(--blue);cursor:pointer;text-decoration:none}
+a.xref:hover{border-bottom-style:solid}
+#refdlg{width:min(860px,96vw)}#refdlg .top{position:sticky;top:-20px;z-index:4;background:var(--paper);padding:10px 0;margin-top:-10px}
+#refdlg .walk-bar{position:static}#refdlg img.whole{display:block;max-width:100%;margin:0 auto;border-radius:8px}
+#refdlg iframe{width:100%;height:70vh;border:0}

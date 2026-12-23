@@ -35,7 +35,7 @@ CHIP = re.compile(r'^(?:[A-Z]{1,2}\s?\d{1,3}\s*[›‹]?|[›‹]\s*[A-Z]?\s?\d{
 REF = re.compile(r'^(.{2,40}?)(?:,\s+page\s+|\s*[·•/›]?\s+(?:A\s+)?)(\d{1,3})$')
 BACK = 'Back to the steps'    # printed way back to a path; the site shows its own
 STAT = re.compile(r'^AC \d+,\s*\d+\s*HP')
-XREF = re.compile(r'\b((?:Handbook|PH|GM|Codex)\s+)?(pages?|p\.|PH|GM)\s+(\d{1,3})(?:\s*[–-]\s*(\d{1,3}))?')
+XREF = re.compile(r'\b((?:Handbook|PH|GM|Codex|Adventure Book|GM Reference Manual)\s+)?(pages?|p\.|PH|GM)\s+(\d{1,3})(?:\s*[–-]\s*(\d{1,3}))?')
 
 
 def esc(s):
@@ -297,7 +297,8 @@ def link_refs(text, doc_id, default_doc):
         tgt = default_doc
         key = (pre.strip() or word).upper()
         if key in ('HANDBOOK', 'PH'): tgt = 'player-handbook'
-        elif key == 'GM': tgt = 'gm-manual'
+        elif key in ('GM', 'GM REFERENCE MANUAL'): tgt = 'gm-manual'
+        elif key == 'ADVENTURE BOOK': tgt = 'adventure-book'
         elif key == 'CODEX': tgt = 'godshard-reference'
         return f'<a class="xref" data-doc="{tgt}" data-page="{a}">{m.group(0)}</a>'
     return XREF.sub(sub, text)

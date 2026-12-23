@@ -2,6 +2,7 @@
 import { sb, S, $, $$, esc, q, toast, fail, act, clean, isGM } from './core.js';
 import { pinButton } from './screenwin.js';
 import { walk, walkBar } from './walk.js';
+import { markPages, markMaterial, landOn } from './refs.js';
 
 export const QUICK = {
   'player-handbook': ['Actions & conditions', 'Conditions and resource pools', 'Attacks & timing', 'Damage & recovery', 'Skills at work', 'Resolve and mastery', 'A moment to breathe', 'Technique limits', 'Glossary'],
@@ -23,6 +24,13 @@ export async function loadToc(doc) {
   if (!toc.get(doc)?.length) toc.set(doc, await q(sb.from('library_sections').select('id,ord,level,title,page,pages').eq('doc', doc).order('ord')));
   return toc.get(doc);
 }
+
+// The section a printed page is in; none for a page past the end of the book.
+export function sectionAt(secs, p) {
+  if (p > Math.max(0, ...secs.flatMap(s => s.pages?.length ? s.pages : [s.page || 0]))) return null;
+  return secs.find(s => (s.pages || []).includes(p)) || [...secs].reverse().find(s => s.page != null && s.page <= p);
+}
+export const libLink = link;
 
 export async function page(m, parts, cid) {
   m.classList.remove('full');
@@ -65,7 +73,7 @@ export async function page(m, parts, cid) {
     <div class="row" style="justify-content:space-between;margin-top:20px">${i > 0 ? `<a class="btn" href="${link(cid, docId, sections[i - 1].id)}">‹ ${esc(sections[i - 1].title)}</a>` : '<span></span>'}${i < sections.length - 1 ? `<a class="btn primary" href="${link(cid, docId, sections[i + 1].id)}">${esc(sections[i + 1].title)} ›</a>` : ''}</div>`;
   body.dataset.sec = cur.id;
   { const bar = walkBar(docId, cur.id); if (bar) body.prepend(bar); }
-  enhance(body, docId, cid, all);
+  enhance(body, docId, cid, all).then(() => landOn(body, docId, cur.id), fail);
   if ($('#pin', body)) pinButton($('#pin', body), () => ({ k: 'book', doc: docId, sec: cur.id, t: cur.title }));
   act($('#bmk', body), async () => {
     if (marked) await q(sb.from('library_bookmarks').delete().eq('doc', docId).eq('section', cur.id).eq('user_id', S.user.id));
@@ -99,12 +107,13 @@ export async function enhanceBook(el, docId, cid) { await enhance(el, docId, cid
 
 // Cross-references, sortable tables, expandable stat blocks and private images.
 async function enhance(el, docId, cid, all) {
+  markPages(el, docId);
   for (const a of $$('a.xref', el)) {
     const d = a.dataset.doc || docId, p = +a.dataset.page;
     if (!all.some(x => x.doc === d)) { a.replaceWith(document.createTextNode(a.textContent)); continue; }
     const secs = await loadToc(d);
-    const hit = secs.find(s => (s.pages || []).includes(p)) || [...secs].reverse().find(s => s.page != null && s.page <= p);
-    if (hit) a.href = link(cid, d, hit.id); else a.removeAttribute('href');
+    const hit = sectionAt(secs, p);
+    if (hit) a.href = link(cid, d, hit.id); else a.replaceWith(document.createTextNode(a.textContent));
   }
   walk(el, docId);
   for (const t of $$('table.it', el)) {
@@ -119,6 +128,7 @@ async function enhance(el, docId, cid, all) {
     const { data } = await sb.storage.from('library').createSignedUrl(img.dataset.lib, 3600);
     if (data) img.src = data.signedUrl; else img.closest('figure')?.remove();
   }
+  await markMaterial(el, { book: docId }).catch(e => console.warn(e));
 }
 
 function shelf(m, all, cid) {

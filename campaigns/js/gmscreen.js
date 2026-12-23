@@ -7,6 +7,7 @@ import { screenStore, cardKey, pageAt, addCard, addPage, inScreenWindow, hasAssi
 import { COLS, arrange, settle, group, placeAt, linkTo, takeOut, resizeTo, swap, nextTo } from './screengrid.js';
 import { loadDocs, loadToc, enhanceBook, dropTitle, QUICK } from './library.js';
 import { walkBar, reveal } from './walk.js';
+import { landAt } from './refs.js';
 import { sceneView } from './adventure.js';
 import { loadSheets } from './party.js';
 import { GROUPS, summary } from './brewmodel.js';
@@ -194,7 +195,7 @@ function links(e) {
   const a = e.target.closest('a[href^="#"]'); if (!a || a.target === '_blank' || e.defaultPrevented) return;
   e.preventDefault();
   const m = /\/library\/([^/]+)\/([^/]+)$/.exec(a.getAttribute('href'));
-  if (m) peek(decodeURIComponent(m[1]), decodeURIComponent(m[2])).catch(fail);
+  if (m) peek(decodeURIComponent(m[1]), decodeURIComponent(m[2]), '', a).catch(fail);
   else window.open(a.href, '_blank', 'noopener');
 }
 
@@ -316,7 +317,7 @@ function scores(box) {
 }
 
 // Shows a page of a book over the screen; the whole page or any part of it can be added.
-async function peek(doc, sec, find = '') {
+async function peek(doc, sec, find = '', from = null) {
   const s = await bookPage(doc, sec), name = (await loadDocs()).find(d => d.doc === doc)?.title || '';
   const heads = headings(s.box);
   for (const { h, t, n } of heads) { const b = Object.assign(document.createElement('button'), { type: 'button', className: 'small gs-part', textContent: '➕' }); b.dataset.part = t; b.dataset.n = n; b.title = 'Add only this part'; b.setAttribute('aria-label', `Add only “${t}”`); h.append(' ', b); }
@@ -328,6 +329,7 @@ async function peek(doc, sec, find = '') {
   $$('[data-part]', d).forEach(b => b.onclick = e => { e.preventDefault(); add({ k: 'book', doc, sec, part: b.dataset.part, n: +b.dataset.n, t: plain(b.dataset.part) }); });
   s.box.addEventListener('click', links);
   await enhanceBook(s.box, doc, S.camp.id);
+  if (from) landAt(s.box, from.dataset);
   if (find) {
     const f = find.toLowerCase(), all = $$('h2,h3,h4,h5,p,td', s.box), hit = all.find(x => /^H/.test(x.tagName) && x.textContent.toLowerCase().includes(f)) || all.find(x => x.textContent.toLowerCase().includes(f)) || all.find(x => x.textContent.toLowerCase().includes(f.split(/\s+/)[0]));
     if (hit) { reveal(hit); hit.classList.add('gs-hit'); hit.scrollIntoView({ block: 'center' }); }
