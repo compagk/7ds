@@ -17,7 +17,7 @@ import { askItem } from './askgm.js';
 const COLORS = { pc: '#2b6cb0', npc: '#2f855a', monster: '#9b2c2c', marker: '#b7791f' };
 let st = null; // page state
 // The DM's buttons along the left of the map. Each opens its list over the map; pressing it again closes it.
-const TABS = [['scene', '📖', 'Scene'], ['party', '👥', 'Party'], ['enc', '⚔️', 'Fight'], ['boards', '🗺', 'Boards'], ['tokens', '♟', 'Tokens'], ['models', '🧊', 'Models'], ['handouts', '🖼', 'Handouts'], ['notes', '📝', 'Notes']];
+const TABS = [['scene', '📖', 'Scene'], ['party', '👥', 'Party'], ['enc', '⚔️', 'Fight'], ['boards', '🗺', 'Boards'], ['tokens', '♟', 'Tokens'], ['models', '🧊', 'Models'], ['handouts', '🖼', 'Handouts'], ['notes', '📝', 'Notes'], ['sound', '🔊', 'Sound']];
 
 export async function tablePage(m) {
   const gm = isGM();
@@ -1149,6 +1149,7 @@ async function panel(tab) {
       const { scenePanel } = await import('./adventure.js');
       return await scenePanel(box, null, { launch: (...a) => st.fight ? st.fight.launch(...a) : toast('The table is still loading. Try again in a moment.', { err: true }) });
     }
+    if (tab === 'sound') { if (!$('.snd', el)) (await import('./soundboard.js')).soundboard(el); return; } // (it keeps itself up to date)
     if (tab === 'notes' && !$('.vtt-toolbox', el)) { const box = Object.assign(document.createElement('div'), { className: 'vtt-toolbox' }); el.replaceChildren(box); return toolsPanel(box, ['notes']); } // (never redrawn while open: it is being typed in)
   } catch (x) { fail(x); }
 }
