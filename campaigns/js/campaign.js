@@ -4,6 +4,7 @@ import { setChrome, fillSwitcher } from './main.js';
 import { hookSound, leaveSound } from './sound.js';
 import { soundButton } from './soundboard.js';
 import { mountDock, removeDock, dockBadge, popMessage, showing } from './dock.js';
+import * as dock from './dock.js';
 import { entryRoute, memberRoute, activityRoute, loadNodes, nodeFor } from './ways.js';
 import { reportDialog } from './bugs.js';
 import { openScreen, openAssistant, GM_ASSISTANT, hasAssistant } from './screenwin.js';
@@ -99,6 +100,7 @@ function hookGlobal() {
     renderNav(currentPage);
   });
   on('dm_messages', p => {
+    if (p.eventType === 'INSERT') dock.renameDms?.(p.new);
     if (p.eventType !== 'INSERT' || p.new.author === S.user.id) return;
     if (!showing(`[data-dmview="${p.new.thread_id}"]`)) {
       S.unread.dms[p.new.thread_id] = (S.unread.dms[p.new.thread_id] || 0) + 1;

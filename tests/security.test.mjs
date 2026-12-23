@@ -261,6 +261,34 @@ test('private messages stay between participants', async () => {
   assert.equal(ok(await U.p1.sb.from('dm_members').select('hidden').eq('thread_id', t).eq('user_id', U.p1.id))[0].hidden, false);
 });
 
+test('private messages: whoever started a conversation can add people, who read from then on', async () => {
+  const read = async (u, t) => ok(await U[u].sb.from('dm_messages').select('body').eq('thread_id', t).order('created_at')).map(m => m.body);
+  const t = ok(await U.p1.sb.rpc('start_dm', { p_campaign: A, p_users: [U.p2.id], p_title: 'The heist' }));
+  ok(await U.p1.sb.from('dm_messages').insert({ thread_id: t, campaign_id: A, body: 'before' }));
+  // not someone who was only invited to it, not an outsider, not the DM
+  for (const u of ['p2', 'gmA', 'gmB', 'p3']) denied(await U[u].sb.rpc('dm_add', { p_thread: t, p_users: [U.gmB.id] }));
+  denied(await U.anon.sb.rpc('dm_add', { p_thread: t, p_users: [U.gmB.id] }));
+  denied(await U.p1.sb.from('dm_members').insert({ thread_id: t, user_id: U.gmB.id }));
+  // only people in the campaign, all or nothing; nobody twice
+  denied(await U.p1.sb.rpc('dm_add', { p_thread: t, p_users: [U.gmB.id, U.p3.id] }));
+  assert.deepEqual(await read('gmB', t), []);
+  denied(await U.p1.sb.rpc('dm_add', { p_thread: t, p_users: [U.p2.id] }));
+  denied(await U.p1.sb.rpc('dm_add', { p_thread: t, p_users: [] }));
+  const m = ok(await U.p1.sb.rpc('dm_add', { p_thread: t, p_users: [U.gmB.id, U.gmB.id, U.p2.id] }));
+  assert.match(m.body, /^➕ Added gmB to/); assert.equal(m.author, U.p1.id);
+  assert.equal(ok(await U.gmB.sb.rpc('unread', { p_campaign: A })).dms[t], 1);
+  ok(await U.p2.sb.from('dm_messages').insert({ thread_id: t, campaign_id: A, body: 'after' }));
+  assert.deepEqual(await read('gmB', t), [m.body, 'after']);
+  assert.deepEqual(await read('p2', t), ['before', m.body, 'after']);
+  assert.deepEqual(await read('gmA', t), []);
+  ok(await U.gmB.sb.from('dm_messages').insert({ thread_id: t, campaign_id: A, body: 'hello' }));
+  // the person added cannot add others; the DM can add to a conversation they started
+  denied(await U.gmB.sb.rpc('dm_add', { p_thread: t, p_users: [U.gmA.id] }));
+  const g = ok(await U.gmA.sb.rpc('start_dm', { p_campaign: A, p_users: [U.p1.id], p_title: 'DM and friends' }));
+  ok(await U.gmA.sb.rpc('dm_add', { p_thread: g, p_users: [U.p2.id] }));
+  assert.equal((await read('p2', g)).length, 1);
+});
+
 test('journal: players submit, DM publishes', async () => {
   const j = ok(await U.p1.sb.from('journal_entries').insert({ campaign_id: A, title: 'Strange tattoo', body: 'On the harbormaster', status: 'submitted' }).select().single());
   denied(await U.p1.sb.from('journal_entries').insert({ campaign_id: A, title: 'x', status: 'published' }));
