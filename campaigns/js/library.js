@@ -1,6 +1,7 @@
 // Reference library: chapter navigation, full-text search, bookmarks, cross-references, quick reference.
 import { sb, S, $, $$, esc, q, toast, fail, act, clean, isGM } from './core.js';
 import { pinButton } from './screenwin.js';
+import { walk, walkBar } from './walk.js';
 
 export const QUICK = {
   'player-handbook': ['Actions & conditions', 'Conditions and resource pools', 'Attacks & timing', 'Damage & recovery', 'Skills at work', 'Resolve and mastery', 'A moment to breathe', 'Technique limits', 'Glossary'],
@@ -62,6 +63,8 @@ export async function page(m, parts, cid) {
     <button class="small" id="bmk">${marked ? '🔖 Bookmarked' : '🔖 Bookmark'}</button>${cid && isGM() ? '<button class="small" id="pin" title="Keep this page on your GM screen">🖥 Add to GM screen</button>' : ''}${doc.pdf_path ? `<button class="small" id="orig">📄 Original page</button>` : docId === 'player-handbook' ? `<a class="btn small" href="../handbook.pdf#page=${sec.pdf_page || sec.page || 1}" target="_blank" rel="noopener">📄 Original page</a>` : ''}</div>
     <h2>${esc(sec.title)}</h2>${sec.html ? dropTitle(clean(sec.html), sec.title) : `<p class="prose">${esc(sec.body)}</p>`}
     <div class="row" style="justify-content:space-between;margin-top:20px">${i > 0 ? `<a class="btn" href="${link(cid, docId, sections[i - 1].id)}">‹ ${esc(sections[i - 1].title)}</a>` : '<span></span>'}${i < sections.length - 1 ? `<a class="btn primary" href="${link(cid, docId, sections[i + 1].id)}">${esc(sections[i + 1].title)} ›</a>` : ''}</div>`;
+  body.dataset.sec = cur.id;
+  { const bar = walkBar(docId, cur.id); if (bar) body.prepend(bar); }
   enhance(body, docId, cid, all);
   if ($('#pin', body)) pinButton($('#pin', body), () => ({ k: 'book', doc: docId, sec: cur.id, t: cur.title }));
   act($('#bmk', body), async () => {
@@ -103,6 +106,7 @@ async function enhance(el, docId, cid, all) {
     const hit = secs.find(s => (s.pages || []).includes(p)) || [...secs].reverse().find(s => s.page != null && s.page <= p);
     if (hit) a.href = link(cid, d, hit.id); else a.removeAttribute('href');
   }
+  walk(el, docId);
   for (const t of $$('table.it', el)) {
     const rows = [...t.tBodies[0]?.rows || []];
     if (rows.length > 8) { const f = document.createElement('input'); f.type = 'search'; f.placeholder = 'Filter this table…'; f.setAttribute('aria-label', 'Filter table'); f.oninput = () => { const v = f.value.toLowerCase(); rows.forEach(r => r.hidden = !!v && !r.textContent.toLowerCase().includes(v)); }; t.before(f); }
