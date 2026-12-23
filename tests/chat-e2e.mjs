@@ -40,6 +40,8 @@ const openDock = async (p, id) => { if (!await p.locator(`[data-dock="open:dm:${
 await step('the DM adds a player from the docked chat', async () => {
   await Promise.all([at(g, 'home'), at(m, 'home'), at(t, 'home'), at(w, 'messages')]);
   await Promise.all([openDock(g, dm), openDock(m, dm), t.waitForSelector('#cdockbtn'), w.waitForSelector('#newdm')]);
+  // (a local stack that has just started takes a moment to send live updates)
+  for (let i = 0; i < 20 && !await win(m, dm).getByText('ping').count(); i++) { ok(await gm.sb.from('dm_messages').insert({ thread_id: dm, campaign_id: cid, body: 'ping' })); await m.waitForTimeout(1000); }
   await win(m, dm).locator('#body').fill('half-written');
   await win(g, dm).locator('.cwin-people').click(); await g.waitForSelector('#dpf');
   await g.screenshot({ path: `${SHOTS}/chat-add.png` });
@@ -69,6 +71,28 @@ await step('a player adds people from the Messages page, and it appears on a pho
   await m.waitForSelector('.pane .head h3 >> text=Wren'); await m.waitForSelector('#dmlinks a.on >> text=Wren');
   await w.waitForSelector('#dmlinks a >> text=Mara'); await w.click('#dmlinks a'); await w.waitForSelector('.msg >> text=Added Wren');
   await m.screenshot({ path: `${SHOTS}/chat-page.png` });
+});
+await step('the messages keep their place when menus open', async () => {
+  const lines = Array.from({ length: 45 }, (_, i) => ({ thread_id: dm, campaign_id: cid, body: 'Line ' + i }));
+  for (const l of lines) ok(await gm.sb.from('dm_messages').insert(l));
+  const msgs = win(g, dm).locator('.msgs'), top = () => msgs.evaluate(e => Math.round(e.scrollTop)), left = () => msgs.evaluate(e => Math.round(e.scrollHeight - e.scrollTop - e.clientHeight));
+  await msgs.getByText('Line 44', { exact: true }).waitFor(); await g.waitForTimeout(700);
+  assert.ok(await left() < 3, 'starts at the newest message');
+  const menus = async (check) => {
+    await g.click('#cdockbtn'); await g.waitForTimeout(150); await check('opening the Chats menu');
+    await g.click('#cdockset'); await check('the chat settings'); await g.click('#cdocksetx');
+    await g.click('#cdockbtn'); await g.waitForTimeout(150); await check('closing the Chats menu');
+    await win(g, dm).locator('.cwin-people').click(); await g.waitForSelector('#dpf'); await g.click('#dpf button[type=button]'); await check('the people list');
+    await win(g, dm).locator('#emobtn').click(); await g.waitForSelector('.cpick-emoji'); await g.keyboard.press('Escape'); await check('the emoji picker');
+    await g.click('#cdockbtn'); await g.click('[data-dock^="open:ch:"]'); await g.locator('.cwin[data-w^="ch:"] #body').waitFor(); await g.waitForTimeout(150); await check('opening a second chat');
+    await g.locator('.cwin[data-w^="ch:"] [data-dock^=close]').click(); await g.waitForTimeout(150); await check('closing the second chat');
+  };
+  await menus(async what => assert.ok(await left() < 3, what + ' left the newest message'));
+  await msgs.evaluate(e => { e.scrollTop = 500; }); await g.waitForTimeout(200); const was = await top();
+  await menus(async what => assert.equal(await top(), was, what + ' moved the messages'));
+  // folded and opened again: at the newest message
+  const fold = win(g, dm).locator('.cwin-t'); await fold.click(); await fold.click(); await msgs.getByText('Line 44', { exact: true }).waitFor(); await g.waitForTimeout(300);
+  assert.ok(await left() < 3, 'reopening shows the newest message');
 });
 await step('the message box keeps one size', async () => {
   for (const [p, box] of [[g, win(g, dm).locator('.compose')], [w, w.locator('.compose')]]) {
