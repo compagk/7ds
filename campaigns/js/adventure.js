@@ -1,5 +1,6 @@
 // Interactive Adventure Guide: Adventure > Chapter > Location > Scene, with progress, decisions and actions.
 import { sb, S, $, $$, esc, q, toast, fail, act, dialog, closeDialog, route, fmt, confirmBox, ago, fileUrl, uploadFile, clean, tell } from './core.js';
+import { chips, entriesFor, namedIn } from './ways.js';
 import { enhanceBook } from './library.js';
 import { createEncounter } from './combat.js';
 import { rewardDialog, loadSheets } from './party.js';
@@ -43,18 +44,25 @@ function treeHtml(cur) {
 export async function guidePage(m, id) {
   await loadTree();
   if (!cache.nodes.length) return emptyGuide(m);
-  if (!id) { id = S.camp.current_node && cache.nodes.some(n => n.id === S.camp.current_node) ? S.camp.current_node : scenesInOrder()[0]?.id || cache.nodes[0].id; history.replaceState(null, '', route('adventure', id)); }
+  if (!id) { id = S.camp.current_node && cache.nodes.some(n => n.id === S.camp.current_node) ? S.camp.current_node : scenesInOrder()[0]?.id || cache.nodes[0].id; history.replaceState(history.state, '', route('adventure', id)); }
   const node = await q(sb.from('adventure_nodes').select('*').eq('id', id).maybeSingle());
   if (!node) { m.innerHTML = '<div class="empty">That part of the adventure no longer exists.</div>'; return; }
+  const entries = await q(sb.from('codex').select('id,kind,name').eq('campaign_id', S.camp.id).order('sort'));
   const bookmarks = cache.nodes.filter(n => cache.prog.get(n.id)?.bookmarked);
-  m.innerHTML = `<div class="pagehead"><div><h1>Adventure guide</h1><p>${pathOf(id).slice(0, -1).map(n => esc(n.title)).join(' › ') || 'Choose a scene'}</p></div>
+  m.innerHTML = `<div class="pagehead"><div><h1>Adventure guide</h1><p>${pathOf(id).slice(0, -1).map(n => `<a href="${route('adventure', n.id)}">${esc(n.title)}</a>`).join(' › ') || 'Choose a scene'}</p></div>
    <div class="row">${S.camp.current_node && S.camp.current_node !== id ? `<a class="btn" href="${route('adventure', S.camp.current_node)}">⏯ Resume where you left off</a>` : ''}<button id="addroot">➕ Add adventure</button><button id="importb">📥 Load a published adventure</button></div></div>
    <div class="guide"><nav class="tree" aria-label="Adventure contents">${bookmarks.length ? `<p class="note" style="margin:4px 8px">Bookmarks</p><ul>${bookmarks.map(b => `<li><a href="${route('adventure', b.id)}">🔖 ${esc(b.title)}</a></li>`).join('')}</ul><hr style="border:0;border-top:1px solid var(--line)">` : ''}${treeHtml(id)}</nav>
-   <div id="node">${await nodeHtml(node)}</div></div>`;
+   <div>${waysHtml(node, entries)}<div id="node">${await nodeHtml(node)}</div></div></div>`;
   wireNode(m, node);
   act($('#addroot', m), () => nodeDialog(null, 'adventure', () => guidePage(m, id)));
   act($('#importb', m), () => importDialog(m));
   if (node.kind === 'scene' && S.camp.current_node !== id) { S.camp.current_node = id; tell('scene', id); sb.from('campaigns').update({ current_node: id }).eq('id', S.camp.id).then(() => {}); }
+}
+
+// The quest and place this part belongs to, and the people and places its text names.
+function waysHtml(node, entries) {
+  const own = entriesFor(node.id, cache.nodes, entries), text = JSON.stringify(node.content || {}).replace(/<[^>]+>/g, ' ');
+  return chips([...own, ...namedIn(text, entries).filter(e => !own.includes(e))], 'In this ' + LABEL[node.kind].toLowerCase());
 }
 
 function emptyGuide(m) {

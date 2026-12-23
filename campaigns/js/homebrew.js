@@ -17,7 +17,7 @@ async function save(g, name, data, id) {
 
 let draft = null; // a sorted document waiting to be checked: { cid, name, list }
 
-export async function homebrewPage(m, tab = 'item') {
+export async function homebrewPage(m, tab = 'item', focus) {
   if (tab === 'import') return importPage(m);
   const g = GROUPS[tab] ? tab : 'item', G = GROUPS[g];
   const [all, sheets] = await Promise.all([loadAll(), loadSheets(activePlayers())]);
@@ -30,11 +30,12 @@ export async function homebrewPage(m, tab = 'item') {
    ${rows.length > 8 ? '<label class="fld"><span class="sr">Find</span><input type="search" id="hbfind" placeholder="Find by name or words…"></label>' : ''}
    ${rows.length ? `<div class="cards hb">${rows.map(r => {
     const who = has(r.id);
-    return `<article class="card" data-id="${r.id}"><h3>${esc(r.name)}</h3>${r.data.public_name ? `<p class="note">Players see “${esc(r.data.public_name)}”</p>` : ''}<p class="note">${esc(summary(g, r.data))}</p>
+    return `<article class="card ${r.id === focus ? 'here' : ''}" data-id="${r.id}"><h3>${esc(r.name)}</h3>${r.data.public_name ? `<p class="note">Players see “${esc(r.data.public_name)}”</p>` : ''}<p class="note">${esc(summary(g, r.data))}</p>
       <div class="prose hb-text">${esc(isStat(g) ? r.data.text : r.data.text || '')}</div>${r.data.secret ? `<div class="secret prose">${esc(r.data.secret)}</div>` : ''}
       ${who.length ? `<p>${who.map(([, d]) => `<span class="tag ok">On ${esc(d.name)}'s sheet</span>`).join(' ')}</p>` : ''}
       <div class="row"><button class="small primary" data-give>🎁 Give to…</button><button class="small" data-edit>Edit</button><button class="small" data-copy>Copy</button>${g === 'npc' ? '<button class="small" data-codex title="Adds an entry players can be shown when they meet this person">🏝 Add to NPCs page</button>' : ''}<button class="small" data-pin title="Add to your GM screen">🖥</button><span class="spacer"></span><button class="small ghost" data-del aria-label="Delete ${esc(r.name)}">🗑</button></div></article>`;
   }).join('')}</div>` : `<div class="empty"><p>No homebrew ${G.many.replace(/^[IC]/, x => x.toLowerCase())} yet.</p></div>`}`;
+  if (focus) $('.here', m)?.scrollIntoView({ block: 'center' });
   const again = () => homebrewPage(m, g);
   act($('#hbnew', m), () => editDialog(g, null, async (name, data) => { await save(g, name, data); toast(`${esc(name)} saved. Use “Give to…” to put it on a sheet.`); again(); }));
   if ($('#hbfind', m)) $('#hbfind', m).oninput = e => { const f = e.target.value.trim().toLowerCase(); $$('.hb [data-id]', m).forEach(c => { c.hidden = !!f && !c.textContent.toLowerCase().includes(f); }); };

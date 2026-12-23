@@ -98,16 +98,41 @@ function newPasswordDialog() {
 }
 
 // ---------------------------------------------------------------- routing
-export function setChrome({ nav = false, campName = '', full = false } = {}) {
+// trail = [[label, address], …]: the way from the campaign to this page, each step a link.
+export function setChrome({ nav = false, campName = '', full = false, trail = null } = {}) {
   $('#shell').classList.toggle('wide', !nav);
   $('#nav').hidden = !nav;
-  $('#campname').textContent = campName;
+  $('#campname').innerHTML = (trail || (campName ? [[campName]] : [])).map(([t, to], i, all) => { const last = i === all.length - 1; return `${i ? '<span aria-hidden="true"> › </span>' : ''}${to ? `<a href="${esc(to)}"${last ? ' aria-current="page"' : ''}>${esc(t)}</a>` : esc(t)}`; }).join('');
+  $('#find').hidden = !S.camp;
   $('#main').classList.toggle('full', full);
-  document.title = (campName ? campName + ' · ' : '') + '7 Deadly Seas';
+  document.title = (trail?.length > 1 ? trail[trail.length - 1][0] + ' · ' : '') + (campName ? campName + ' · ' : '') + '7 Deadly Seas';
 }
 
+// Going back returns to the place on the page you left, not to its top. Every step of the browser's
+// history gets a number of its own; where each was scrolled to is kept until the site is closed.
+const places = new Map();
+let step = null, steps = 0;
+if ('scrollRestoration' in history) history.scrollRestoration = 'manual';
+function arrive() {
+  if (step !== null) places.set(step, scrollY);
+  const known = history.state?.step, back = known !== undefined && places.has(known);
+  if (known === undefined) { step = Date.now() + '-' + ++steps; history.replaceState({ ...history.state, step, from: steps > 1 }, ''); }
+  else step = known;
+  $('#goback').hidden = !history.state.from;
+  return back ? places.get(step) : null;
+}
+$('#goback').onclick = () => history.back();
 async function router() {
   if (!booted) return;
+  const y = arrive(), mine = step;
+  if (y === null) scrollTo(0, 0);
+  await draw();
+  if (!y || step !== mine) return;
+  scrollTo(0, y);
+  const got = scrollY; setTimeout(() => { if (step === mine && Math.abs(scrollY - got) < 2) scrollTo(0, y); }, 300); // pictures above it may have come in
+}
+
+async function draw() {
   const h = location.hash.replace(/^#\/?/, '');
   const parts = h.split('/').filter(Boolean).map(decodeURIComponent);
   closeDialog();
@@ -131,6 +156,14 @@ async function router() {
   }
 }
 addEventListener('hashchange', router);
+addEventListener('hashchange', () => { if ($('#finddlg')?.open) $('#finddlg').close(); });
+const find = () => Promise.all([import('./find.js'), import('./campaign.js')]).then(([f, c]) => f.openFind(c.menuPages()));
+act($('#find'), find);
+addEventListener('keydown', e => {
+  if (!S.camp || document.body.classList.contains('gs-on') || $('dialog[open]')) return;
+  const typing = e.target.closest?.('input,textarea,select,[contenteditable]');
+  if ((e.key.toLowerCase() === 'k' && (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey) || (e.key === '/' && !typing && !e.ctrlKey && !e.metaKey && !e.altKey)) { e.preventDefault(); find().catch(fail); }
+});
 watchRefs();
 $('#menu').onclick = () => { const n = $('#nav'); n.classList.toggle('open'); $('#menu').setAttribute('aria-expanded', n.classList.contains('open')); };
 document.addEventListener('click', e => { if (e.target.closest('#nav a')) $('#nav').classList.remove('open'); });
