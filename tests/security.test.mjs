@@ -290,6 +290,14 @@ test('sessions and RSVPs', async () => {
   assert.ok(dash[0].activity.length > 0);
 });
 
+test('player emails: only the campaign DM, only active members', async () => {
+  const list = ok(await U.gmA.sb.rpc('campaign_emails', { p_campaign: A }));
+  const active = ok(await U.gmA.sb.from('campaign_members').select('user_id').eq('campaign_id', A).eq('status', 'active')).map(m => m.user_id).filter(id => id !== U.gmA.id);
+  assert.deepEqual(list.map(x => x.user_id).sort(), active.sort());
+  assert.equal(list.find(x => x.user_id === U.p1.id).email, U.p1.email);
+  for (const n of ['p1', 'p3', 'gmB', 'anon']) denied(await U[n].sb.rpc('campaign_emails', { p_campaign: A }));
+});
+
 test('storage: DM files stay private until shared', async () => {
   const png = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]);
   const path = `${A}/gm/map-${run}.png`;
