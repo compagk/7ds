@@ -496,3 +496,19 @@ test('homebrew: GM only until given, copied to the sheet without GM notes, and e
   ok(await U.p1.sb.from('characters').update({ data: { ...await sheet(), homebrew: 'oops' } }).eq('id', cid));
   ok(await U.gmA.sb.rpc('homebrew_give', { p_id: it.id, p_users: [U.p1.id] })); assert.equal((await sheet()).homebrew.length, 1);
 });
+
+test('bug reports: own ones only, and the answer is not the reporter\'s to write', async () => {
+  const send = (u, r) => U[u].sb.from('bug_reports').insert(r).select().single();
+  const r = ok(await send('p1', { body: 'The dice stopped', campaign_id: A }));
+  assert.equal(r.reporter, U.p1.id); assert.equal(r.status, 'new');
+  denied(await send('p1', { body: 'x' })); denied(await send('p3', { body: 'Not my campaign', campaign_id: A }));
+  denied(await send('p1', { body: 'As someone else', reporter: U.p2.id })); denied(await send('p1', { body: 'Already done', status: 'fixed' }));
+  denied(await U.anon.sb.from('bug_reports').insert({ body: 'Nobody here' })); denied(await U.anon.sb.from('bug_reports').select('id'));
+  for (const n of ['p2', 'gmA']) assert.equal(ok(await U[n].sb.from('bug_reports').select('id')).length, 0);
+  assert.equal(ok(await U.p1.sb.from('bug_reports').update({ status: 'fixed' }).eq('id', r.id).select()).length, 0);
+  denied(await U.p1.sb.from('bug_reports').update({ body: 'Changed' }).eq('id', r.id));
+  assert.equal(ok(await U.p2.sb.from('bug_reports').delete().eq('id', r.id).select()).length, 0);
+  assert.equal(ok(await U.p1.sb.from('bug_reports').delete().eq('id', r.id).select()).length, 1);
+  for (let i = 0; i < 20; i++) ok(await send('p2', { body: 'Report ' + i }));
+  denied(await send('p2', { body: 'One too many' }));
+});
