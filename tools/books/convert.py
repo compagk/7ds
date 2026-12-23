@@ -32,7 +32,8 @@ DISPLAY = ('MarrowickCaps', 'CormorantGaramond', 'Cinzel')
 SPACED = re.compile(r'^(?:\S[ \u00a0]{1,4}){3,}\S?')
 NAV = re.compile(r'^(?:(?:Next|Back|Previous|Return)\s*/\s*)?(.{1,60}?)\s+·\s+(\d{1,3})$')
 CHIP = re.compile(r'^(?:[A-Z]{1,2}\s?\d{1,3}\s*[›‹]?|[›‹]\s*[A-Z]?\s?\d{1,3}|PAGE\s+\d+|\d{1,3})$')
-REF = re.compile(r'^(.{2,40}?)\s*[·•/›]?\s+(?:A\s+)?(\d{1,3})$')
+REF = re.compile(r'^(.{2,40}?)(?:,\s+page\s+|\s*[·•/›]?\s+(?:A\s+)?)(\d{1,3})$')
+BACK = 'Back to the steps'    # printed way back to a path; the site shows its own
 STAT = re.compile(r'^AC \d+,\s*\d+\s*HP')
 XREF = re.compile(r'\b((?:Handbook|PH|GM|Codex)\s+)?(pages?|p\.|PH|GM)\s+(\d{1,3})(?:\s*[–-]\s*(\d{1,3}))?')
 
@@ -87,7 +88,7 @@ class Page:
         keep = []
         for l in lines:
             t = l['text']
-            if l['vertical'] or l['y1'] < 32: continue                       # running header, side labels
+            if l['vertical'] or l['y1'] < 32 or t.startswith(BACK): continue                       # running header, side labels
             if SPACED.match(t) and len(t) > 6 and l['size'] < 12: continue  # letter-spaced labels
             if l['y0'] > self.h * 0.78:
                 m = NAV.match(t)
@@ -406,7 +407,7 @@ def items_html(items, doc_id, adventure, sizes):
             else:
                 out.append(f'<p>{h}</p>')
         elif k == 'refs':
-            out.append('<p class="refs">' + ' '.join(f'<a class="xref" data-doc="{doc_id}" data-page="{f["page"]}">{esc(f["label"])} · {f["page"]}</a>' for f in it['refs']) + '</p>')
+            out.append('<p class="refs">' + ' '.join(f'<a class="xref" data-doc="{doc_id}" data-page="{f["page"]}">{esc(f["label"])}, page {f["page"]}</a>' for f in it['refs']) + '</p>')
         elif k == 'table':
             rows = [[re.sub(r'\s+', ' ', c or '').strip() for c in r] for r in it['rows']]
             head, body = rows[0], rows[1:]
