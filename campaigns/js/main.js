@@ -1,5 +1,6 @@
 // Boot, sign-in, routing, dashboard, joining, profile.
 import { sb, S, $, $$, esc, q, toast, fail, dialog, closeDialog, act, ago, when, artUrl, uploadArt, clearHandlers, connectRealtime, ART, avatar, dropKeptFiles } from './core.js';
+import { watchRefs } from './refs.js';
 import { alertsOn, setAlerts, pushOff, alertsHelp } from './dock.js';
 
 const PENDING = '7ds-pending-invite';
@@ -130,6 +131,7 @@ async function router() {
   }
 }
 addEventListener('hashchange', router);
+watchRefs();
 $('#menu').onclick = () => { const n = $('#nav'); n.classList.toggle('open'); $('#menu').setAttribute('aria-expanded', n.classList.contains('open')); };
 document.addEventListener('click', e => { if (e.target.closest('#nav a')) $('#nav').classList.remove('open'); });
 
