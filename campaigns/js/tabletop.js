@@ -10,7 +10,9 @@ import { turnBar } from './turnbar.js';
 import { fightTable, tokenLabel } from './fight.js';
 import { diceBox } from './dicebox.js';
 import { makeRoom } from './makeroom.js';
-import { openScreen } from './screenwin.js';
+import { openScreen, hasAssistant } from './screenwin.js';
+import { showMenu, closeMenu, place } from './menu.js';
+import { askItem } from './askgm.js';
 
 const COLORS = { pc: '#2b6cb0', npc: '#2f855a', monster: '#9b2c2c', marker: '#b7791f' };
 let st = null; // page state
@@ -768,34 +770,6 @@ async function toggle3d(on) {
 // Right-click (or Ctrl-click) on the map, a token or a scenery piece. The DM gets every action;
 // players can ping, move their own token there and open their sheet. The server still checks
 // every change, so the menu only offers what each person may do anyway.
-function closeMenu() { $('#vctx')?.remove(); removeEventListener('pointerdown', menuAway, true); removeEventListener('keydown', menuKey, true); }
-function menuAway(e) { if (!e.target.closest('#vctx')) closeMenu(); }
-function menuKey(e) {
-  if (e.key === 'Escape') { e.preventDefault(); closeMenu(); return; }
-  if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
-  const items = $$('#vctx [role=menuitem]').filter(b => b.offsetParent), i = items.indexOf(document.activeElement);
-  e.preventDefault(); items[(i + (e.key === 'ArrowDown' ? 1 : items.length - 1)) % items.length]?.focus();
-}
-function showMenu(cx, cy, title, items) {
-  closeMenu();
-  const m = Object.assign(document.createElement('div'), { id: 'vctx', className: 'vctx' });
-  m.setAttribute('role', 'menu'); m.setAttribute('aria-label', title);
-  m.innerHTML = `<div class="vctx-t">${esc(title)}</div>` + items.map((it, i) => it === '-' ? '<hr>' : `<button type="button" role="menuitem" data-i="${i}" class="${it.danger ? 'danger' : ''}">${esc(it.label)}</button>`).join('');
-  document.body.append(m);
-  place(m, cx, cy);
-  // After a press and hold the lifted finger sends a click to whatever is under it, which may be the
-  // new menu: an item only counts once a press started inside the menu (keyboard use always counts).
-  let armed = false; m.addEventListener('pointerdown', () => { armed = true; });
-  $$('[data-i]', m).forEach(b => b.onclick = async e => { if (!armed && e.detail) return; const it = items[+b.dataset.i]; if (!it.keep) closeMenu(); try { await it.run(b); } catch (x) { fail(x); } });
-  addEventListener('pointerdown', menuAway, true); addEventListener('keydown', menuKey, true);
-  $('[role=menuitem]', m)?.focus();
-  return m;
-}
-function place(m, cx, cy) {
-  const r = m.getBoundingClientRect();
-  m.style.left = Math.max(4, Math.min(cx, innerWidth - r.width - 4)) + 'px'; m.style.top = Math.max(4, Math.min(cy, innerHeight - r.height - 4)) + 'px';
-}
-
 function mapMenu(cx, cy, target) {
   if (!st.board || !target) return;
   const gm = st.gm && !st.preview, at = target.at, items = [];
@@ -811,6 +785,7 @@ function mapMenu(cx, cy, target) {
           await q(sb.from('vtt_tokens').insert(row, { defaultToNull: false })); await reload(['tokens']); refreshPanel(); } },
         '-', { label: '🗑 Remove token', danger: true, run: async () => { if (!await confirmBox(`Remove the token "${esc(t.label)}"?`, 'Remove', true)) return; await q(sb.from('vtt_tokens').delete().eq('id', t.id)); sync('tokens'); await reload(['tokens']); refreshPanel(); } });
     } else if (!st.preview && t.member_user === S.user.id) items.push({ label: '🧑 Open my sheet', run: () => rtab('sheet') });
+    if (gm && hasAssistant()) items.push('-', askItem({ name: t.label, note: `A ${t.kind === 'pc' ? 'player character' : 'token'} on the tabletop map "${st.board.name}"${t.hidden ? ', hidden from the players' : ''}.` }));
     return showMenu(cx, cy, t.label, items);
   }
   if (target.kind === 'prop') {
@@ -838,6 +813,7 @@ function mapMenu(cx, cy, target) {
           const c = await q(sb.from('vtt_props').insert(row).select().single()); await reload(['props']); st.selProp = c.id; st.t3?.update('pieces'); refreshPanel(); } },
         ...(p.locked ? [] : ['-']), ...(p.locked ? [] : [{ label: '🗑 Remove from the board', danger: true, run: async () => { await q(sb.from('vtt_props').delete().eq('id', p.id)); sync('props'); if (st.selProp === p.id) st.selProp = null; await reload(['props']); refreshPanel(); } }]));
     }
+    if (gm && hasAssistant()) items.push('-', askItem({ name: modelShort(name), note: `Scenery on the tabletop map "${st.board.name}"${p.hidden ? ', hidden from the players' : ''}.` }));
     return showMenu(cx, cy, (p.locked ? '🔒 ' : '') + modelShort(name), items);
   }
   // A spot on the map.
@@ -854,6 +830,7 @@ function mapMenu(cx, cy, target) {
     const mine = st.tokens.find(t => t.member_user === S.user.id && !t.hidden);
     if (mine) items.push({ label: '🎯 Move my token here', run: () => { mine.x = at.x; mine.y = at.y; return saveMove(mine); } });
   }
+  if (gm && hasAssistant()) items.push('-', askItem({ name: st.board.name, note: 'The map open on the tabletop.' }));
   showMenu(cx, cy, 'This spot', items);
 }
 // The DM moves the table to another board: it goes on the table for everyone and opens here.

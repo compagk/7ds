@@ -3,6 +3,7 @@ import { sb, S, $, $$, esc, q, toast, fail, dialog, closeDialog, act, ago, when,
 import { watchRefs } from './refs.js';
 import { alertsOn, setAlerts, pushOff, alertsHelp } from './dock.js';
 import { reportDialog, waiting } from './bugs.js';
+import { watchAsk } from './askgm.js';
 
 const PENDING = '7ds-pending-invite';
 const back = () => location.origin + location.pathname;
@@ -168,6 +169,7 @@ addEventListener('keydown', e => {
   if ((e.key.toLowerCase() === 'k' && (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey) || (e.key === '/' && !typing && !e.ctrlKey && !e.metaKey && !e.altKey)) { e.preventDefault(); find().catch(fail); }
 });
 watchRefs();
+watchAsk();
 $('#menu').onclick = () => { const n = $('#nav'); n.classList.toggle('open'); $('#menu').setAttribute('aria-expanded', n.classList.contains('open')); };
 document.addEventListener('click', e => { if (e.target.closest('#nav a')) $('#nav').classList.remove('open'); });
 
