@@ -31,7 +31,7 @@ ok(await mara.sb.rpc('select_character', { p_campaign: cid, p_char: 'c1' }));
 const npc = ok(await gm.sb.from('codex').insert({ campaign_id: cid, kind: 'npc', name: 'Old Pike', summary: 'Mends nets.' }).select().single());
 ok(await gm.sb.from('monsters').insert({ campaign_id: cid, name: 'Dock rat', data: { ac: 11, hp: 4, cr: '0', text: 'Bite +2.' } }));
 const node = async (kind, title, parent_id, content = {}) => ok(await gm.sb.from('adventure_nodes').insert({ campaign_id: cid, kind, title, parent_id, sort: 0, content }).select().single());
-const adv = await node('adventure', 'Trial', null), s1 = await node('scene', 'The quay', adv.id, { summary: 'Fog on the water.', readaloud: ['Fog rolls over the quay and swallows the lamps.', 'A bell rings twice.'], encounters: [{ name: 'Brawl', foes: [{ name: 'Bruiser', ac: 12, hp: 20, text: 'Fists +4.' }] }] }), s2 = await node('scene', 'The hold', adv.id, { summary: 'Dark below.' });
+const adv = await node('adventure', 'Trial', null), s1 = await node('scene', 'The quay', adv.id, { summary: 'Fog on the water.', readaloud: ['Fog rolls over the quay and swallows the lamps.', 'A bell rings twice.'], encounters: [{ name: 'Brawl', foes: [{ name: 'Bruiser', ac: 12, hp: 20, text: 'Fists +4.' }] }] }), s2 = await node('scene', 'The hold', adv.id, { summary: 'Dark below.' }), s3 = await node('scene', 'The bilge', adv.id, { summary: 'Wet.', html: '<h2>The bilge</h2><h4>Read aloud</h4><p class="note"><i>Water laps at your boots.</i></p><h4>What changes</h4><p>Tell them <i>nothing</i>.</p><p><i>Not this either.</i></p>' });
 ok(await gm.sb.from('campaigns').update({ current_node: s1.id }).eq('id', cid));
 
 const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
@@ -196,6 +196,13 @@ await step('the teleprompter reads the DM\'s own script, which follows edits mad
   await go(G, 'screen'); await G.waitForSelector('.tp-p:has-text("Welcome home.")'); await G.click('.tp [data-full]'); await G.waitForFunction(() => document.fullscreenElement?.matches('.tp') && parseFloat(getComputedStyle(document.querySelector('.tp-text')).fontSize) > 60);
   await G.waitForTimeout(300); await G.screenshot({ path: `${SHOTS}/screen-prompter-full.png` }); await G.click('.tp [data-full]'); await G.waitForFunction(() => !document.fullscreenElement); await go(G, 'table'); await G.waitForSelector('#vscreen');
   await W.selectOption('.tp select', 'scene:' + s1.id); await W.waitForSelector('.tp-p:has-text("A bell rings twice.")'); await W.locator('.k-prompter').screenshot({ path: `${SHOTS}/screen-prompter.png` });
+});
+await step('read-aloud text that the book marks only with a heading shows too, until the DM writes their own', async () => {
+  await W.selectOption('.tp select', 'scene:' + s3.id); await W.waitForSelector('.tp-p:has-text("Water laps at your boots.")'); assert.equal(await W.locator('.tp-p').count(), 1);
+  const E = watch(await G.context().newPage(), 'guide'); await go(E, 'adventure/' + s3.id); await E.waitForSelector('.readaloud:has-text("Water laps")'); await E.click('#editn');
+  assert.equal(await E.inputValue('#ndf [name=readaloud]'), 'Water laps at your boots.'); await E.fill('#ndf [name=readaloud]', 'It stinks down here.'); await E.click('#ndf .primary');
+  await E.waitForSelector('.readaloud:has-text("It stinks")'); assert.equal(await E.locator('.readaloud').count(), 1); await E.close();
+  await W.selectOption('.tp select', 'scene:' + s1.id); await W.waitForSelector('.tp-p:has-text("A bell rings twice.")'); await W.selectOption('.tp select', 'scene:' + s3.id); await W.waitForSelector('.tp-p:has-text("It stinks")'); assert.equal(await W.locator('.tp-p').count(), 1);
 });
 await step('the fight card follows the fight, with the stat block of whoever is acting', async () => {
   const e = ok(await gm.sb.from('encounters').insert({ campaign_id: cid, name: 'Dock fight', status: 'prepared' }).select().single());
