@@ -185,7 +185,7 @@ function makeCard(card) {
     // What a card shows can be changed on the card itself; it is saved with the layout.
     save: patch => change(d => { const x = d.pages.flatMap(p => p.cards).find(y => y.id === card.id); if (x) Object.assign(x, patch); }),
     onNote: f => { ctx.on('win:note', f); hearing.add(f); offs.push(() => hearing.delete(f)); },
-    shareNote,
+    shareNote, onEnd: f => offs.push(f),
   };
   c.load = async () => {
     try { if (!k) throw new Error('This card needs a newer version of the site. Reload the page.'); await k.draw(inner, ctx); }
@@ -515,7 +515,7 @@ async function buildIndex() {
   const seen = new Set(), sceneFoes = [];
   for (const n of nodes) for (const e of n.encounters || []) for (const f of e.foes || []) { const k = f.name + '|' + (f.text || ''); if (seen.has(k)) continue; seen.add(k); sceneFoes.push({ cat: 'foes', t: f.name, sub: n.title, card: { k: 'scenefoe', ref: n.id, part: f.name, t: f.name } }); }
   return [
-    ...['party', 'fight', 'scene', 'prompter', 'conditions'].map(k => ({ cat: 'live', t: KINDS[k].title, sub: { party: 'hit points, AC, passives, saves', fight: 'turn order and stat blocks', scene: 'follows the scene you are playing', prompter: 'read-aloud text or your own script, scrolling by itself', conditions: 'what each one does' }[k], card: { k } })),
+    ...['party', 'fight', 'scene', 'prompter', 'conditions'].map(k => ({ cat: 'live', t: KINDS[k].title, sub: { party: 'hit points, AC, passives, saves', fight: 'turn order and stat blocks', scene: 'follows the scene you are playing', prompter: 'the book’s read-aloud text or what you type, scrolling by itself', conditions: 'what each one does' }[k], card: { k } })),
     ...foes.map(x => ({ cat: 'foes', t: x.name, sub: 'Your bestiary', card: { k: 'foe', ref: x.id, t: x.name } })), ...sceneFoes, ...await bookFoes(),
     ...brew.map(x => ({ cat: 'brew', t: x.name, sub: GROUPS[x.kind].one, card: { k: 'brew', ref: x.id, t: x.name } })),
     ...codex.map(x => ({ cat: 'codex', t: x.name, sub: CODEX[x.kind] || '', card: { k: 'codex', ref: x.id, t: x.name } })),
