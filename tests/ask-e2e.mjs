@@ -67,8 +67,8 @@ await step('an entry of the codex, with its secret note and how the campaign sta
   assert.ok(!/Edit|Mara|Keeper/.test(t), t);
 });
 if (SITE) await step('pasting it into the assistant and asking', async () => {
-  await win.waitForSelector('#status >> text=to bring in what you picked'); await win.setViewportSize({ width: 420, height: 640 }); await win.bringToFront(); await win.locator('#q').focus();
-  await win.keyboard.press('Control+v'); await win.waitForSelector('#brought >> text=Old Quill'); assert.equal(await win.inputValue('#q'), ''); await win.screenshot({ path: `${SHOTS}/ask-pasted.png` });
+  await win.waitForSelector('#pasteHint.now >> text=Command + V'); await win.setViewportSize({ width: 420, height: 640 }); await win.screenshot({ path: `${SHOTS}/ask-hint.png` }); await win.bringToFront(); await win.locator('#q').focus();
+  await win.keyboard.press('Control+v'); await win.waitForSelector('#brought >> text=Old Quill'); assert.ok(await win.locator('#pasteHint').isHidden()); assert.equal(await win.inputValue('#q'), ''); await win.screenshot({ path: `${SHOTS}/ask-pasted.png` });
   await win.click('#send'); await win.waitForSelector('#status >> text=What do you want to know');
   await win.fill('#q', 'What does he hide?'); await win.keyboard.press('Enter'); await win.waitForSelector('.answer >> text=bee answer');
   const sent = await win.evaluate(() => window.sent[0].at(-1).content); assert.ok(sent.includes('He ate the jam himself.') && sent.endsWith('My question: What does he hide?'));
