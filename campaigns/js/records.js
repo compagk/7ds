@@ -1,5 +1,5 @@
 // Quest log and codex, GM notes, journal, handouts and sessions.
-import { sb, S, $, $$, esc, q, toast, fail, act, dialog, closeDialog, on, isGM, route, fmt, ago, when, toLocalInput, uploadFile, hydrateFiles, confirmBox, nameOf, tell } from './core.js';
+import { sb, S, $, $$, esc, q, toast, fail, act, dialog, closeDialog, on, isGM, route, fmt, ago, when, toLocalInput, uploadFile, hydrateFiles, confirmBox, nameOf, charOf, tell } from './core.js';
 import { entryRoute, chips, connected, loadNodes, nodeFor } from './ways.js';
 import { pinButton } from './screenwin.js';
 import { googleUrl, inviteDialog } from './invites.js';
@@ -150,6 +150,7 @@ export async function notesPage(m, focus) {
 // Private entries are read by their writer and the DMs. A player asks to publish one; a DM approves or denies it.
 const JS = { draft: ['Private (writer and DM)', ''], submitted: ['Waiting for DM approval', 'warn'], published: ['Published', 'ok'], gm: ['DM only', 'gm'] };
 const byGm = r => S.party.find(p => p.user_id === r.author)?.role === 'gm';
+const openWriters = new Set(); // whose drop-downs are open; kept while moving around the site
 const setEntry = (id, status) => q(sb.from('journal_entries').update({ status }).eq('id', id));
 export async function journalPage(m, filter = 'all') {
   const gm = isGM(), me = S.user.id;
@@ -159,13 +160,14 @@ export async function journalPage(m, filter = 'all') {
       q(sb.from('journal_entries').select('*').eq('campaign_id', S.camp.id)),
       q(sb.from('campaign_sessions').select('id,number,title,recap,starts_at,ended_at,updated_at').eq('campaign_id', S.camp.id).eq('recap_published', true).neq('recap', ''))
     ]);
-    rows = [...entries.map(r => ({ ...r, at: r.updated_at, who: nameOf(r.author) })),
-      ...recaps.map(s => ({ id: s.id, recap: true, title: `${s.number ? `Session ${s.number}` : 'Session'}${s.title ? ': ' + s.title : ''}`, body: s.recap, at: s.ended_at || s.starts_at || s.updated_at, who: '' }))]
+    rows = [...entries.map(r => ({ ...r, at: r.updated_at, who: nameOf(r.author), char: byGm(r) ? '' : charOf(r.author) || '' })),
+      ...recaps.map(s => ({ id: s.id, recap: true, title: `${s.number ? `Session ${s.number}` : 'Session'}${s.title ? ': ' + s.title : ''}`, body: s.recap, at: s.ended_at || s.starts_at || s.updated_at, who: '', char: '' }))]
       .sort((a, b) => new Date(b.at) - new Date(a.at));
     waiting = entries.filter(r => r.status === 'submitted' && r.author !== me);
   };
   await load();
   focus = rows.find(r => r.id === filter)?.id; // the address of one entry
+  if (focus) openWriters.add(rows.find(r => r.id === focus).author);
   if (!['mine', 'review'].includes(filter) || (filter === 'review' && !gm)) filter = 'all';
   m.innerHTML = `<div class="pagehead"><div><h1>Campaign journal</h1><p>${gm ? 'The story so far: published entries and session recaps. You can read players’ private entries, and you approve what they publish.' : 'The story so far: published entries and session recaps. Your own entries stay between you and the Dungeon Master until you publish them.'}</p></div><button class="primary" id="nj">✒️ New entry</button></div>
    <nav class="tabs" id="jtabs"></nav>
@@ -184,14 +186,23 @@ export async function journalPage(m, filter = 'all') {
   const card = r => `<article class="card ${r.id === focus ? 'here' : ''}"><div class="row"><h3 style="margin:0">${esc(r.title)}</h3>${r.recap ? '<span class="tag">Session recap</span>' : r.status !== 'published' ? `<span class="tag ${JS[r.status][1]}">${JS[r.status][0]}</span>` : ''}<span class="spacer"></span><span class="note">${r.who ? esc(r.who) + ' · ' : ''}${esc(ago(r.at))}</span></div>
      ${r.image_url ? `<img data-file="${esc(r.image_url)}" alt="" style="max-width:100%;max-height:360px;border-radius:8px;margin-top:8px">` : ''}<div class="prose" style="margin-top:6px">${fmt(r.body)}</div>
      <div class="row" style="margin-top:8px">${buttons(r)}</div></article>`;
+  // Everything: each player's entries in a drop-down under their character's name, then recaps and the DM's own entries.
+  const folders = (shown, searching) => {
+    const by = new Map(), rest = [];
+    for (const r of shown) { if (r.recap || byGm(r)) rest.push(r); else by.has(r.author) ? by.get(r.author).push(r) : by.set(r.author, [r]); }
+    return [...by].map(([id, list]) => ({ id, list, name: list[0].char || list[0].who, player: list[0].char ? list[0].who : '' })).sort((a, b) => a.name.localeCompare(b.name))
+      .map(f => { const wait = gm ? f.list.filter(r => r.status === 'submitted').length : 0;
+        return `<details class="x" data-writer="${f.id}" ${searching || openWriters.has(f.id) ? 'open' : ''}><summary>${esc(f.name)}${f.player ? ` <span class="note">${esc(f.player)}</span>` : ''}<span class="spacer"></span>${wait ? `<span class="tag warn">${wait} to approve</span>` : ''}<span class="note">${f.list.length} ${f.list.length === 1 ? 'entry' : 'entries'}</span></summary><div>${f.list.map(card).join('')}</div></details>`; }).join('') + rest.map(card).join('');
+  };
   const draw = async () => {
     const tab = (k, label) => `<a href="${route('journal', k)}" class="${filter === k ? 'on' : ''}">${label}</a>`;
     $('#jtabs', m).innerHTML = tab('all', 'Everything') + tab('mine', 'Mine') + (gm && (waiting.length || filter === 'review') ? tab('review', `To approve ${waiting.length ? `<span class="badge">${waiting.length}</span>` : ''}`) : '');
     const words = find.toLowerCase().split(/\s+/).filter(Boolean);
     const shown = (filter === 'mine' ? rows.filter(r => r.author === me) : filter === 'review' ? waiting : rows)
-      .filter(r => { const t = `${r.title} ${r.body} ${r.who}`.toLowerCase(); return words.every(w => t.includes(w)); });
+      .filter(r => { const t = `${r.title} ${r.body} ${r.who} ${r.char}`.toLowerCase(); return words.every(w => t.includes(w)); });
     const list = $('#jlist', m);
-    list.innerHTML = shown.map(card).join('') || `<div class="empty">${words.length ? 'Nothing in the journal matches that.' : filter === 'review' ? 'Nothing is waiting for you.' : 'No entries here yet.'}</div>`;
+    list.innerHTML = (filter === 'all' ? folders(shown, words.length) : shown.map(card).join('')) || `<div class="empty">${words.length ? 'Nothing in the journal matches that.' : filter === 'review' ? 'Nothing is waiting for you.' : 'No entries here yet.'}</div>`;
+    if (!words.length) $$('[data-writer]>summary', list).forEach(s => s.addEventListener('click', () => { const d = s.parentElement; openWriters[d.open ? 'delete' : 'add'](d.dataset.writer); }));
     const entry = id => rows.find(r => r.id === id);
     $$('[data-je]', list).forEach(b => act(b, () => journalDialog(entry(b.dataset.je), refresh)));
     $$('[data-js]', list).forEach(b => act(b, async () => { const to = b.dataset.to; await setEntry(b.dataset.js, to); toast(to === 'published' ? 'Published to the campaign.' : to === 'submitted' ? 'Sent to the Dungeon Master to approve.' : 'This entry is private now.'); await refresh(); }));
@@ -200,7 +211,7 @@ export async function journalPage(m, filter = 'all') {
   };
   const refresh = async () => { await load(); if (m.isConnected && $('#jlist', m)) await draw(); };
   $('#jfind', m).oninput = e => { find = e.target.value.trim(); draw().catch(fail); };
-  act($('#nj', m), () => journalDialog(null, refresh));
+  act($('#nj', m), () => journalDialog(null, () => { openWriters.add(me); return refresh(); }));
   await draw();
   if (focus) $('.here', m)?.scrollIntoView({ block: 'center' });
   for (const t of ['journal_entries', 'campaign_sessions']) on(t, () => { if (!$('#dlg').open) refresh().catch(fail); });
