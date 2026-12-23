@@ -86,6 +86,19 @@ async function importDialog(m) {
   }));
 }
 
+// A scene's read-aloud passages. The book marks some only with a heading ("Read aloud", "Read on
+// arrival") above italic text; those are found in its page and come first. Once a DM has saved
+// the scene's own passages (spoken), only those count.
+export function spokenOf(c) {
+  const own = c.readaloud || []; if (c.spoken || !/>\s*Read (aloud|on arrival)\s*</i.test(c.html || '')) return own;
+  const found = [];
+  for (const h of $$('h2,h3,h4,h5', new DOMParser().parseFromString(c.html, 'text/html'))) {
+    if (!/^\s*Read (aloud|on arrival)\s*$/i.test(h.textContent)) continue;
+    for (let p = h.nextElementSibling; p?.matches('p') && p.children.length === 1 && p.firstElementChild.matches('i,em') && p.firstElementChild.textContent.trim() === p.textContent.trim(); p = p.nextElementSibling) found.push(p.textContent.replace(/\s+/g, ' ').trim());
+  }
+  return [...found.filter(t => !own.includes(t)), ...own];
+}
+
 const list = (a, f) => (a || []).length ? a.map(f).join('') : '';
 async function nodeHtml(n) {
   const c = n.content || {}; const p = cache.prog.get(n.id) || {};
@@ -103,7 +116,7 @@ async function nodeHtml(n) {
    ${n.kind === 'scene' ? `<div class="row" style="margin:8px 0">${p.status !== 'in_progress' ? '<button class="small" data-st="in_progress">◐ Mark in progress</button>' : ''}${p.status !== 'completed' ? '<button class="small primary" data-st="completed">● Mark complete</button>' : ''}${p.status !== 'skipped' ? '<button class="small" data-st="skipped">⤼ Skip</button>' : ''}${p.status && p.status !== 'open' ? '<button class="small ghost" data-st="open">Reset</button>' : ''}</div>` : ''}
    ${sec('Objectives', c.objectives ? `<div class="prose">${fmt(c.objectives)}</div>` : '', '🎯')}
    ${sec('Preparation', c.prep ? `<div class="prose">${fmt(c.prep)}</div>` : '', '🧰')}
-   ${list(c.readaloud, t => `<div class="readaloud">${fmt(t)}</div>`)}
+   ${list(spokenOf(c), t => `<div class="readaloud">${fmt(t)}</div>`)}
    ${sec('Maps', maps.length ? `<div class="cards">${maps.map((mp, k) => `<figure style="margin:0">${mp.url ? `<a href="${esc(mp.url)}" target="_blank" rel="noopener"><img src="${esc(mp.url)}" alt="${esc(mp.label)}" style="width:100%;border-radius:8px;border:1px solid var(--line)"></a>` : ''}<figcaption class="note">${esc(mp.label)}${mp.player ? ' · player version' : ' · GM version'}</figcaption>${mp.player || mp.file_path ? `<button class="small" data-reveal="${k}">👁 Reveal to players</button>` : ''}</figure>`).join('')}</div>` : '', '🗺')}
    ${sec('People here', list(c.npcs, x => `<details class="x"><summary>${esc(x.name)}${x.tag ? ` <span class="note">${esc(x.tag)}</span>` : ''}</summary><div class="prose">${fmt(x.text || '')}${x.stat ? `<div class="statblock prose" style="margin-top:6px">${esc(x.stat)}</div>` : ''}</div></details>`), '🧑')}
    ${sec('Important dialogue', c.dialogue ? `<div class="prose">${fmt(c.dialogue)}</div>` : '', '💬')}
@@ -203,7 +216,7 @@ function nodeDialog(n, kind, done, parent) {
    <label class="fld"><span>Title</span><input name="title" required maxlength="200" value="${esc(n?.title || '')}"></label>
    <label class="fld"><span>Summary</span><textarea name="summary" rows="3">${esc(c.summary || '')}</textarea></label>
    ${kind === 'scene' ? `
-   <label class="fld"><span>Read-aloud text (separate passages with a blank line)</span><textarea name="readaloud" rows="4">${esc(lines(c.readaloud))}</textarea></label>
+   <label class="fld"><span>Read-aloud text (separate passages with a blank line)</span><textarea name="readaloud" rows="4">${esc(lines(spokenOf(c)))}</textarea></label>
    <div class="grid2"><label class="fld"><span>Objectives</span><textarea name="objectives" rows="3">${esc(c.objectives || '')}</textarea></label><label class="fld"><span>Preparation</span><textarea name="prep" rows="3">${esc(c.prep || '')}</textarea></label></div>
    <label class="fld"><span>Skill checks, one per line: "DC 13 Athletics: what happens"</span><textarea name="checks" rows="3">${esc(pairs(c.checks, x => `DC ${x.dc} ${x.skill}: ${x.text || ''}`))}</textarea></label>
    <label class="fld"><span>People, one per line: "Name: who they are"</span><textarea name="npcs" rows="3">${esc(pairs(c.npcs, x => `${x.name}: ${(x.text || '').replace(/\n/g, ' ')}`))}</textarea></label>
@@ -223,7 +236,7 @@ function nodeDialog(n, kind, done, parent) {
       if (kind === 'scene') {
         const ln = s => (s || '').split('\n').map(x => x.trim()).filter(Boolean);
         Object.assign(content, {
-          readaloud: (v.readaloud || '').split(/\n\s*\n/).map(x => x.trim()).filter(Boolean), objectives: v.objectives, prep: v.prep, dialogue: v.dialogue, rules: v.rules, secrets: v.secrets, improv: v.improv,
+          readaloud: (v.readaloud || '').split(/\n\s*\n/).map(x => x.trim()).filter(Boolean), spoken: true, objectives: v.objectives, prep: v.prep, dialogue: v.dialogue, rules: v.rules, secrets: v.secrets, improv: v.improv,
           checks: ln(v.checks).map(l => { const m = l.match(/^DC\s*(\d+)\s*([^:]*):?\s*(.*)$/i); return m ? { dc: +m[1], skill: m[2].trim(), text: m[3] } : { dc: null, skill: '', text: l }; }),
           npcs: ln(v.npcs).map(l => { const i = l.indexOf(':'); const old = (c.npcs || []).find(x => x.name === (i > 0 ? l.slice(0, i).trim() : l)); return { ...(old || {}), name: i > 0 ? l.slice(0, i).trim() : l, text: i > 0 ? l.slice(i + 1).trim() : '' }; }),
           decisions: ln(v.decisions).map(l => { const [o, r] = l.split('=>'); const old = (c.decisions || []).find(x => x.option === o.trim()); return { ...(old || {}), option: o.trim(), outcome: (r || '').trim() }; }),
@@ -265,8 +278,9 @@ const playing = () => cache.nodes.some(n => n.id === S.camp.current_node) ? S.ca
 
 // Every scene's read-aloud passages, in the order of the adventure, and which part is being played.
 export async function spokenScenes() {
-  const [, rows] = await Promise.all([loadTree(), q(sb.from('adventure_nodes').select('id,title,passages:content->readaloud').eq('campaign_id', S.camp.id))]);
-  const by = new Map(rows.map(r => [r.id, { ...r, passages: r.passages || [] }])), here = playing(), ids = scenesInOrder().map(s => s.id);
+  const from = c => sb.from('adventure_nodes').select(c).eq('campaign_id', S.camp.id);
+  const [, rows, marked] = await Promise.all([loadTree(), q(from('id,title,readaloud:content->readaloud,spoken:content->spoken')), q(from('id,html:content->>html').ilike('content->>html', '%>Read %'))]); // (pages are long: only those that may have a heading)
+  const html = new Map(marked.map(r => [r.id, r.html])), by = new Map(rows.map(r => [r.id, { id: r.id, title: r.title, passages: spokenOf({ ...r, html: html.get(r.id) }) }])), here = playing(), ids = scenesInOrder().map(s => s.id);
   if (here && !ids.includes(here)) ids.unshift(here); // a chapter or location can be the part being played
   return { here, scenes: ids.map(id => by.get(id)).filter(Boolean) };
 }
