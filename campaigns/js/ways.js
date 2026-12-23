@@ -11,7 +11,7 @@ export const memberRoute = p => p.user_id === S.user.id && p.role === 'player' ?
 // ---------------------------------------------------------------- the adventure
 // "1.3 Ship Without a Wake" and "DS01 Fortune Beneath the Waves" are the same thing with and
 // without their number.
-const plain = t => String(t || '').replace(/^(?:\d+\.\d+|DS\d+)\s+/, '').replace(/[’]/g, "'").trim().toLowerCase();
+export const plain = t => String(t || '').replace(/^(?:\d+\.\d+|DS\d+)\s+/, '').replace(/[’]/g, "'").trim().toLowerCase();
 export const loadNodes = () => q(sb.from('adventure_nodes').select('id,parent_id,kind,title,sort').eq('campaign_id', S.camp.id).order('sort'));
 // The part of the adventure a quest or place is played in. A location comes before a scene of the
 // same name: it lists its scenes, and opening it does not move the scene being played.

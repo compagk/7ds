@@ -41,7 +41,8 @@ export const hasAssistant = () => isGM() && S.admin;
 // (Claude does not let other sites show its pages inside theirs. It may also hide an open window from
 // this page; then pressing again opens another one.)
 let helper = null;
-export async function openAssistant() {
+// at: a part of the assistant's page to open it at ('ask': waiting for a paste from askgm.js).
+export async function openAssistant(at = '') {
   if (helper && !helper.closed) { helper.focus(); return; }
   if (document.fullscreenElement) { // the screen's own full screen: leave it, but keep filling the monitor
     await document.exitFullscreen(); for (let i = 0; i < 15 && fills(); i++) await new Promise(r => setTimeout(r, 100));
@@ -49,20 +50,20 @@ export async function openAssistant() {
   }
   // While a Mac browser is in full screen it makes every new window that size too, whatever is asked for.
   if (/Mac/.test(navigator.platform) && fills()) {
-    again('This browser is in full screen, and on a Mac the chat would then fill the screen too. Press Control + Command + F to leave full screen, then press GM assistant again.', 'Open it anyway'); return;
+    again('This browser is in full screen, and on a Mac the chat would then fill the screen too. Press Control + Command + F to leave full screen, then press GM assistant again.', 'Open it anyway', at); return;
   }
-  chatWindow();
+  chatWindow(at);
 }
 const fills = () => outerHeight >= screen.height; // a Mac window that isn't in full screen always leaves the menu bar free
-function chatWindow() {
+function chatWindow(at) {
   const width = Math.min(420, screen.availWidth), height = Math.min(640, screen.availHeight), end = (screen.availLeft || 0) + screen.availWidth, bottom = (screen.availTop || 0) + screen.availHeight;
   const left = Math.min(screenX + outerWidth, end - width), top = Math.max(screen.availTop || 0, Math.min(screenY + outerHeight, bottom) - height);
-  helper = window.open(GM_ASSISTANT, '7ds-assistant', `popup,width=${width},height=${height},left=${Math.round(left)},top=${Math.round(top)}`);
-  if (!helper) again('Your browser blocked the chat window.', 'Open it');
+  helper = window.open(GM_ASSISTANT + (at && '#' + at), '7ds-assistant', `popup,width=${width},height=${height},left=${Math.round(left)},top=${Math.round(top)}`);
+  if (!helper) again('Your browser blocked the chat window.', 'Open it', at);
 }
-function again(text, label) {
+function again(text, label, at) {
   toast(`${text} <button type="button" class="small" data-chat>${label}</button>`, { ms: 15000 });
-  const t = document.querySelector('#toasts').lastElementChild; t.querySelector('[data-chat]').onclick = () => { t.remove(); chatWindow(); };
+  const t = document.querySelector('#toasts').lastElementChild; t.querySelector('[data-chat]').onclick = () => { t.remove(); chatWindow(at); };
 }
 
 // What a card refers to: two cards with the same key show the same thing.
