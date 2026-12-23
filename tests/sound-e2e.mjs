@@ -78,6 +78,10 @@ await step('scene sounds stack, each with its own volume; effects sound at once'
   await G.click('[data-scene=storm]'); await G.click('[data-scene=ropes]'); await now(G, /Nothing/);
   await G.click('[data-fx=cannon]'); await heard(G, 'a cannon'); await G.screenshot({ path: `${SHOTS}/sound-table.png` });
 });
+await step('the epic music and effects have groups of their own', async () => {
+  await G.click('[data-mood=epic]'); assert.ok(await G.locator('[data-list=epic] .s-chip:visible').count() >= 10);
+  await G.waitForTimeout(3000); await G.click('[data-fx=braam]'); await heard(G, 'a braam'); await G.screenshot({ path: `${SHOTS}/sound-epic.png` });
+});
 await step('every sound can be played', async () => {
   const bad = await G.evaluate(async names => {
     const c = new OfflineAudioContext(2, 1, 44100), bad = [];
