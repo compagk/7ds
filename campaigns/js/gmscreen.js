@@ -9,6 +9,7 @@ import { loadDocs, loadToc, enhanceBook, dropTitle, QUICK } from './library.js';
 import { walkBar, reveal } from './walk.js';
 import { landAt } from './refs.js';
 import { sceneView } from './adventure.js';
+import { prompterCard } from './prompter.js';
 import { loadSheets } from './party.js';
 import { GROUPS, summary } from './brewmodel.js';
 import { fightModel, activePlayers, isDown } from './fightmodel.js';
@@ -103,8 +104,8 @@ const ordinary = () => stacked() ? 3 : Math.min(6, Math.floor(room() / 350)); //
 // A card without a height of its own is as tall as its content, up to a limit.
 function high(card) {
   if (card.h) return card.h;
-  const { el } = gs.cards.get(card.id), fill = $('.gs-note,.gs-pdf', el);
-  const inside = fill ? (fill.matches('.gs-pdf') ? 440 : 210) : $('.gs-in', el).getBoundingClientRect().height || 60;
+  const { el } = gs.cards.get(card.id), fill = $('.gs-note,.gs-pdf,.tp', el);
+  const inside = fill ? (fill.matches('.gs-note') ? 210 : 440) : $('.gs-in', el).getBoundingClientRect().height || 60;
   return Math.max(3, Math.min(KINDS[card.k]?.max || 13, Math.ceil((inside + $('.gs-head', el).offsetHeight + 34) / ROW)));
 }
 
@@ -160,6 +161,10 @@ function remove(id) {
   $('[data-undo]', t).onclick = () => { t.remove(); change(d => { const x = d.pages.find(y => y.id === pid) || pageAt(d); if (!x.cards.some(c => c.id === id)) { x.cards.splice(i, 0, { ...card }); setPlaces(x.cards, old); } }); };
 }
 
+// A note that was changed on one card also changes on the others here, and in the DM's other windows.
+const hearing = new Set();
+function shareNote(n, from) { tell('note', n); for (const f of [...hearing]) if (f !== from) f(n); }
+
 const titleOf = card => card.t || KINDS[card.k]?.title || 'Card';
 
 function makeCard(card) {
@@ -177,6 +182,10 @@ function makeCard(card) {
     on: (t, f) => offs.push(on(t, x => { if (!c.dead) f(x); })),
     title: t => { $('.gs-t', el).textContent = t; },
     fit: () => { if (!c.dead) relayout(); },
+    // What a card shows can be changed on the card itself; it is saved with the layout.
+    save: patch => change(d => { const x = d.pages.flatMap(p => p.cards).find(y => y.id === card.id); if (x) Object.assign(x, patch); }),
+    onNote: f => { ctx.on('win:note', f); hearing.add(f); offs.push(() => hearing.delete(f)); },
+    shareNote,
   };
   c.load = async () => {
     try { if (!k) throw new Error('This card needs a newer version of the site. Reload the page.'); await k.draw(inner, ctx); }
@@ -347,6 +356,7 @@ const KINDS = {
   party: { icon: '👥', title: 'Party', max: 14, draw: partyCard },
   fight: { icon: '⚔️', title: 'Fight', max: 16, draw: fightCard },
   scene: { icon: '📖', title: 'Current scene', max: 16, draw: sceneCard },
+  prompter: { icon: '📜', title: 'Teleprompter', max: 13, draw: prompterCard },
   conditions: { icon: '🩹', title: 'Conditions', max: 14, draw: async el => { el.innerHTML = `<dl class="gs-dl">${CONDITION_TEXT.map(([n, t]) => `<div><dt>${esc(n)}</dt><dd>${esc(t)}</dd></div>`).join('')}</dl>`; } },
   char: { icon: '🧑', title: 'Character', max: 16, draw: charCard },
   book: { icon: '📚', title: 'Book page', max: 14, draw: bookCard },
@@ -479,9 +489,10 @@ async function noteCard(el, ctx) {
   const ta = $('textarea', el); let t = 0;
   if (gs.write === id) { gs.write = null; ta.focus(); ta.scrollIntoView({ block: 'nearest' }); }
   const st = s => { ctx.tools.innerHTML = `<span class="note">${esc(s)}</span>`; };
-  const save = async () => { t = 0; const body = ta.value; try { await q(sb.from('gm_notes').update({ body }).eq('id', id)); tell('note', { id, title: r.title, body }); if (!t) st('Saved'); } catch (x) { st('Not saved'); fail(x); } };
+  const save = async () => { t = 0; const body = ta.value; try { await q(sb.from('gm_notes').update({ body }).eq('id', id)); ctx.shareNote({ id, title: r.title, body }, heard); if (!t) st('Saved'); } catch (x) { st('Not saved'); fail(x); } };
   ta.oninput = () => { st('Saving…'); clearTimeout(t); t = setTimeout(save, 600); };
-  ctx.on('win:note', n => { if (n.id !== id) return; if (n.gone) { gone(el, 'note'); return; } r.title = n.title; ctx.title(n.title || 'Note'); if (!t) ta.value = n.body; });
+  const heard = n => { if (n.id !== id) return; if (n.gone) { gone(el, 'note'); return; } r.title = n.title; ctx.title(n.title || 'Note'); if (!t) ta.value = n.body; };
+  ctx.onNote(heard);
 }
 
 // ---------------------------------------------------------------- the ➕ Add drawer
@@ -504,7 +515,7 @@ async function buildIndex() {
   const seen = new Set(), sceneFoes = [];
   for (const n of nodes) for (const e of n.encounters || []) for (const f of e.foes || []) { const k = f.name + '|' + (f.text || ''); if (seen.has(k)) continue; seen.add(k); sceneFoes.push({ cat: 'foes', t: f.name, sub: n.title, card: { k: 'scenefoe', ref: n.id, part: f.name, t: f.name } }); }
   return [
-    ...['party', 'fight', 'scene', 'conditions'].map(k => ({ cat: 'live', t: KINDS[k].title, sub: { party: 'hit points, AC, passives, saves', fight: 'turn order and stat blocks', scene: 'follows the scene you are playing', conditions: 'what each one does' }[k], card: { k } })),
+    ...['party', 'fight', 'scene', 'prompter', 'conditions'].map(k => ({ cat: 'live', t: KINDS[k].title, sub: { party: 'hit points, AC, passives, saves', fight: 'turn order and stat blocks', scene: 'follows the scene you are playing', prompter: 'read-aloud text or your own script, scrolling by itself', conditions: 'what each one does' }[k], card: { k } })),
     ...foes.map(x => ({ cat: 'foes', t: x.name, sub: 'Your bestiary', card: { k: 'foe', ref: x.id, t: x.name } })), ...sceneFoes, ...await bookFoes(),
     ...brew.map(x => ({ cat: 'brew', t: x.name, sub: GROUPS[x.kind].one, card: { k: 'brew', ref: x.id, t: x.name } })),
     ...codex.map(x => ({ cat: 'codex', t: x.name, sub: CODEX[x.kind] || '', card: { k: 'codex', ref: x.id, t: x.name } })),
@@ -557,7 +568,7 @@ async function writeNote() {
     e.preventDefault(); const b = $('.primary', d); b.disabled = true;
     try {
       const n = await q(sb.from('gm_notes').insert({ campaign_id: S.camp.id, subject_type: 'campaign', title: e.target.title.value.trim() || 'Note' }).select('id,title,body').single());
-      closeDialog(); tell('note', n); gs.write = n.id; put(fresh({ k: 'note', ref: n.id, t: n.title })); await reindex();
+      closeDialog(); shareNote(n); gs.write = n.id; put(fresh({ k: 'note', ref: n.id, t: n.title })); await reindex();
     } catch (x) { b.disabled = false; fail(x); }
   };
 }

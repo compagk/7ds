@@ -260,12 +260,23 @@ export async function scenePanel(el, id, { launch } = {}) {
   $$('a[href*="/adventure/"]', el).forEach(a => { if (a.target === '_blank') return; a.onclick = e => { e.preventDefault(); go(a.getAttribute('href').split('/').pop()); }; });
 }
 
+// The part of the adventure being played.
+const playing = () => cache.nodes.some(n => n.id === S.camp.current_node) ? S.camp.current_node : scenesInOrder()[0]?.id || cache.nodes[0]?.id;
+
+// Every scene's read-aloud passages, in the order of the adventure, and which part is being played.
+export async function spokenScenes() {
+  const [, rows] = await Promise.all([loadTree(), q(sb.from('adventure_nodes').select('id,title,passages:content->readaloud').eq('campaign_id', S.camp.id))]);
+  const by = new Map(rows.map(r => [r.id, { ...r, passages: r.passages || [] }])), here = playing(), ids = scenesInOrder().map(s => s.id);
+  if (here && !ids.includes(here)) ids.unshift(here); // a chapter or location can be the part being played
+  return { here, scenes: ids.map(id => by.get(id)).filter(Boolean) };
+}
+
 // A scene to read from, for the GM screen: the guide's page without its buttons, so progress and
 // decisions are only ever recorded in one place. id = null shows the scene being played.
 // pick(id) is called for links to other parts of the adventure. Resolves to the part shown.
 export async function sceneView(el, id, pick) {
   await loadTree();
-  id = id || (cache.nodes.some(n => n.id === S.camp.current_node) ? S.camp.current_node : scenesInOrder()[0]?.id || cache.nodes[0]?.id);
+  id = id || playing();
   const node = id && await q(sb.from('adventure_nodes').select('*').eq('id', id).maybeSingle());
   if (!node) { el.innerHTML = `<p class="muted">${cache.nodes.length ? 'This scene is no longer in the adventure.' : 'No adventure is loaded yet. Load one in the Adventure guide.'}</p>`; return null; }
   const box = document.createElement('div'); box.innerHTML = await nodeHtml(node);
