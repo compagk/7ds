@@ -2,6 +2,7 @@
 import { sb, S, $, $$, esc, q, toast, fail, dialog, closeDialog, act, ago, when, artUrl, uploadArt, clearHandlers, connectRealtime, ART, avatar, dropKeptFiles } from './core.js';
 import { watchRefs } from './refs.js';
 import { alertsOn, setAlerts, pushOff, alertsHelp } from './dock.js';
+import { reportDialog, waiting } from './bugs.js';
 
 const PENDING = '7ds-pending-invite';
 const back = () => location.origin + location.pathname;
@@ -34,7 +35,7 @@ async function loadProfile() {
 
 function acctButton() {
   const b = $('#acct');
-  b.hidden = false;
+  b.hidden = false; $('#bug').hidden = !S.user;
   b.textContent = S.user ? (S.profile?.display_name || 'Account') : 'Sign in';
   b.onclick = () => S.user ? (location.hash = '#/profile') : (location.hash = '#/');
 }
@@ -121,6 +122,7 @@ function arrive() {
   $('#goback').hidden = !history.state.from;
   return back ? places.get(step) : null;
 }
+$('#bug').onclick = () => reportDialog();
 $('#goback').onclick = () => history.back();
 async function router() {
   if (!booted) return;
@@ -148,6 +150,7 @@ async function draw() {
     if (parts[0] === 'c' && parts[1]) { const m = await import('./campaign.js'); return await m.open(parts[1], parts.slice(2), view); }
     if (parts[0] === 'profile') return await profilePage(view);
     if (parts[0] === 'library') { setChrome({}); const m = await import('./library.js'); return await m.page(view, parts.slice(1), null); }
+    if (parts[0] === 'bugs') { setChrome({}); return await (await import('./bugs.js')).page(view); }
     if (parts[0] === 'admin') { const m = await import('./admin.js'); setChrome({}); return await m.page(view); }
     return await dashboard(view);
   } catch (e) {
@@ -293,7 +296,7 @@ async function joinPage(code, m) {
 async function profilePage(m) {
   setChrome({});
   const p = S.profile;
-  const admin = await q(sb.rpc('is_admin')).catch(() => false);
+  const admin = await q(sb.rpc('is_admin')).catch(() => false), bugs = admin ? await waiting() : 0;
   m.innerHTML = `<div class="pagehead"><div><h1>Your account</h1><p>Signed in as ${esc(S.user.email)}</p></div></div>
   <div class="cols"><div>
    <section class="card"><h2>Profile</h2><form id="pf">
@@ -310,6 +313,7 @@ async function profilePage(m) {
     <label class="check"><input type="checkbox" id="notif" ${alertsOn() ? 'checked' : ''}> 🖥 Alert me about new chat and private messages when I'm in another app (also in the Chats list)</label>${alertsHelp()}
    </section>
    <section class="card"><h2>Leave the harbor</h2><p>Signing out keeps everything saved to your account.</p><button id="out">Sign out</button></section>
+   <section class="card"><h2>Bug reports</h2><p>${admin ? (bugs ? `${bugs} open report${bugs > 1 ? 's' : ''} from players.` : 'No open reports.') : 'Something not working? Tell us, and see what came of earlier reports.'}</p><a class="btn" href="#/bugs">${admin ? 'Open bug reports' : 'Your reports'}</a></section>
    ${admin ? `<section class="card"><h2>Platform administration</h2><p>You are a platform administrator.</p><a class="btn" href="#/admin">Open administration</a></section>` : ''}</div></div>`;
   $('#theme').value = localStorage.getItem('7ds-theme') || '';
   $('#theme').onchange = e => { localStorage.setItem('7ds-theme', e.target.value); applyTheme(); };

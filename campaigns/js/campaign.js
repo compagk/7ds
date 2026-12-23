@@ -3,6 +3,7 @@ import { sb, S, $, $$, esc, q, toast, fail, dialog, closeDialog, act, ago, when,
 import { setChrome, fillSwitcher } from './main.js';
 import { mountDock, removeDock, dockBadge, popMessage, showing } from './dock.js';
 import { entryRoute, memberRoute, activityRoute, loadNodes, nodeFor } from './ways.js';
+import { reportDialog } from './bugs.js';
 import { openScreen, openAssistant, GM_ASSISTANT, hasAssistant } from './screenwin.js';
 
 let loadedFor = null;
@@ -61,7 +62,8 @@ export function renderNav(page) {
   nav.innerHTML = `<div class="art" style="background-image:url(${esc(art)})">${esc(S.camp.name)}</div>
    <p class="role">${isGM() ? '<span class="tag gm">Dungeon Master</span>' : `<span class="tag">Player</span> ${S.me.char_name ? '· ' + esc(S.me.char_name) : ''}`}</p>
    ${groups.map(([g, items]) => `<h4>${g}</h4>${items.map(([k, ic, label]) => `<a href="${route(k)}" class="${k === page ? 'on' : ''}" ${k === page ? 'aria-current="page"' : ''}><span class="ic" aria-hidden="true">${ic}</span>${label}${badge(k)}</a>`).join('')}${g === 'Command deck' && hasAssistant() ? `<a href="${GM_ASSISTANT}" target="_blank" rel="noopener" id="gmassist" title="Your private Claude page for running the game (opens in a small window)"><span class="ic" aria-hidden="true">🧙</span>GM assistant ↗</a>` : ''}`).join('')}
-   <h4>Elsewhere</h4><a href="#/"><span class="ic" aria-hidden="true">⛵</span>All campaigns</a>`;
+   <h4>Elsewhere</h4><a href="#/"><span class="ic" aria-hidden="true">⛵</span>All campaigns</a><a href="#/bugs" id="navbug"><span class="ic" aria-hidden="true">🐞</span>Report a bug</a>`;
+  $('#navbug', nav).onclick = e => { if (e.ctrlKey || e.metaKey || e.shiftKey) return; e.preventDefault(); reportDialog(); };
   const gs = $(`a[href="${route('screen')}"]`, nav);
   if (gs) { gs.title = 'Your own reference screen, in a window you can put on another monitor'; gs.onclick = e => { if (e.ctrlKey || e.metaKey || e.shiftKey) return; e.preventDefault(); openScreen().catch(fail); }; }
   const ga = $('#gmassist', nav); if (ga) ga.onclick = e => { if (e.ctrlKey || e.metaKey || e.shiftKey) return; e.preventDefault(); openAssistant().catch(fail); };

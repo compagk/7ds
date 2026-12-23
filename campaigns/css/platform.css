@@ -734,5 +734,5 @@ a.xref:hover{border-bottom-style:solid}
 #findl a:hover{background:var(--paper2)}#findl a[aria-selected=true]{background:var(--sea);color:#f6ecd3}#findl a[aria-selected=true] .note{color:#d9ccab}
 #findl .main{flex:1}#findl .ic{width:24px;text-align:center;flex:none}#findl a .note{text-align:right;max-width:45%}
 @media(max-width:900px){#bar .camp{flex:1;max-width:none}#bar .grow{display:none}#bar select{max-width:120px}}
-@media(max-width:600px){#bar #switcher,#bar:has(#campname:not(:empty)) .brand{display:none}#bar{gap:6px;padding:8px}}
+@media(max-width:600px){#bar #switcher,#bar:has(#campname:not(:empty)) :is(.brand,#bug){display:none}#bar{gap:6px;padding:8px}}
 @media(pointer:coarse){.chip{min-height:38px}}
