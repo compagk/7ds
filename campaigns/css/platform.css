@@ -695,6 +695,8 @@ body.gs-busy{user-select:none;cursor:grabbing}body.gs-busy iframe{pointer-events
 .tp-stage:focus-visible{outline:0}.tp-stage:focus-visible+.tp-line{border-left-color:#fff}
 .tp-text{line-height:1.4;overflow-wrap:break-word}
 .tp-p{white-space:pre-wrap;padding-bottom:.7em}.tp-p+.tp-p{border-top:2px solid #3d6880;padding-top:.35em}
+.tp-stage[hidden],.tp-type[hidden],.tp-line[hidden]{display:none}
+.tp-type{display:block;height:100%;min-height:0;resize:none;border:0;border-radius:0;padding:14px 6% 14px 34px;background:#0a1b27;color:#fbf1d9;font-size:1em;line-height:1.4}.tp-type:focus-visible{outline-offset:-3px}.tp-type::placeholder{color:#8fa3ae;font-size:18px}
 .tp-none{font-size:18px;color:#b9c6cd}
 .tp-line{position:absolute;left:8px;top:24%;margin-top:calc(.7em - 9px);border:9px solid transparent;border-left:14px solid #e0b24f;border-right:0;pointer-events:none}
 .tp:fullscreen .tp-stage{padding:0 12% 0 12%}.tp:fullscreen .tp-line{left:8%;border-width:16px 0 16px 26px;margin-top:calc(.7em - 16px)}
