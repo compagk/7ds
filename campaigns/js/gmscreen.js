@@ -6,6 +6,7 @@ import { sb, S, $, $$, esc, q, toast, fail, act, dialog, closeDialog, confirmBox
 import { screenStore, cardKey, pageAt, addCard, addPage, inScreenWindow, hasAssistant, openAssistant } from './screenwin.js';
 import { COLS, arrange, settle, group, placeAt, linkTo, takeOut, resizeTo, swap, nextTo } from './screengrid.js';
 import { loadDocs, loadToc, enhanceBook, dropTitle, QUICK } from './library.js';
+import { walkBar, reveal } from './walk.js';
 import { sceneView } from './adventure.js';
 import { loadSheets } from './party.js';
 import { GROUPS, summary } from './brewmodel.js';
@@ -287,7 +288,7 @@ async function bookPage(doc, sec) {
   const k = doc + '/' + sec;
   if (!pages.has(k)) pages.set(k, q(sb.from('library_sections').select('id,title,page,html,body').eq('doc', doc).eq('id', sec).maybeSingle()).catch(e => { pages.delete(k); throw e; }));
   const s = await pages.get(k); if (!s) throw new Error('This page is not in the installed books any more.');
-  const box = document.createElement('div'); box.className = 'book';
+  const box = document.createElement('div'); box.className = 'book'; box.dataset.sec = sec;
   box.innerHTML = s.html ? dropTitle(clean(s.html), s.title) : `<p class="prose">${esc(s.body)}</p>`;
   return { ...s, box };
 }
@@ -320,6 +321,7 @@ async function peek(doc, sec, find = '') {
   const heads = headings(s.box);
   for (const { h, t, n } of heads) { const b = Object.assign(document.createElement('button'), { type: 'button', className: 'small gs-part', textContent: '➕' }); b.dataset.part = t; b.dataset.n = n; b.title = 'Add only this part'; b.setAttribute('aria-label', `Add only “${t}”`); h.append(' ', b); }
   const d = dialog(`<div class="row"><span class="note">${esc(name)}${s.page ? ' · page ' + esc(s.page) : ''}</span><span class="spacer"></span><button class="primary small" data-whole>➕ Add this page</button><button class="small" onclick="this.closest('dialog').close()">Close</button></div><h2 style="margin-top:8px">${esc(s.title)}</h2>${heads.length ? '<p class="note">➕ beside a heading adds only that part.</p>' : ''}<div class="gs-peek"></div>`, { wide: true });
+  { const bar = walkBar(doc, sec); if (bar) { bar.addEventListener('click', links); d.prepend(bar); } }
   $('.gs-peek', d).append(s.box); d.scrollTop = 0;
   const add = card => { put(card); toast(`${esc(card.t)} added.`); };
   $('[data-whole]', d).onclick = () => add({ k: 'book', doc, sec, t: s.title });
@@ -328,7 +330,7 @@ async function peek(doc, sec, find = '') {
   await enhanceBook(s.box, doc, S.camp.id);
   if (find) {
     const f = find.toLowerCase(), all = $$('h2,h3,h4,h5,p,td', s.box), hit = all.find(x => /^H/.test(x.tagName) && x.textContent.toLowerCase().includes(f)) || all.find(x => x.textContent.toLowerCase().includes(f)) || all.find(x => x.textContent.toLowerCase().includes(f.split(/\s+/)[0]));
-    if (hit) { hit.classList.add('gs-hit'); hit.scrollIntoView({ block: 'center' }); }
+    if (hit) { reveal(hit); hit.classList.add('gs-hit'); hit.scrollIntoView({ block: 'center' }); }
   }
 }
 
