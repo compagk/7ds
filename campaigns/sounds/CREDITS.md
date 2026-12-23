@@ -6,6 +6,20 @@ mixed, looped and leveled by `tools/sounds/build.py`. Pages were checked on 2026
 
 ## Music
 
+- Determined pursuit: [Emma_MA](https://opengameart.org/content/determined-pursuit-epic-orchestra-loop)
+- The great battle: [Emma_MA](https://opengameart.org/content/qazijamjam-orchestral-battle-theme)
+- The ancient legend: [vitalezzz](https://opengameart.org/content/the-ancient-legend)
+- Heroes' anthem: [Juhani Junkala (SubspaceAudio)](https://opengameart.org/content/jrpg-trailer-theme)
+- Boss battle (rock and orchestra): [Cleyton Kauffman](https://opengameart.org/content/boss-battle-theme)
+- Honor and drums: [Cleyton Kauffman](https://opengameart.org/content/epic-main-menu-theme-loop)
+- Battlegrounds: [Doge](https://opengameart.org/content/fantasy-battlegrounds)
+- Final stand: [iamoneabe](https://opengameart.org/content/final-stand)
+- Against all odds: [Dizzy Crow](https://opengameart.org/content/epic-transformation-124)
+- War march: [Eldritch Grim](https://opengameart.org/content/epic-march-loop)
+- The army advances: [Eldritch Grim](https://opengameart.org/content/march-of-manganda)
+- Raiders' march: [Bobjt](https://opengameart.org/content/raiders-march)
+- Death to the king: [Eldritch Grim](https://opengameart.org/content/death-to-the-king)
+- Longships at the shore: [Eldritch Grim](https://opengameart.org/content/viking-tales)
 - A sailor's chant: [Thimras](https://opengameart.org/content/a-sailors-chant)
 - Merchants and sea salt: [NBJDLukasAbsolute](https://opengameart.org/content/merchants-and-sea-salt)
 - Lake aria: [jomusic](https://opengameart.org/content/chasing-the-leviathan-adventure-world-music-album)
@@ -36,6 +50,7 @@ mixed, looped and leveled by `tools/sounds/build.py`. Pages were checked on 2026
 - Victory: [RandomMind](https://opengameart.org/content/medieval-victory-theme)
 - Defeat: [RandomMind](https://opengameart.org/content/medieval-defeat-theme)
 - Lament for a warrior's soul: [RandomMind](https://opengameart.org/content/fantasy-lament-for-a-warriors-soul)
+- A hero has fallen: [Sorth](https://opengameart.org/content/gladiators-lament-epic-tragic-music)
 
 ## Scene sounds
 
@@ -58,9 +73,25 @@ mixed, looped and leveled by `tools/sounds/build.py`. Pages were checked on 2026
 - Underwater: [rubberduck](https://opengameart.org/content/40-cc0-water-splash-slime-sfx)
 - Fighting all around: [StarNinjas](https://opengameart.org/content/20-sword-sound-effects-attacks-and-clashes), [rubberduck](https://opengameart.org/content/75-cc0-breaking-falling-hit-sfx), [stephan](https://soundbible.com/1664-Restaurant-Ambiance.html)
 - Distant cannon fire: [Thimras](https://opengameart.org/content/battle-at-sea), [yd (ocean waves)](https://opengameart.org/content/enemy-ship-approaching)
+- Army marching: [rubberduck](https://opengameart.org/content/80-cc0-rpg-sfx)
+- Raging fire: [ezwa](https://soundbible.com/1543-Fireplace.html)
+- Something is coming: Made for 7 Deadly Seas
 
 ## Effects
 
+- Braam: Made for 7 Deadly Seas
+- Horn of doom: [StumpyStrust](https://opengameart.org/content/their-coming-generic-horn-sound)
+- Deep boom: Made for 7 Deadly Seas
+- Rise and hit: Made for 7 Deadly Seas
+- Great drums: Made for 7 Deadly Seas
+- War horns: Made for 7 Deadly Seas
+- Heroes' fanfare: Made for 7 Deadly Seas
+- Choir strikes: Made for 7 Deadly Seas
+- Dragon attack: [trazzz123](https://opengameart.org/content/cc0-deep-monster-roar)
+- A titan wakes: [trazzz123](https://opengameart.org/content/cc0-deep-monster-roar), [mieki256](https://opengameart.org/content/earthquake-and-open-sesame)
+- Earthquake: [mieki256](https://opengameart.org/content/earthquake-and-open-sesame)
+- The whole fleet fires: [Thimras](https://opengameart.org/content/battle-at-sea)
+- Powder room explodes: [rubberduck](https://opengameart.org/content/25-cc0-bang-firework-sfx), [rubberduck](https://opengameart.org/content/75-cc0-breaking-falling-hit-sfx)
 - Cannon: [Thimras](https://opengameart.org/content/battle-at-sea), [rubberduck](https://opengameart.org/content/25-cc0-bang-firework-sfx)
 - Broadside: [Thimras](https://opengameart.org/content/battle-at-sea)
 - Ship is hit: [Thimras](https://opengameart.org/content/battle-at-sea)
