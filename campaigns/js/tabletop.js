@@ -19,7 +19,7 @@ const TABS = [['scene', '📖', 'Scene'], ['party', '👥', 'Party'], ['enc', '�
 
 export async function tablePage(m) {
   const gm = isGM();
-  setChrome({ nav: false, campName: S.camp.name + ' · table', full: true });
+  setChrome({ nav: false, campName: S.camp.name, full: true, trail: [[S.camp.name, route('home')], ['The table', route('table')]] });
   m.classList.add('full');
   if (st) { st.t3?.close(); st.t3 = null; st.ro?.disconnect(); } // drawn again without leaving: drop the old 3D view
   st = { m, gm, boards: [], board: null, tokens: [], state: null, editId: null, tool: 'move', rt: null, mapUrl: '', lastSpot: null, zoom: 1, props: [], models: [], selProp: null, view3d: false, t3: null, cursors: new Map(), ...liveState() };

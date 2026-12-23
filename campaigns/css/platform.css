@@ -714,3 +714,25 @@ a.xref:hover{border-bottom-style:solid}
 #refdlg{width:min(860px,96vw)}#refdlg .top{position:sticky;top:-20px;z-index:4;background:var(--paper);padding:10px 0;margin-top:-10px}
 #refdlg .walk-bar{position:static}#refdlg img.whole{display:block;max-width:100%;margin:0 auto;border-radius:8px}
 #refdlg iframe{width:100%;height:70vh;border:0}
+
+/* Getting around: the trail and Back in the header, rows that are links, connected entries, Find */
+#campname a{color:inherit;text-decoration:none}#campname a:hover,#campname a:focus-visible{color:#fff;text-decoration:underline}
+#goback{font-size:24px;line-height:1;padding:0 0 3px;min-width:40px}
+.list>li.go{padding:0}
+.golink{flex:1;display:flex;gap:10px;align-items:center;padding:10px 8px;margin:0 -8px;border-radius:8px;color:var(--ink);text-decoration:none;min-height:44px}
+.golink:hover{background:var(--paper2);color:var(--ink)}.golink:hover .t{color:var(--brass)}
+.golink .main>span{display:block}.golink .chev{color:var(--mute);font-size:20px;flex:none}.golink .ic{width:26px;text-align:center;flex:none}
+.act a{text-decoration:none;color:var(--ink)}.act a:hover{color:var(--brass);text-decoration:underline}
+.card.here,.list>li.here{outline:2px solid var(--brass);outline-offset:-1px}.list>li.here{border-radius:8px;padding-left:10px;padding-right:10px}
+.ways{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:8px 0}
+.ways details[open]{display:contents}.ways details[open] summary{display:none}
+.chip{display:inline-flex;align-items:center;gap:4px;padding:4px 10px;border:1px solid var(--line);border-radius:999px;background:var(--paper2);color:var(--ink);font-size:14px;line-height:1.3;text-decoration:none;cursor:pointer}
+.chip:hover{border-color:var(--brass);color:var(--ink)}
+#finddlg{width:min(620px,96vw);margin-top:9vh;padding:14px}#finddlg .row{flex-wrap:nowrap}
+#findl{list-style:none;margin:10px 0 0;padding:0;max-height:min(60vh,520px);overflow-y:auto}
+#findl a{display:flex;gap:10px;align-items:center;padding:8px 10px;border-radius:8px;color:var(--ink);text-decoration:none;min-height:42px}
+#findl a:hover{background:var(--paper2)}#findl a[aria-selected=true]{background:var(--sea);color:#f6ecd3}#findl a[aria-selected=true] .note{color:#d9ccab}
+#findl .main{flex:1}#findl .ic{width:24px;text-align:center;flex:none}#findl a .note{text-align:right;max-width:45%}
+@media(max-width:900px){#bar .camp{flex:1;max-width:none}#bar .grow{display:none}#bar select{max-width:120px}}
+@media(max-width:600px){#bar #switcher,#bar:has(#campname:not(:empty)) .brand{display:none}#bar{gap:6px;padding:8px}}
+@media(pointer:coarse){.chip{min-height:38px}}
