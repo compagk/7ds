@@ -1,6 +1,7 @@
 // Quest log and codex, GM notes, journal, handouts and sessions.
 import { sb, S, $, $$, esc, q, toast, fail, act, dialog, closeDialog, on, isGM, route, fmt, ago, when, toLocalInput, uploadFile, hydrateFiles, confirmBox, nameOf, tell } from './core.js';
 import { pinButton } from './screenwin.js';
+import { googleUrl, inviteDialog } from './invites.js';
 
 const KINDS = { quest: ['Quests', 'Quest', '📜'], npc: ['NPCs', 'NPC', '🧑'], faction: ['Factions', 'Faction', '🏴'], location: ['Locations', 'Location', '🏝'], event: ['World events', 'Event', '🌊'], item: ['Important items', 'Item', '💎'], lore: ['Lore', 'Lore', '📚'] };
 const STATUS = { quest: ['active', 'rumor', 'completed', 'failed'], npc: ['', 'ally', 'friendly', 'neutral', 'wary', 'hostile', 'dead'], faction: ['', 'allied', 'friendly', 'neutral', 'unfriendly', 'hostile'], location: ['', 'unvisited', 'visited', 'cleared'], event: ['', 'upcoming', 'underway', 'past'], item: ['', 'held', 'lost', 'sought'], lore: [''] };
@@ -259,8 +260,8 @@ export async function sessionsPage(m, focus) {
     ${s.objectives ? `<div class="sec"><h4>Objectives</h4><div class="prose">${fmt(s.objectives)}</div></div>` : ''}
     ${s.recap && (s.recap_published || gm) ? `<details class="x" ${s.id === focus ? 'open' : ''}><summary>Recap ${!s.recap_published ? '<span class="tag gm">Not published</span>' : ''}</summary><div class="prose">${fmt(s.recap)}</div></details>` : ''}
     ${s.status === 'scheduled' || s.status === 'live' ? `<div class="row" style="margin-top:6px">${rs(s)}</div>${!gm ? `<div class="row" style="margin-top:8px"><span class="note">Can you come?</span>${[['yes', 'Yes'], ['maybe', 'Maybe'], ['no', 'No']].map(([k, l]) => `<button class="small ${mine(s) === k ? 'primary' : ''}" data-rsvp="${k}" data-s="${s.id}">${l}</button>`).join('')}</div>` : ''}` : ''}
-    <div class="row" style="margin-top:8px">${s.starts_at && s.status === 'scheduled' ? `<button class="small" data-ics="${s.id}">📅 Add to my calendar (with reminders)</button>` : ''}
-    ${gm ? `<button class="small" data-se="${s.id}">Edit</button>${s.status === 'scheduled' ? `<a class="btn small primary" href="${route('live', s.id)}">⚓ Start this session</a>` : ''}${s.status === 'live' ? `<a class="btn small primary" href="${route('table')}">Return to the live session</a>` : ''}${s.recap && !s.recap_published ? `<button class="small" data-pub="${s.id}">Publish recap</button>` : ''}` : ''}</div></article>`;
+    <div class="row" style="margin-top:8px">${s.starts_at && s.status === 'scheduled' ? `<button class="small" data-ics="${s.id}">📅 Add to my calendar (with reminders)</button><a class="btn small" href="${esc(googleUrl(s))}" target="_blank" rel="noopener noreferrer">Add to Google Calendar</a>` : ''}
+    ${gm ? `${s.starts_at && s.status === 'scheduled' ? `<button class="small" data-inv="${s.id}">📨 Invite players</button>` : ''}<button class="small" data-se="${s.id}">Edit</button>${s.status === 'scheduled' ? `<a class="btn small primary" href="${route('live', s.id)}">⚓ Start this session</a>` : ''}${s.status === 'live' ? `<a class="btn small primary" href="${route('table')}">Return to the live session</a>` : ''}${s.recap && !s.recap_published ? `<button class="small" data-pub="${s.id}">Publish recap</button>` : ''}` : ''}</div></article>`;
   const now = new Date(); const y = now.getFullYear(), mo = now.getMonth();
   const first = new Date(y, mo, 1), startDay = (first.getDay() + 6) % 7, days = new Date(y, mo + 1, 0).getDate();
   const cells = []; for (let i = 0; i < 42; i++) { const d = new Date(y, mo, 1 - startDay + i); cells.push(d); }
@@ -276,6 +277,7 @@ export async function sessionsPage(m, focus) {
   sessionsLive.forEach(off => off()); sessionsLive = [on('session_rsvps', again), on('campaign_sessions', again)];
   if (!gm) return;
   act($('#ns', m), () => sessionDialog(null, sessions, () => sessionsPage(m)));
+  $$('[data-inv]', m).forEach(b => act(b, () => inviteDialog(sessions.find(s => s.id === b.dataset.inv))));
   $$('[data-se]', m).forEach(b => act(b, () => sessionDialog(sessions.find(s => s.id === b.dataset.se), sessions, () => sessionsPage(m, b.dataset.se))));
   $$('[data-pub]', m).forEach(b => act(b, async () => { await q(sb.rpc('publish_recap', { p_session: b.dataset.pub })); toast('Recap published to the Session recaps channel.'); sessionsPage(m); }));
 }
