@@ -84,4 +84,20 @@ let liveCh=null;function cloudLive(){if(!cloud.sb||!cloud.user)return;if(liveCh)
  liveCh=cloud.sb.channel('own-chars').on('postgres_changes',{event:'UPDATE',schema:'public',table:'characters',filter:'owner=eq.'+cloud.user.id},p=>{const id=p.new?.id;if(!id||!p.new.data)return;if(hsh(cjson(p.new.data))===cloud.synced[id])return;clearTimeout(cloudLive.t);cloudLive.t=setTimeout(()=>{if(!cloud.busy)cpull(false);},300);}).subscribe();}
 document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&cloud.user&&!cloud.busy&&cloud.state!=='saving')cpull(false);});
 addEventListener('online',()=>{if(cloud.user)cpush();});
-document.addEventListener('click',e=>{if(e.target.closest('#bbook'))window.open('../reader/?file='+encodeURIComponent('../handbook.pdf')+'&title='+encodeURIComponent('Player Handbook'),'_blank');});
+// The Player Handbook in the site's reader, at a printed page (the file has the cover before page 0).
+const bookUrl=p=>'../reader/?file='+encodeURIComponent('../handbook.pdf')+'&title='+encodeURIComponent('Player Handbook')+(p?'#page='+(p+1):'');
+document.addEventListener('click',e=>{if(e.target.closest('#bbook'))window.open(bookUrl(),'_blank');});
+// Every "page 27" or "PH55" on the sheet opens the handbook there, and so do the page numbers in
+// lists (data-pg). Words inside buttons and fields stay as they are.
+(()=>{if(!window.supabase)return; // only the hosted site has the handbook file
+ const RE=/\b(?:Player Handbook[\s,(]{1,2})?(?:pages?|p\.)\s*(\d{1,3})(?:[–-]\d{1,3})?(?![\w-])|\bPH(\d{1,3})(?:[–-]\d{1,3})?(?![\w-])/gi,LAST=122;
+ const link=(t,p)=>{const a=document.createElement('a');a.className='pgref';a.href=bookUrl(+p);a.target='_blank';a.rel='noopener';a.title='Open the Player Handbook at page '+p;a.textContent=t;return a;};
+ const mark=root=>{if(!root.isConnected||(root.nodeType===1?root:root.parentElement)?.closest('a,button,input,textarea,select,script,style,svg,label'))return;
+  const ns=[];if(root.nodeType===3)ns.push(root);else{const w=document.createTreeWalker(root,NodeFilter.SHOW_TEXT);while(w.nextNode())if(/\d/.test(w.currentNode.data)&&!w.currentNode.parentElement.closest('a,button,textarea,select,script,style,svg,label'))ns.push(w.currentNode);}
+  for(const n of ns){const t=n.data,el=n.parentElement;if(!el)continue;
+   if(el.matches('[data-pg]')){if(/^\d+$/.test(t))n.replaceWith(link(t,t));continue;}
+   const f=document.createDocumentFragment();let at=0;
+   for(const m of t.matchAll(RE)){const p=+(m[1]||m[2]);if(p<1||p>LAST)continue;f.append(t.slice(at,m.index),link(m[0],p));at=m.index+m[0].length;}
+   if(!at)continue;f.append(t.slice(at));if(/flex|grid/.test(getComputedStyle(el).display)){const s=document.createElement('span');s.append(f);n.replaceWith(s);}else n.replaceWith(f);}};
+ new MutationObserver(ms=>{for(const m of ms)for(const n of m.addedNodes)if(n.nodeType===1||n.nodeType===3)mark(n);}).observe(document.body,{childList:true,subtree:true});mark(document.body);
+})();

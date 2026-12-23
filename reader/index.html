@@ -17,6 +17,8 @@ input{width:64px;text-align:center;background:#0a2534;padding:4px}
 #pages{padding:10px 0 40px;display:flex;flex-direction:column;align-items:center;gap:10px}
 .page{background:#fff;box-shadow:0 2px 12px #0008;position:relative;max-width:none}
 .page canvas{display:block;width:100%;height:100%}
+.page a{position:absolute;border-radius:3px}
+.page a:hover,.page a:focus-visible{background:#c8962f33;outline:2px solid #c8962f}
 #msg{padding:40px 20px;text-align:center}
 #bar{height:4px;background:#c8962f;width:0;transition:width .2s}
 </style></head><body>
@@ -67,7 +69,26 @@ async function open() {
     const dpr = Math.min(devicePixelRatio || 1, 2), scale = Math.min(w * dpr, 2400) / v1.width, v = page.getViewport({ scale });
     const c = document.createElement('canvas'); c.width = Math.floor(v.width); c.height = Math.floor(v.height);
     await page.render({ canvasContext: c.getContext('2d'), viewport: v, canvas: c }).promise;
-    if (drawing.get(i) === w) d.replaceChildren(c);
+    if (drawing.get(i) !== w) return;
+    d.replaceChildren(c);
+    links(d, page, v1).catch(e => console.warn('links:', e));
+  }
+  // The book's own links (page references, contents, web addresses) work here too. They sit over the
+  // picture of the page in percentages, so they stay in place at every size.
+  async function links(d, page, v1) {
+    const out = [];
+    for (const a of await page.getAnnotations()) {
+      if (a.subtype !== 'Link') continue;
+      let to = 0;
+      if (a.dest) { const dest = typeof a.dest === 'string' ? await doc.getDestination(a.dest) : a.dest; if (dest) to = typeof dest[0] === 'number' ? dest[0] + 1 : await doc.getPageIndex(dest[0]) + 1; }
+      if (!to && !/^https?:/.test(a.url || '')) continue;
+      const [x1, y1] = v1.convertToViewportPoint(a.rect[0], a.rect[1]), [x2, y2] = v1.convertToViewportPoint(a.rect[2], a.rect[3]), el = document.createElement('a');
+      Object.assign(el.style, { left: Math.min(x1, x2) / v1.width * 100 + '%', top: Math.min(y1, y2) / v1.height * 100 + '%', width: Math.abs(x2 - x1) / v1.width * 100 + '%', height: Math.abs(y2 - y1) / v1.height * 100 + '%' });
+      if (to) { el.href = '#page=' + to; el.setAttribute('aria-label', 'Go to page ' + to + ' of the file'); el.onclick = e => { if (e.ctrlKey || e.metaKey || e.shiftKey) return; e.preventDefault(); visit(to); }; }
+      else { el.href = a.url; el.target = '_blank'; el.rel = 'noopener'; el.setAttribute('aria-label', a.url); }
+      out.push(el);
+    }
+    if (d.firstChild) d.append(...out);
   }
   const forget = d => { drawing.delete(+d.dataset.n); d.replaceChildren(); };
   let current = 1;
@@ -83,6 +104,9 @@ async function open() {
   els.forEach(d => io.observe(d));
   addEventListener('scroll', () => { const mid = innerHeight / 2; for (const d of els) { const r = d.getBoundingClientRect(); if (r.top <= mid && r.bottom >= mid) { current = +d.dataset.n; if (document.activeElement !== $('#pno')) $('#pno').value = current; break; } } }, { passive: true });
   const go = p => { p = Math.max(1, Math.min(n, p | 0)); scrollTo(0, els[p - 1].getBoundingClientRect().top + scrollY - document.querySelector('header').offsetHeight - 8); };
+  // After following a link, Back returns to the page you were reading.
+  const visit = p => { history.replaceState({ p: current }, ''); history.pushState({ p }, '', '#page=' + p); go(p); };
+  addEventListener('popstate', e => go(e.state?.p || +(location.hash.match(/page=(\d+)/) || [])[1] || 1));
   const relayout = () => { const keep = current; els.forEach(d => { size(d); drawing.delete(+d.dataset.n); }); go(keep); els.forEach(d => { if (Math.abs(+d.dataset.n - keep) <= 2) draw(d); }); };
   $('#zin').onclick = () => { zoom = Math.min(3, zoom * 1.25); relayout(); };
   $('#zout').onclick = () => { zoom = Math.max(0.5, zoom / 1.25); relayout(); };
