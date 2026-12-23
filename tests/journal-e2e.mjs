@@ -71,13 +71,14 @@ await step('editing a published entry asks again; the DM can hide one', async ()
   await card(G, 'Strange tattoo').locator('text=Make private').click(); await card(M, 'Strange tattoo').locator('text=Private (writer and DM)').waitFor();
   await open(T, 'mine'); await open(T); assert.equal(await card(T, 'Strange tattoo').count(), 0); // an open page is not told about rows it may no longer read
 });
-await step('a DM entry goes straight out or stays with DMs', async () => {
-  await write(G, 'Tide tables', 'High at noon'); await card(T, 'Tide tables').waitFor();
-  await write(G, 'True name', 'Secret', 'gm'); await card(G, 'True name').locator('text=DM only').waitFor(); assert.equal(ok(await mara.sb.from('journal_entries').select('id').eq('title', 'True name')).length, 0);
+await step('a DM entry starts with DMs only and goes out when published', async () => {
+  await write(G, 'Tide tables', 'High at noon'); await card(G, 'Tide tables').locator('text=DM only').waitFor(); assert.equal(ok(await tobin.sb.from('journal_entries').select('id').eq('title', 'Tide tables')).length, 0);
+  await card(G, 'Tide tables').getByRole('button', { name: 'Publish' }).click(); await card(T, 'Tide tables').waitFor();
+  await write(G, 'True name', 'Secret'); await card(G, 'True name').locator('text=DM only').waitFor(); assert.equal(ok(await mara.sb.from('journal_entries').select('id').eq('title', 'True name')).length, 0);
 });
 await step('search finds words in entries and recaps, and keeps its place while others write', async () => {
   await M.fill('#jfind', 'jam'); await M.waitForFunction(() => document.querySelectorAll('#jlist .card').length === 1); await card(M, 'First bite').waitFor();
-  await write(G, 'Jam recipe', 'Plums'); await card(M, 'Jam recipe').waitFor(); assert.equal(await M.inputValue('#jfind'), 'jam'); assert.equal(await M.evaluate(() => document.activeElement.id), 'jfind');
+  await write(G, 'Jam recipe', 'Plums', 'published'); await card(M, 'Jam recipe').waitFor(); assert.equal(await M.inputValue('#jfind'), 'jam'); assert.equal(await M.evaluate(() => document.activeElement.id), 'jfind');
   await M.fill('#jfind', 'zzz'); await M.waitForSelector('text=Nothing in the journal matches');
 });
 await step('a player without a character is listed by name; search and an entry address open the drop-down', async () => {
