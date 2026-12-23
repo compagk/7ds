@@ -140,6 +140,7 @@ async function draw() {
   const parts = h.split('/').filter(Boolean).map(decodeURIComponent);
   closeDialog();
   $('#nav').classList.remove('open');
+  if (parts[0] !== 'c' || !S.user) { if ($('#snd').onclick) import('./sound.js').then(s => s.leaveSound()).catch(() => {}); $('#snd').hidden = true; }
   if (parts[0] !== 'c') { clearHandlers(); if (S.rt) { sb.removeChannel(S.rt); S.rt = null; } S.camp = null; document.body.classList.remove('gs-on'); import('./dock.js').then(d => d.removeDock()).catch(() => {}); }
   const view = document.createElement('div');
   $('#main').replaceChildren(view);
