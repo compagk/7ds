@@ -2,6 +2,7 @@
 import { sb, S, $, $$, esc, q, toast, fail, dialog, closeDialog, act, ago, when, artUrl, uploadArt, clearHandlers, connectRealtime, on, ART, avatar, isGM, route, confirmBox, peopleArt, nameOf, PEOPLES, go } from './core.js';
 import { setChrome, fillSwitcher } from './main.js';
 import { mountDock, removeDock, dockBadge, popMessage, showing } from './dock.js';
+import { entryRoute, memberRoute, activityRoute, loadNodes, nodeFor } from './ways.js';
 import { openScreen, openAssistant, GM_ASSISTANT, hasAssistant } from './screenwin.js';
 
 let loadedFor = null;
@@ -20,6 +21,12 @@ const NAV_GM = [
   ['Manage', [['crew', '🗝', 'Crew & invitations'], ['settings', '⚙️', 'Campaign settings']]],
   ['Reference', [['library', '📖', 'Reference library']]]
 ];
+// The pages of the menu, for the header trail and for Find.
+export const menuPages = () => (isGM() ? NAV_GM : NAV_PLAYER).flatMap(([g, items]) => items.filter(([k]) => k !== 'screen').map(([k, icon, t]) => ({ t, note: g, icon, href: route(k) })));
+function trailTo(page) {
+  const name = (isGM() ? NAV_GM : NAV_PLAYER).flatMap(([, items]) => items).find(([k]) => k === page)?.[2];
+  return [[S.camp.name, route('home')], ...(name && page !== 'home' ? [[name, route(page)]] : [])];
+}
 const SHEET_TABS = { character: 'play', progression: 'learn', powers: 'tech', inventory: 'gear' };
 
 export async function load(cid, force) {
@@ -108,13 +115,13 @@ export async function open(cid, parts, view) {
   const screen = page === 'screen' && isGM();
   document.body.classList.toggle('gs-on', screen); // no site header, menu or chat around the GM screen
   const full = screen || page === 'live' || page === 'table' || (SHEET_TABS[page] && S.me.char_id && !isGM());
-  setChrome({ nav: !screen && page !== 'live' && page !== 'table', campName: S.camp.name, full: !!full });
+  setChrome({ nav: !screen && page !== 'live' && page !== 'table', campName: S.camp.name, full: !!full, trail: trailTo(page) });
   renderNav(page);
   if (screen) removeDock(); else mountDock(page);
   const m = view;
   if (!full) m.innerHTML = '<div class="loading">Loading…</div>';
   const gmOnly = ['live', 'screen', 'adventure', 'encounters', 'codex', 'homebrew', 'notes', 'sessions', 'crew', 'settings'];
-  if (gmOnly.includes(page) && !isGM()) { m.innerHTML = '<div class="empty">That page is for the Dungeon Master.</div>'; return; }
+  if (gmOnly.includes(page) && !isGM()) { m.innerHTML = `<div class="empty"><p>That page is for the Dungeon Master.</p><a class="btn" href="${route('home')}">Go to the overview</a></div>`; return; }
   const sub = parts.slice(1);
   switch (page) {
     case 'home': return overview(m);
@@ -125,9 +132,9 @@ export async function open(cid, parts, view) {
     case 'messages': return (await import('./chat.js')).dmPage(m, sub[0]);
     case 'dice': return (await import('./dice.js')).dicePage(m);
     case 'party': return (await import('./party.js')).partyPage(m, sub[0]);
-    case 'quests': return (await import('./records.js')).codexPage(m, 'quest', sub[0]);
+    case 'quests': { const r = await import('./records.js'); return !isGM() && r.KINDS[sub[0]] ? r.codexPage(m, sub[0], sub[1]) : r.codexPage(m, 'quest', sub[0]); }
     case 'codex': return (await import('./records.js')).codexPage(m, sub[0] || 'npc', sub[1]);
-    case 'homebrew': return (await import('./homebrew.js')).homebrewPage(m, sub[0]);
+    case 'homebrew': return (await import('./homebrew.js')).homebrewPage(m, sub[0], sub[1]);
     case 'notes': return (await import('./records.js')).notesPage(m, sub[0]);
     case 'journal': return (await import('./records.js')).journalPage(m, sub[0]);
     case 'handouts': return (await import('./records.js')).handoutsPage(m, sub[0]);
@@ -138,40 +145,66 @@ export async function open(cid, parts, view) {
     case 'screen': return (await import('./gmscreen.js')).screenPage(m);
     case 'table': return (await import('./tabletop.js')).tablePage(m);
     case 'library': return (await import('./library.js')).page(m, sub, S.camp.id);
-    default: m.innerHTML = '<div class="empty">Page not found.</div>';
+    default: m.innerHTML = `<div class="empty"><p>Page not found.</p><a class="btn" href="${route('home')}">Go to the overview</a></div>`;
   }
 }
 
 // ---------------------------------------------------------------- overview
+// A row that is a link as a whole.
+const goRow = (to, inner, tail = '') => to ? `<li class="go"><a class="golink" href="${esc(to)}">${inner}<span class="chev" aria-hidden="true">›</span></a>${tail}</li>` : `<li><div class="main">${inner}</div>${tail}</li>`;
+
+// What this person most likely wants to do now, most pressing first.
+function nextSteps({ gm, sessions, nodes, players, waiting, rsvp }) {
+  const live = sessions.find(s => s.status === 'live'), next = sessions.find(s => s.status === 'scheduled' && s.starts_at), out = [];
+  if (gm) {
+    if (live) out.push(['table', '⚓', 'Return to the session in progress', live.title]);
+    if (!players.length) out.push(['crew', '🗝', 'Invite your players', 'Make a link and send it to them']);
+    const at = nodes.find(n => n.id === S.camp.current_node);
+    if (!nodes.length) out.push(['adventure', '📥', 'Load or write an adventure', 'Scenes, quests, people and maps come with a published one']);
+    else out.push([['adventure', at?.id], '⏯', at ? 'Pick up the adventure' : 'Open the adventure', at ? at.title : 'Start at the first scene']);
+    if (waiting) out.push([['journal', 'review'], '📓', `${waiting} journal ${waiting === 1 ? 'entry' : 'entries'} to approve`, 'Players see them once you do']);
+    if (!live && !next) out.push(['sessions', '📅', 'Schedule the next session', '']);
+  } else if (next && !rsvp.some(r => r.session_id === next.id)) out.push([['calendar', next.id], '📅', 'Say if you can come', `${next.title || 'Next session'} · ${when(next.starts_at)}`]);
+  return out;
+}
+
 async function overview(m) {
-  const cid = S.camp.id;
-  const [sessions, activity, quests, encs, table] = await Promise.all([
+  const cid = S.camp.id, gm = isGM();
+  const [sessions, activity, open, encs, table, nodes, waiting, rsvp] = await Promise.all([
     q(sb.from('campaign_sessions').select('*').eq('campaign_id', cid).in('status', ['scheduled', 'live']).order('starts_at', { ascending: true, nullsFirst: false }).limit(3)),
     q(sb.from('campaign_activity').select('*').eq('campaign_id', cid).order('created_at', { ascending: false }).limit(12)),
-    q(sb.from('codex').select('id,name,status,summary').eq('campaign_id', cid).eq('kind', 'quest').neq('status', 'completed').neq('status', 'failed').order('sort').limit(6)),
+    q(sb.from('codex').select('id,kind,name,status,summary').eq('campaign_id', cid).eq('kind', 'quest').neq('status', 'completed').neq('status', 'failed').order('sort')),
     q(sb.from('encounter_public').select('*').eq('campaign_id', cid).eq('status', 'active')),
-    q(sb.from('vtt_state').select('board_id').eq('campaign_id', cid).maybeSingle()).catch(() => null)
+    q(sb.from('vtt_state').select('board_id').eq('campaign_id', cid).maybeSingle()).catch(() => null),
+    gm ? loadNodes() : [],
+    gm ? q(sb.from('journal_entries').select('id').eq('campaign_id', cid).eq('status', 'submitted').neq('author', S.user.id)) : [],
+    gm ? [] : q(sb.from('session_rsvps').select('session_id').eq('campaign_id', cid).eq('user_id', S.user.id))
   ]);
+  const hands = activity.some(a => a.kind === 'handout') ? await q(sb.from('handouts').select('id,title').eq('campaign_id', cid)) : [];
   const onTable = !!table?.board_id; // a map is on the table right now
   const players = S.party.filter(p => p.role === 'player' && p.status === 'active');
   const pending = S.party.filter(p => p.status === 'pending');
   const art = S.camp.art_url ? artUrl(S.camp.art_url) : ART('map');
-  const ns = sessions[0];
+  const ns = sessions[0], sessionTo = ns && route(gm ? 'sessions' : 'calendar', ns.id);
+  const quests = [...open.filter(x => x.status !== 'rumor'), ...open.filter(x => x.status === 'rumor')].slice(0, 6);
+  const steps = nextSteps({ gm, sessions, nodes, players, waiting: waiting.length, rsvp });
   m.innerHTML = `<section class="banner" style="background-image:linear-gradient(90deg,#0b2433f2 30%,#0b243344),url(${esc(art)})">
-   <p class="sub">${isGM() ? 'You are the Dungeon Master' : 'Your campaign'}</p><h1>${esc(S.camp.name)}</h1>
+   <p class="sub">${gm ? 'You are the Dungeon Master' : 'Your campaign'}</p><h1>${esc(S.camp.name)}</h1>
    ${S.camp.description ? `<p>${esc(S.camp.description)}</p>` : ''}
-   <div class="row" style="margin-top:10px">${onTable || isGM() ? `<a class="btn primary" id="gotable" href="${route('table')}">${isGM() ? '⚓ Run the game' : '🗺 Go to the table'}</a>` : ''}${isGM() ? `<a class="btn" href="${route('adventure')}">Adventure guide</a><a class="btn" href="${route('crew')}">Invite players</a>`
+   <div class="row" style="margin-top:10px">${onTable || gm ? `<a class="btn primary" id="gotable" href="${route('table')}">${gm ? '⚓ Run the game' : '🗺 Go to the table'}</a>` : ''}${gm ? `<a class="btn" href="${route('adventure')}">Adventure guide</a><a class="btn" href="${route('crew')}">Invite players</a>`
      : `<a class="btn ${onTable ? '' : 'primary'}" href="${route('character')}">Open my character</a><a class="btn" href="${route('chat')}">Campaign chat</a><a class="btn" href="${route('dice')}">Roll dice</a>`}</div></section>
-  ${encs.length ? `<div class="card" style="border-color:var(--red)"><h3>⚔️ Combat in progress: ${esc(encs[0].name)}</h3><a class="btn" href="${route(isGM() || onTable ? 'table' : 'party')}">${isGM() ? 'Run the fight' : 'See initiative'}</a></div>` : ''}
-  ${!isGM() && !S.me.char_id ? `<div class="card" style="border-color:var(--brass)"><h3>Choose your character</h3><p>Bring a sailor you've built, or make a new one for this campaign.</p><a class="btn primary" href="${route('character')}">Choose a character</a></div>` : ''}
-  ${isGM() && pending.length ? `<div class="card" style="border-color:var(--brass)"><h3>${pending.length} sailor${pending.length > 1 ? 's' : ''} waiting to join</h3><a class="btn primary" href="${route('crew')}">Review</a></div>` : ''}
+  ${encs.length ? `<div class="card" style="border-color:var(--red)"><h3>⚔️ Combat in progress: ${esc(encs[0].name)}</h3><a class="btn" href="${route(gm || onTable ? 'table' : 'party')}">${gm ? 'Run the fight' : 'See initiative'}</a></div>` : ''}
+  ${!gm && !S.me.char_id ? `<div class="card" style="border-color:var(--brass)"><h3>Choose your character</h3><p>Bring a sailor you've built, or make a new one for this campaign.</p><a class="btn primary" href="${route('character')}">Choose a character</a></div>` : ''}
+  ${gm && pending.length ? `<div class="card" style="border-color:var(--brass)"><h3>${pending.length} sailor${pending.length > 1 ? 's' : ''} waiting to join</h3><a class="btn primary" href="${route('crew')}">Review</a></div>` : ''}
+  ${steps.length ? `<section class="card" id="nextup"><h2>Up next</h2><ul class="list">${steps.map(([to, icon, t, note]) => goRow(route(...[to].flat()), `<span class="ic" aria-hidden="true">${icon}</span><span class="main"><span class="t">${esc(t)}</span>${note ? `<span class="note">${esc(note)}</span>` : ''}</span>`)).join('')}</ul></section>` : ''}
   <div class="cols"><div>
-   <section class="card"><h2>Next session</h2>${ns ? `<p><b>${esc(ns.title || 'Session ' + (ns.number || ''))}</b> · ${ns.status === 'live' ? '<span class="tag ok">Live now</span>' : esc(when(ns.starts_at))}</p>${ns.objectives ? `<p class="prose">${esc(ns.objectives)}</p>` : ''}<a class="btn" href="${route(isGM() ? 'sessions' : 'calendar', ns.id)}">${isGM() ? 'Manage' : 'RSVP and details'}</a>` : `<p class="muted">Nothing scheduled yet.</p>${isGM() ? `<a class="btn" href="${route('sessions')}">Schedule a session</a>` : ''}`}</section>
-   <section class="card"><h2>Active quests</h2>${quests.length ? `<ul class="list">${quests.map(x => `<li><div class="main"><div class="t">${esc(x.name)}</div><div class="note">${esc((x.summary || '').slice(0, 160))}</div></div>${x.status ? `<span class="tag">${esc(x.status)}</span>` : ''}</li>`).join('')}</ul>` : '<p class="muted">No quests yet.</p>'}<a class="btn" href="${route('quests')}">Quest log</a></section>
+   <section class="card"><h2>Next session</h2>${ns ? `<ul class="list">${goRow(sessionTo, `<span class="main"><span class="t">${esc(ns.title || 'Session ' + (ns.number || ''))}</span><span class="note">${ns.status === 'live' ? '<span class="tag ok">Live now</span>' : esc(when(ns.starts_at))}</span></span>`)}</ul>${ns.objectives ? `<p class="prose">${esc(ns.objectives)}</p>` : ''}<a class="btn" href="${sessionTo}">${gm ? 'Manage' : 'RSVP and details'}</a>` : `<p class="muted">Nothing scheduled yet.</p>${gm ? `<a class="btn" href="${route('sessions')}">Schedule a session</a>` : ''}`}</section>
+   <section class="card" id="ovquests"><h2>Active quests</h2>${quests.length ? `<ul class="list">${quests.map(x => { const n = gm && nodeFor(x, nodes), s = x.summary || '';
+     return goRow(entryRoute(x), `<span class="main"><span class="t">${esc(x.name)}</span>${s ? `<span class="note">${esc(s.slice(0, 160))}${s.length > 160 ? '…' : ''}</span>` : ''}</span>${x.status ? `<span class="tag">${esc(x.status)}</span>` : ''}`, n ? `<a class="btn small" href="${route('adventure', n.id)}" title="Open this quest in the adventure guide" aria-label="Scenes of ${esc(x.name)}">🗺 Scenes</a>` : ''); }).join('')}</ul>` : '<p class="muted">No quests yet.</p>'}<a class="btn" href="${route('quests')}">${gm ? 'All quests' : 'Quest log'}</a></section>
   </div><div>
-   <section class="card"><h2>The crew</h2><ul class="list">${players.length ? players.map(p => `<li>${p.portrait ? `<img class="avatar" src="${esc(p.portrait)}" alt="">` : `<img class="avatar" src="${peopleArt(p.people)}" alt="">`}<div class="main"><div class="t">${esc(p.char_name || 'No character yet')}</div><div class="note">${esc(p.display_name)}${p.people ? ' · ' + esc(p.people) + ' ' + (p.level || '') : ''}</div></div></li>`).join('') : '<li class="muted">No players yet.</li>'}</ul>
-    <p class="note">Dungeon Master: ${esc(S.party.filter(p => p.role === 'gm').map(p => p.display_name).join(', '))}</p></section>
-   <section class="card"><h2>Recent activity</h2>${activity.length ? `<ul class="act">${activity.map(a => `<li>${esc(a.summary)}${a.gm_only ? ' <span class="tag gm">GM</span>' : ''}<time>${esc(ago(a.created_at))}</time></li>`).join('')}</ul>` : '<p class="muted">Quiet seas so far.</p>'}</section>
+   <section class="card" id="ovcrew"><h2>The crew</h2><ul class="list">${players.length ? players.map(p => goRow(memberRoute(p), `${p.portrait ? `<img class="avatar" src="${esc(p.portrait)}" alt="">` : `<img class="avatar" src="${peopleArt(p.people)}" alt="">`}<span class="main"><span class="t">${esc(p.char_name || 'No character yet')}</span><span class="note">${esc(p.display_name)}${p.people ? ' · ' + esc(p.people) + ' ' + (p.level || '') : ''}</span></span>`)).join('') : '<li class="muted">No players yet.</li>'}</ul>
+    <p class="note">Dungeon Master: ${S.party.filter(p => p.role === 'gm').map(p => gm ? esc(p.display_name) : `<a href="${memberRoute(p)}">${esc(p.display_name)}</a>`).join(', ')}</p><a class="btn" href="${route('party')}">${gm ? 'Party overview' : 'Party members'}</a></section>
+   <section class="card" id="ovactivity"><h2>Recent activity</h2>${activity.length ? `<ul class="act">${activity.map(a => { const to = activityRoute(a, hands); return `<li>${to ? `<a href="${esc(to)}">${esc(a.summary)}</a>` : esc(a.summary)}${a.gm_only ? ' <span class="tag gm">GM</span>' : ''}<time>${esc(ago(a.created_at))}</time></li>`; }).join('')}</ul>` : '<p class="muted">Quiet seas so far.</p>'}</section>
   </div></div>`;
 }
 
@@ -248,7 +281,7 @@ async function crewPage(m) {
    ${active.map(p => `<tr><td>${esc(p.display_name)}${p.user_id === S.user.id ? ' (you)' : ''}</td><td>${p.role === 'gm' ? '<span class="tag gm">Dungeon Master</span>' : 'Player'}</td><td>${esc(p.char_name || '—')}</td><td></td>
     <td class="row">${p.user_id !== S.camp.owner && p.user_id !== S.user.id ? `${p.role === 'player' ? `<button class="small" data-mm="promote" data-u="${p.user_id}">Make co-DM</button>` : `<button class="small" data-mm="demote" data-u="${p.user_id}">Make player</button>`}<button class="small danger" data-mm="remove" data-u="${p.user_id}">Remove</button>` : ''}</td></tr>`).join('')}
   </tbody></table></div><p class="note">Removing a player takes away their access to this campaign straight away. Their character stays in their account.</p></section>`;
-  act($('#newinv'), () => inviteDialog());
+  act($('#newinv'), () => inviteDialog(m));
   $$('[data-copy]', m).forEach(b => b.onclick = async () => { try { await navigator.clipboard.writeText(b.dataset.copy); toast('Link copied.'); } catch (e) { dialog(`<h2>Invitation link</h2><input value="${esc(b.dataset.copy)}" readonly onclick="this.select()"><div class="row end" style="margin-top:10px"><button onclick="this.closest('dialog').close()">Done</button></div>`); } });
   $$('[data-revoke]', m).forEach(b => act(b, async () => { if (!await confirmBox('Nobody new will be able to join with this link.', 'Revoke', true)) return; await q(sb.from('campaign_invites').update({ revoked_at: new Date().toISOString() }).eq('id', b.dataset.revoke)); crewPage(m); }));
   $$('[data-mm]', m).forEach(b => act(b, async () => {
@@ -259,7 +292,7 @@ async function crewPage(m) {
   }));
 }
 
-function inviteDialog() {
+function inviteDialog(m) {
   const d = dialog(`<form id="inf"><h2>New invitation</h2>
    <label class="fld"><span>Label (only you see it)</span><input name="label" maxlength="80" placeholder="Discord group, Friday table…"></label>
    <div class="grid2"><label class="fld"><span>Expires</span><select name="exp"><option value="">Never</option><option value="1">In 1 day</option><option value="7" selected>In 7 days</option><option value="30">In 30 days</option></select></label>
@@ -276,7 +309,7 @@ function inviteDialog() {
         <label class="fld"><span>Link</span><input value="${esc(url)}" readonly id="invurl"></label><p>Or they can enter the code <span class="code">${esc(inv.code)}</span> on their dashboard.</p>
         <div class="row end"><button id="cpy">Copy link</button><button class="primary" onclick="this.closest('dialog').close()">Done</button></div>`);
       $('#cpy').onclick = async () => { try { await navigator.clipboard.writeText(url); toast('Link copied.'); } catch (x) { $('#invurl').select(); } };
-      $('#dlg').onclose = () => { if (location.hash.endsWith('/crew')) crewPage($('#main').firstElementChild); };
+      $('#dlg').onclose = () => { if (m.isConnected) crewPage(m); };
     } catch (x) { fail(x); }
   };
 }
@@ -321,7 +354,7 @@ async function settingsPage(m) {
       const patch = { name: v.name.trim(), description: v.description, settings };
       if (artUrlNew) patch.art_url = artUrlNew;
       S.camp = await q(sb.from('campaigns').update(patch).eq('id', c.id).select().single());
-      toast('Settings saved.'); renderNav('settings'); setChrome({ nav: true, campName: S.camp.name });
+      toast('Settings saved.'); renderNav('settings'); setChrome({ nav: true, campName: S.camp.name, trail: trailTo('settings') });
     } catch (x) { fail(x); }
   };
   act($('#exp'), async () => {

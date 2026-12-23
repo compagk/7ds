@@ -148,6 +148,6 @@ async function searchPage(m, query, cid) {
     const rows = await q(sb.rpc('library_search', { p_query: v, p_doc: $('#sd', m).value || null }));
     $('#res', m).innerHTML = rows.length ? `<p class="note">${rows.length} result${rows.length === 1 ? '' : 's'}</p><ul class="results">${rows.map(r => `<li><a href="${link(cid, r.doc, r.id)}"><b>${esc(r.title)}</b></a> <span class="note">${esc(all.find(d => d.doc === r.doc)?.title || r.doc)}${r.page ? ' · p.' + r.page : ''}</span><small>${esc(r.snippet || '').replace(/&lt;(\/?)mark&gt;/g, '<$1mark>')}</small></li>`).join('')}</ul>` : '<p class="muted">Nothing found. Try fewer or different words.</p>';
   };
-  $('#sf', m).onsubmit = e => { e.preventDefault(); history.replaceState(null, '', link(cid, 'search', $('#sq', m).value.trim())); run().catch(fail); };
+  $('#sf', m).onsubmit = e => { e.preventDefault(); history.replaceState(history.state, '', link(cid, 'search', $('#sq', m).value.trim())); run().catch(fail); };
   await run();
 }
