@@ -25,6 +25,7 @@ and storage policies for files.
    - `migrations/20261222080000_homebrew.sql` (homebrew items and abilities, and handing them to characters)
    - `migrations/20261223150000_session_invites.sql` (lets a DM address calendar invitations to their players)
    - `migrations/20261223160000_bug_reports.sql` (players' bug reports, and the administrator's replies)
+   - `migrations/20261223220000_dm_add.sql` (adding people to a private conversation you started; after dm_delete.sql)
 2. **Authentication → URL configuration**: Site URL `https://compagk.github.io/7ds/`, and add
    `https://compagk.github.io/7ds/**` to the redirect URLs (sign-up confirmation and password reset).
 3. **Make yourself the platform administrator** (SQL Editor, with your own sign-in email):
@@ -50,6 +51,7 @@ SB_KEY=... NODE_PATH=$(npm root -g) node ask-e2e.mjs            # right-click "A
 SB_KEY=... ADMIN_SQL='docker exec -i <db container> psql -U postgres' NODE_PATH=$(npm root -g) node bugs-e2e.mjs  # bug reports, from a player to the administrator
 SB_KEY=... NODE_PATH=$(npm root -g) node journal-e2e.mjs        # the journal: private entries, approval, recaps, search
 SB_KEY=... NODE_PATH=$(npm root -g) node sound-e2e.mjs          # the soundboard, for the DM and for players who listen in
+SB_KEY=... NODE_PATH=$(npm root -g) node chat-e2e.mjs           # private chats: adding people, the message box
 node --test refscan.test.mjs                                   # what counts as a page number (needs nothing else)
 node --test brewsort.test.mjs                                  # sorting a document into homebrew (needs nothing else)
 node --test screengrid.test.mjs                                # where its cards go (needs nothing else)

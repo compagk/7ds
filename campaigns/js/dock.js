@@ -51,10 +51,13 @@ function onClick(e) {
   if (act === 'list') { st.list = !st.list; if (st.list && phone()) st.wins.forEach(w => { w.min = true; }); save(); render(); }
   else if (act === 'open') openWin(kind, id);
   else if (act === 'del') { const t = st.threads.find(x => x.id === id); import('./chat.js').then(c => c.deleteDm(id, t?.label)).then(ok => { if (ok) dropDm(id); }).catch(fail); }
+  else if (act === 'people') import('./chat.js').then(c => c.dmPeople(id, renameDms)).catch(fail);
   else if (act === 'new') import('./chat.js').then(c => c.newDm(async t => { st.threads = await c.dmThreads(); openWin('dm', t); })).catch(fail);
   else if (act === 'min') { const w = st.wins.find(x => wkey(x) === kind + ':' + id); if (w) { w.min = !w.min; if (!w.min && phone()) fold(w); save(); render(); } }
   else if (act === 'close') { st.wins = st.wins.filter(x => wkey(x) !== kind + ':' + id); save(); render(); }
 }
+// Someone was added to a private conversation: its name in the list and window titles follows.
+export function renameDms(m) { import('./chat.js').then(async c => { if (c.isAdded(m)) { st.threads = await c.dmThreads(); render(); } }).catch(() => {}); }
 // A private conversation this person deleted: off the list, and its window closes.
 function dropDm(id) { st.threads = st.threads.filter(t => t.id !== id); st.wins = st.wins.filter(w => !(w.kind === 'dm' && w.id === id)); save(); render(); }
 // On a phone one thing is open at a time, as a sheet along the bottom.
@@ -89,7 +92,7 @@ function render(fresh = false) {
       s.dataset.w = k; s.setAttribute('role', 'dialog');
       s.innerHTML = w.list
         ? `<header class="cwin-head"><button type="button" class="cwin-t" id="cdockbtn" data-dock="list" aria-expanded="false" title="Chat and private messages">💬 <span class="cwin-name">Chats</span> ${badge(0)}</button></header><div class="cwin-body" id="cdocklist"></div>`
-        : `<header class="cwin-head"><button type="button" class="cwin-t" data-dock="min:${k}" aria-expanded="true" title="Fold or open this chat"><span class="cwin-name"></span> ${badge(0)}</button><button type="button" class="cwin-x" data-dock="close:${k}" aria-label="Close this chat">✕</button></header><div class="cwin-body"></div>`;
+        : `<header class="cwin-head"><button type="button" class="cwin-t" data-dock="min:${k}" aria-expanded="true" title="Fold or open this chat"><span class="cwin-name"></span> ${badge(0)}</button>${w.kind === 'dm' ? `<button type="button" class="cwin-x cwin-people" data-dock="people:${k}"></button>` : ''}<button type="button" class="cwin-x" data-dock="close:${k}" aria-label="Close this chat">✕</button></header><div class="cwin-body"></div>`;
     }
     row.append(s); // in order, the Chats tab first: the row runs right to left
     const open = w.list ? st.list : !w.min, drawn = !!s.dataset.drawn;
@@ -98,6 +101,8 @@ function render(fresh = false) {
     s.setAttribute('aria-label', w.list ? 'Chats' : title(w));
     if (w.list) { if (open) drawList(s.querySelector('.cwin-body')); continue; }
     s.querySelector('.cwin-name').textContent = title(w);
+    const pb = s.querySelector('.cwin-people');
+    if (pb) { const mine = st.threads.find(t => t.id === w.id)?.created_by === S.user.id; pb.textContent = mine ? '+ 👥' : '👥'; pb.title = mine ? 'Add people to this chat' : 'People in this chat'; pb.setAttribute('aria-label', pb.title); }
     if (open && (fresh || !drawn)) { s.dataset.drawn = '1'; drawPane(w, s.querySelector('.cwin-body')); }
     else if (!open && drawn) { const t = s.querySelector('textarea'); if (t?.value) st.drafts[k] = t.value; s.querySelector('.cwin-body').innerHTML = ''; delete s.dataset.drawn; }
   }

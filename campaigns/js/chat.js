@@ -246,35 +246,46 @@ export async function deleteDm(id, label) {
   return true;
 }
 
-export async function dmThreads() {
+export async function dmThreads(full = false) {
   const [threads, members] = await loadThreads();
   const who = t => members.filter(x => x.thread_id === t.id && x.user_id !== S.user.id).map(x => person(x.user_id));
-  return threads.map(t => ({ ...t, label: t.title || who(t).map(p => p.char_name || p.display_name).join(', ') || 'Just you' }));
+  return threads.map(t => ({ ...t, label: t.title || who(t).map(p => full && p.char_name ? `${p.char_name} (${p.display_name})` : p.char_name || p.display_name).join(', ') || 'Just you' }));
 }
 
 export async function dmPage(m, threadId, { compact = false, onThread } = {}) {
   const [threads, members] = await loadThreads();
   const who = t => members.filter(x => x.thread_id === t.id && x.user_id !== S.user.id).map(x => person(x.user_id));
   const label = t => t.title || who(t).map(p => p.char_name ? `${p.char_name} (${p.display_name})` : p.display_name).join(', ') || 'Just you';
+  const links = (list, name) => list.map(t => `<a href="${route('messages', t.id)}" class="${t.id === threadId ? 'on' : ''}">${esc(name(t))}${S.unread.dms?.[t.id] && t.id !== threadId ? `<span class="badge">${S.unread.dms[t.id]}</span>` : ''}</a>`).join('') || '<p class="note" style="padding:0 8px">No conversations yet.</p>';
   const th = threads.find(t => t.id === threadId);
   m.innerHTML = compact ? `<div class="chat compact" ${th ? `data-dmview="${th.id}"` : ''}><div class="pane"><div class="head"><select id="dmsel" aria-label="Conversation" style="width:auto;max-width:70%"><option value="">${threads.length ? 'Pick a conversation…' : 'No conversations yet'}</option>${threads.map(t => `<option value="${t.id}" ${t.id === threadId ? 'selected' : ''}>${esc(label(t))}${S.unread.dms?.[t.id] && t.id !== threadId ? ` (${S.unread.dms[t.id]} new)` : ''}</option>`).join('')}</select><span class="spacer"></span><button class="small" id="newdm" title="New private message">✉️ New</button></div>
       ${th ? `<div class="msgs" id="msgs"><div class="loading"></div></div>${composer('Private message…')}` : '<div class="empty" style="margin:16px">Pick a conversation above, or start a new one. Only the people in a conversation can read it.</div>'}</div></div>`
     : `<div class="chat" ${th ? `data-dmview="${th.id}"` : ''}><div class="chans" role="navigation" aria-label="Conversations"><h4>Private conversations</h4>
     <button class="small primary" id="newdm" style="margin:0 4px 8px">✉️ New message</button>
-    ${threads.map(t => `<a href="${route('messages', t.id)}" class="${t.id === threadId ? 'on' : ''}">${esc(label(t))}${S.unread.dms?.[t.id] && t.id !== threadId ? `<span class="badge">${S.unread.dms[t.id]}</span>` : ''}</a>`).join('') || '<p class="note" style="padding:0 8px">No conversations yet.</p>'}</div>
-   <div class="pane">${th ? `<div class="head"><h3>${esc(label(th))}</h3><span class="note">Only the people in this conversation can read it.</span>${S.dmDelete ? '<span class="spacer"></span><button class="small ghost" id="deldm" title="Delete this conversation for me">🗑 Delete for me</button>' : ''}</div><div class="msgs" id="msgs"><div class="loading"></div></div>${composer('Private message…')}`
+    <div id="dmlinks" style="display:contents">${links(threads, label)}</div></div>
+   <div class="pane">${th ? `<div class="head"><h3>${esc(label(th))}</h3><span class="note">Only the people in this conversation can read it.</span><span class="spacer"></span><button class="small" id="dmpeople">${th.created_by === S.user.id ? '➕ Add people' : '👥 People'}</button>${S.dmDelete ? '<button class="small ghost" id="deldm" title="Delete this conversation for me">🗑 Delete for me</button>' : ''}</div><div class="msgs" id="msgs"><div class="loading"></div></div>${composer('Private message…')}`
      : `<div class="empty" style="margin:20px">Pick a conversation, or start a new one. Private messages never appear in campaign channels${isGM() ? '' : ', and the Dungeon Master cannot read conversations they are not part of'}.</div>`}</div></div>`;
   act($('#newdm', m), () => newDm(compact ? t => { onThread?.(t); dmPage(m, t, { compact, onThread }); } : null));
   if (compact) $('#dmsel', m).onchange = e => { onThread?.(e.target.value || null); dmPage(m, e.target.value || null, { compact, onThread }); };
+  // Someone was added to a conversation: it is named after the people in it, and for the person added
+  // it is new. Only the names are redrawn, so a half-written message stays.
+  const rename = async () => {
+    const now = await dmThreads(true).catch(() => null); if (!now || !m.isConnected) return;
+    $('#dmlinks', m).innerHTML = links(now, t => t.label);
+    const here = now.find(t => t.id === threadId); if (here && th) $('.pane .head h3', m).textContent = here.label;
+  };
+  if (!compact) on('dm_messages', p => { if (m.isConnected && p.eventType === 'INSERT' && isAdded(p.new)) rename(); });
   if (!th) return;
   act($('#deldm', m), async () => {
     if (await deleteDm(th.id, label(th))) location.hash = route('messages');
   });
+  act($('#dmpeople', m), () => dmPeople(th.id, rename));
   const view = new MessageView($('#msgs', m), {
     // Reactions are stored for channel messages only, so private messages don't offer them.
     table: 'dm_messages', canPin: false, reactions: null,
     load: before => q(sb.from('dm_messages').select('*').eq('thread_id', th.id).order('created_at', { ascending: false }).lt('created_at', before || '9999-01-01').limit(50))
   });
+  views.set(th.id, view);
   wireComposer(m, async (body, extra) => {
     const r = await q(sb.from('dm_messages').insert({ thread_id: th.id, campaign_id: S.camp.id, body, attachment_path: extra.file }).select().single());
     view.add(r);
@@ -284,6 +295,32 @@ export async function dmPage(m, threadId, { compact = false, onThread } = {}) {
   read();
   on('dm_messages', p => { if (m.isConnected && p.eventType === 'INSERT' && p.new.thread_id === th.id) { view.add(p.new); read(); } });
   on('dm_threads', () => { if (m.isConnected) dmPage(m, threadId, { compact, onThread }); });
+}
+
+// The line the server writes into a conversation when people are added to it (dm_add).
+export const isAdded = m => /^➕ Added /.test(m?.body || '');
+
+// Who is in a private conversation. The person who started it can add others here.
+const views = new Map(); // the message list last opened for each conversation
+export async function dmPeople(id, added) {
+  const [threads, members] = await loadThreads();
+  const th = threads.find(t => t.id === id); if (!th) return;
+  const inIt = new Set(members.filter(x => x.thread_id === id).map(x => x.user_id));
+  const name = p => `${esc(p.char_name ? p.char_name + ' (' + p.display_name + ')' : p.display_name)}${p.role === 'gm' ? ' · Dungeon Master' : ''}`;
+  const mine = th.created_by === S.user.id, others = S.party.filter(p => p.status === 'active' && !inIt.has(p.user_id));
+  const d = dialog(`<form id="dpf"><h2>People in this chat</h2><ul>${[...inIt].map(u => `<li>${name(person(u))}${u === S.user.id ? ' · you' : ''}</li>`).join('')}</ul>
+   ${!mine ? `<p class="note">Only ${esc(nameOf(th.created_by))}, who started this chat, can add people. To talk with others, start a new private message.</p>`
+    : others.length ? `<fieldset style="border:0;padding:0"><legend class="note">Add to this chat</legend>${others.map(p => `<label class="check"><input type="checkbox" name="u" value="${p.user_id}"> ${name(p)}</label>`).join('')}</fieldset>
+   <p class="note">They will read messages from now on, not earlier ones. Everyone in the chat sees who was added.</p>` : '<p class="note">Everyone in the campaign is already in this chat.</p>'}
+   <div class="row end"><button type="button" onclick="this.closest('dialog').close()">${mine && others.length ? 'Cancel' : 'Close'}</button>${mine && others.length ? '<button class="primary">Add to chat</button>' : ''}</div></form>`);
+  $('#dpf', d).onsubmit = async e => {
+    e.preventDefault();
+    const users = $$('[name=u]:checked', d).map(i => i.value);
+    if (!users.length) { toast('Pick at least one person.', { err: true }); return; }
+    const btn = $('button.primary', d); btn.disabled = true;
+    try { const r = await q(sb.rpc('dm_add', { p_thread: id, p_users: users })); closeDialog(); views.get(id)?.add(r); added?.(r); toast(users.length > 1 ? 'Added to the chat.' : `${nameOf(users[0])} was added to the chat.`); }
+    catch (x) { btn.disabled = false; fail(x); }
+  };
 }
 
 export function newDm(opened) {
