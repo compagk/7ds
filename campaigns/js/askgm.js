@@ -121,7 +121,7 @@ export function askItem(about) {
     const more = await facts;
     const text = [HEAD, `Campaign: ${S.camp.name}`, `About: ${about.name}`, about.text && `Page: ${page}`, '', about.note, about.text, about.spot && `The GM pointed at this part:\n${about.spot}`, more].filter(x => x || x === '').join('\n');
     await copy(text);
-    toast(`${more ? '' : 'The campaign details could not be added in time. '}Copied “${esc(about.name)}”${more ? ' and what the campaign knows about it' : ''}. In the GM assistant, press <b>${/Mac/.test(navigator.platform) ? '⌘' : 'Ctrl + '}V</b> and type your question.`, { ms: 9000 });
+    toast(`${more ? '' : 'The campaign details could not be added in time. '}Copied “${esc(about.name)}”${more ? ' and what the campaign knows about it' : ''}. Now click the box in the GM assistant and press <b>${/Mac/.test(navigator.platform) ? 'Command' : 'Control'} + V</b> to bring it in.`, { ms: 12000 });
     await openAssistant('ask');
   } };
 }
