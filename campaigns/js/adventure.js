@@ -86,17 +86,35 @@ async function importDialog(m) {
   }));
 }
 
-// A scene's read-aloud passages. The book marks some only with a heading ("Read aloud", "Read on
-// arrival") above italic text; those are found in its page and come first. Once a DM has saved
-// the scene's own passages (spoken), only those count.
+// The read-aloud passages in a page of the book: its read-aloud boxes, and the italic text under a
+// heading that says so ("Read aloud", "Read on arrival").
+function spokenIn(html, boxes) {
+  const found = [], add = el => found.push(el.textContent.replace(/\s+/g, ' ').trim());
+  for (const h of $$('h2,h3,h4,h5,blockquote.readaloud', new DOMParser().parseFromString(html, 'text/html'))) {
+    if (h.matches('blockquote')) { if (boxes) add(h); continue; }
+    if (!/^\s*Read (aloud|on arrival)\s*$/i.test(h.textContent)) continue;
+    for (let p = h.nextElementSibling; p?.matches('p') && p.children.length === 1 && p.firstElementChild.matches('i,em') && p.firstElementChild.textContent.trim() === p.textContent.trim(); p = p.nextElementSibling) add(p);
+  }
+  return found;
+}
+// A scene's read-aloud passages. Boxes were stored with the scene when it was loaded; text under a
+// heading was not, so it is looked up in the page and comes first. Once a DM has saved the scene's
+// own passages (spoken), only those count.
 export function spokenOf(c) {
   const own = c.readaloud || []; if (c.spoken || !/>\s*Read (aloud|on arrival)\s*</i.test(c.html || '')) return own;
-  const found = [];
-  for (const h of $$('h2,h3,h4,h5', new DOMParser().parseFromString(c.html, 'text/html'))) {
-    if (!/^\s*Read (aloud|on arrival)\s*$/i.test(h.textContent)) continue;
-    for (let p = h.nextElementSibling; p?.matches('p') && p.children.length === 1 && p.firstElementChild.matches('i,em') && p.firstElementChild.textContent.trim() === p.textContent.trim(); p = p.nextElementSibling) found.push(p.textContent.replace(/\s+/g, ' ').trim());
-  }
-  return [...found.filter(t => !own.includes(t)), ...own];
+  return [...spokenIn(c.html).filter(t => !own.includes(t)), ...own];
+}
+
+// The pages of the Adventure Book with something to read aloud, whether or not the adventure is
+// loaded in this campaign; and what one of them says.
+const BOOK = 'adventure-book'; let spokenList = null;
+export function spokenPages() {
+  return spokenList ||= q(sb.from('library_sections').select('id,title,page').eq('doc', BOOK).or('html.ilike.*blockquote class="readaloud*,html.ilike.*<h4>Read aloud<*,html.ilike.*<h4>Read on arrival<*').order('ord'))
+    .then(l => { if (!l.length) spokenList = null; return l; }, e => { spokenList = null; throw e; }); // (books may be installed later)
+}
+export async function spokenPage(id) {
+  const r = await q(sb.from('library_sections').select('title,html').eq('doc', BOOK).eq('id', id).maybeSingle());
+  return r && { title: r.title, passages: spokenIn(r.html || '', true) };
 }
 
 const list = (a, f) => (a || []).length ? a.map(f).join('') : '';
@@ -279,8 +297,8 @@ const playing = () => cache.nodes.some(n => n.id === S.camp.current_node) ? S.ca
 // Every scene's read-aloud passages, in the order of the adventure, and which part is being played.
 export async function spokenScenes() {
   const from = c => sb.from('adventure_nodes').select(c).eq('campaign_id', S.camp.id);
-  const [, rows, marked] = await Promise.all([loadTree(), q(from('id,title,readaloud:content->readaloud,spoken:content->spoken')), q(from('id,html:content->>html').ilike('content->>html', '%>Read %'))]); // (pages are long: only those that may have a heading)
-  const html = new Map(marked.map(r => [r.id, r.html])), by = new Map(rows.map(r => [r.id, { id: r.id, title: r.title, passages: spokenOf({ ...r, html: html.get(r.id) }) }])), here = playing(), ids = scenesInOrder().map(s => s.id);
+  const [, rows, marked] = await Promise.all([loadTree(), q(from('id,title,readaloud:content->readaloud,spoken:content->spoken,page:content->page,source:content->>source')), q(from('id,html:content->>html').ilike('content->>html', '%>Read %'))]); // (pages are long: only those that may have a heading)
+  const html = new Map(marked.map(r => [r.id, r.html])), by = new Map(rows.map(r => [r.id, { id: r.id, title: r.title, page: r.source === BOOK ? r.page : null, passages: spokenOf({ ...r, html: html.get(r.id) }) }])), here = playing(), ids = scenesInOrder().map(s => s.id);
   if (here && !ids.includes(here)) ids.unshift(here); // a chapter or location can be the part being played
   return { here, scenes: ids.map(id => by.get(id)).filter(Boolean) };
 }

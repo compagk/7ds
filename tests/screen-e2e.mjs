@@ -20,7 +20,12 @@ const account = async name => { const sb = createClient(CFG.url, CFG.key, { auth
 execFileSync('psql', [DB, '-qc', `insert into public.library_docs (doc, title, audience, sort) values ('test-book', 'Test Book', 'player', 99) on conflict (doc) do nothing;
   insert into public.library_sections (doc, id, ord, title, page, pages, html, body) values
   ('test-book', 'knots', 0, 'Knots', 4, '{4}', '<section class="pg" data-page="4"><h2>Knots</h2><p>All about zanzibar knots.</p><h4>Bowline</h4><p>The rabbit and the hole. See <a class="xref" data-page="5">page 5</a>.</p><h4>Sheet bend</h4><p>Two ropes.</p></section>', 'All about zanzibar knots. Bowline Sheet bend'),
-  ('test-book', 'tides', 1, 'Tides', 5, '{5}', '<section class="pg" data-page="5"><p>High and low.</p></section>', 'High and low.') on conflict do nothing;`]);
+  ('test-book', 'tides', 1, 'Tides', 5, '{5}', '<section class="pg" data-page="5"><p>High and low.</p></section>', 'High and low.') on conflict do nothing;
+  insert into public.library_docs (doc, title, audience, sort) values ('adventure-book', 'Adventure Book', 'gm', 98) on conflict (doc) do nothing;
+  insert into public.library_sections (doc, id, ord, title, page, pages, html, body) values
+  ('adventure-book', 't-reef', 9001, 'Reef', 901, '{901}', '<h2>Reef</h2><h4>Read on arrival</h4><p class="note"><i>Coral, everywhere.</i></p>', ''),
+  ('adventure-book', 't-shoal', 9002, 'Shoal', 903, '{903}', '<h2>Shoal</h2><h4>Read the chart</h4><p>Nothing to say.</p>', ''),
+  ('adventure-book', 't-lagoon', 9003, 'Lagoon', 902, '{902}', '<h2>Lagoon</h2><blockquote class="readaloud">The lagoon glows.</blockquote><p>Wait.</p><blockquote class="readaloud">Something hums.</blockquote>', '') on conflict do nothing;`]);
 const gm = await account('Keeper'), mara = await account('Mara');
 const cid = ok(await gm.sb.rpc('create_campaign', { p_name: 'Screen test', p_description: '', p_settings: { starting_level: 3, max_level: 20, allow_import: true, godshards: true } }));
 const inv = ok(await gm.sb.from('campaign_invites').insert({ campaign_id: cid, label: '' }).select().single());
@@ -184,17 +189,30 @@ await step('the teleprompter follows the scene, scrolls at a reading pace and st
   await secs(); await W.click('.tp [data-play]:has-text("Again")'); await W.waitForFunction(() => document.querySelector('.tp-stage').scrollTop < 40); await W.focus('.tp-stage'); await W.keyboard.press(' '); await W.waitForSelector('.tp [data-play]:has-text("Play")');
   const was = await y(); await W.waitForTimeout(300); assert.equal(await y(), was, 'paused'); await W.keyboard.press('PageDown'); await W.waitForSelector('.tp-at:has-text("2 of 2")'); await W.keyboard.press('Home'); assert.equal(await y(), 0);
 });
-await step('the teleprompter reads the DM\'s own script, which follows edits made on a note card beside it', async () => {
-  await W.click('.tp [data-new]'); await W.fill('#tpf input', 'Opening'); await W.fill('#tpf textarea', 'Welcome <b>back</b>, sailors.\n---\nLast time you ran.'); await W.click('#tpf .primary');
-  await W.waitForSelector('.tp-p:has-text("Welcome <b>back</b>, sailors.")'); assert.equal(await W.locator('.tp-p').count(), 2); assert.equal(await W.locator('.k-prompter .gs-t').textContent(), 'Opening');
-  await W.keyboard.press('ArrowUp'); await W.waitForSelector('.tp-wpm:has-text("140 wpm")'); const px = () => W.$eval('.tp-text', e => parseFloat(getComputedStyle(e).fontSize)), small = await px(); await W.click('.tp [data-size="1"]'); assert.ok(await px() > small);
-  await until('saved', async () => (await layout()).pages.some(p => p.cards.some(c => c.k === 'prompter' && c.src?.startsWith('note:'))));
-  await W.reload(); await W.waitForSelector('.tp-p:has-text("Last time")'); await W.waitForSelector('.tp-wpm:has-text("140 wpm")'); assert.equal(await W.locator('.tp select').evaluate(e => e.selectedOptions[0].text), 'Opening');
+await step('the DM types straight into the teleprompter; it is saved, and can be kept under a name', async () => {
+  await W.selectOption('.tp select', 'text'); await W.waitForSelector('.tp-type:focus'); assert.equal(await W.isDisabled('.tp [data-play]'), true);
+  await W.keyboard.type('Welcome <b>back</b>, sailors.\n---\nLast time you ran.'); await W.click('.tp [data-play]');
+  await W.waitForSelector('.tp.on .tp-p:has-text("Welcome <b>back</b>, sailors.")'); assert.equal(await W.locator('.tp-p').count(), 2); await W.click('.tp [data-play]');
+  await until('saved', async () => (await layout()).pages.some(p => p.cards.some(c => c.k === 'prompter' && c.src === 'text' && c.text?.startsWith('Welcome'))));
+  await W.reload(); await W.waitForSelector('.tp-p:has-text("Last time")');
+  await W.focus('.tp-stage'); await W.keyboard.press('ArrowUp'); await W.waitForSelector('.tp-wpm:has-text("140 wpm")'); const px = () => W.$eval('.tp-text', e => parseFloat(getComputedStyle(e).fontSize)), small = await px(); await W.click('.tp [data-size="1"]'); assert.ok(await px() > small);
+  await W.click('.tp [data-keep]'); await W.fill('#tpf input', 'Opening'); await W.click('#tpf .primary'); await W.waitForFunction(() => document.querySelector('.tp select').selectedOptions[0].text === 'Opening'); assert.equal(await W.locator('.k-prompter .gs-t').textContent(), 'Opening');
+  await until('moved to a note', async () => (await layout()).pages.some(p => p.cards.some(c => c.k === 'prompter' && c.src?.startsWith('note:') && !c.text)));
+});
+await step('a kept script stays in step with a note card beside it, and fills the monitor', async () => {
+  await W.reload(); await W.waitForSelector('.tp-p:has-text("Last time")'); await W.waitForSelector('.tp-wpm:has-text("140 wpm")');
   await W.click('[data-add]'); await W.fill('.gs-drawer input[type=search]', 'opening'); await W.click('[aria-label="Add Opening"]'); await W.click('[data-close]');
-  await W.locator('.k-note .gs-note').fill('Welcome aboard.'); await W.waitForSelector('.tp-p:has-text("Welcome aboard.")'); await W.click('.tp [data-edit]'); assert.equal(await W.inputValue('#tpf textarea'), 'Welcome aboard.');
-  await W.fill('#tpf textarea', 'Welcome home.'); await W.click('#tpf .primary'); await W.waitForFunction(() => document.querySelector('.k-note .gs-note').value === 'Welcome home.'); await W.locator('.k-note .gs-x').click();
+  await W.locator('.k-note .gs-note').fill('Welcome aboard.'); await W.waitForSelector('.tp-p:has-text("Welcome aboard.")'); await W.click('.tp [data-type]'); assert.equal(await W.inputValue('.tp-type'), 'Welcome aboard.');
+  await W.fill('.tp-type', 'Welcome home.'); await W.click('.tp [data-type]'); await W.waitForSelector('.tp-p:has-text("Welcome home.")'); await W.waitForFunction(() => document.querySelector('.k-note .gs-note').value === 'Welcome home.'); await W.locator('.k-note .gs-x').click();
   await go(G, 'screen'); await G.waitForSelector('.tp-p:has-text("Welcome home.")'); await G.click('.tp [data-full]'); await G.waitForFunction(() => document.fullscreenElement?.matches('.tp') && parseFloat(getComputedStyle(document.querySelector('.tp-text')).fontSize) > 60);
-  await G.waitForTimeout(300); await G.screenshot({ path: `${SHOTS}/screen-prompter-full.png` }); await G.click('.tp [data-full]'); await G.waitForFunction(() => !document.fullscreenElement); await go(G, 'table'); await G.waitForSelector('#vscreen');
+  await G.click('.tp [data-full]'); await G.waitForFunction(() => !document.fullscreenElement); await go(G, 'table'); await G.waitForSelector('#vscreen');
+});
+await step('the list offers the Adventure Book\'s pages, and typing starts from a copy of what is shown', async () => {
+  const book = W.locator('.tp optgroup[label="From the Adventure Book"] option'); assert.deepEqual(await book.allTextContents(), ['Reef, page 901', 'Lagoon, page 902']);
+  await W.selectOption('.tp select', 'book:t-lagoon'); await W.waitForSelector('.tp-p:has-text("The lagoon glows.")'); assert.deepEqual(await W.locator('.tp-p').allTextContents(), ['The lagoon glows.', 'Something hums.']);
+  await W.click('.tp [data-type]'); await W.waitForSelector('.tp-type:focus'); assert.equal(await W.inputValue('.tp-type'), 'The lagoon glows.\n---\nSomething hums.'); await W.fill('.tp-type', 'The lagoon sleeps.'); await W.click('.tp [data-type]'); await W.waitForSelector('.tp-p:has-text("The lagoon sleeps.")');
+  await W.selectOption('.tp select', 'book:t-lagoon'); await W.waitForSelector('.tp-p:has-text("The lagoon glows.")'); await W.click('.tp [data-type]'); await W.click('dialog[open] button:has-text("Cancel")');
+  await W.selectOption('.tp select', 'text'); await W.waitForSelector('.tp-p:has-text("The lagoon sleeps.")');
   await W.selectOption('.tp select', 'scene:' + s1.id); await W.waitForSelector('.tp-p:has-text("A bell rings twice.")'); await W.locator('.k-prompter').screenshot({ path: `${SHOTS}/screen-prompter.png` });
 });
 await step('read-aloud text that the book marks only with a heading shows too, until the DM writes their own', async () => {
