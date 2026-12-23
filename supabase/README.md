@@ -47,6 +47,7 @@ SB_KEY=... NODE_PATH=$(npm root -g) node invites-e2e.mjs        # inviting playe
 SB_KEY=... NODE_PATH=$(npm root -g) node refs-e2e.mjs           # links on page numbers and handout names
 SB_KEY=... NODE_PATH=$(npm root -g) node nav-e2e.mjs            # links between quests, scenes and people, Back and Find
 SB_KEY=... ADMIN_SQL='docker exec -i <db container> psql -U postgres' NODE_PATH=$(npm root -g) node bugs-e2e.mjs  # bug reports, from a player to the administrator
+SB_KEY=... NODE_PATH=$(npm root -g) node journal-e2e.mjs        # the journal: private entries, approval, recaps, search
 node --test refscan.test.mjs                                   # what counts as a page number (needs nothing else)
 node --test brewsort.test.mjs                                  # sorting a document into homebrew (needs nothing else)
 node --test screengrid.test.mjs                                # where its cards go (needs nothing else)
