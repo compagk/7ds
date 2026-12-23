@@ -1,18 +1,24 @@
 // Party: players see their crewmates; the Dungeon Master sees and adjusts every sheet.
 import { sb, S, $, $$, esc, q, toast, fail, act, dialog, closeDialog, on, isGM, route, peopleArt, CONDITIONS, sg } from './core.js';
 import { hpMax, hp, ac, PB, passive, wealth, rCap, dCap, GODSHARD_RANKS, UNBOUND_RANKS, ABIL, M, saveBonus, brews, brewWeapons, brewRest } from './rules.js';
+import { memberRoute } from './ways.js';
 import { loadParty } from './campaign.js';
 
 const portrait = (d, p) => /^data:image/.test(d?.portrait || '') ? d.portrait : p?.portrait || peopleArt(d?.people || p?.people);
+
+// A private message to one person, from wherever they are shown.
+const msgButton = p => `<button class="small" data-msg="${p.user_id}">✉️ Message</button>`;
+const wireMessages = m => $$('[data-msg]', m).forEach(b => act(b, async () => { location.hash = route('messages', await q(sb.rpc('start_dm', { p_campaign: S.camp.id, p_users: [b.dataset.msg], p_title: '' }))); }));
 
 export async function partyPage(m, focus) {
   if (isGM()) return gmParty(m, focus);
   const players = S.party.filter(p => p.status === 'active');
   m.innerHTML = `<div class="pagehead"><div><h1>Party members</h1><p>Your crewmates and their sailors.</p></div><a class="btn" href="${route('messages')}">✉️ Message someone</a></div>
    <div id="combat"></div>
-   <div class="cards">${players.map(p => `<div class="card"><div class="pc"><img src="${esc(p.portrait || peopleArt(p.people))}" alt=""><div>
+   <div class="cards">${players.map(p => `<div class="card ${p.user_id === focus ? 'here' : ''}"><div class="pc"><img src="${esc(p.portrait || peopleArt(p.people))}" alt=""><div>
      <h3 style="margin-top:0">${esc(p.char_name || (p.role === 'gm' ? 'Dungeon Master' : 'No character yet'))}</h3>
-     <p class="note">${esc(p.display_name)}${p.role === 'gm' ? ' · <span class="tag gm">DM</span>' : ''}${p.people ? ' · ' + esc(p.people) + ' level ' + esc(p.level) : ''}${p.crew_role ? ' · ' + esc(p.crew_role) : ''}${p.home ? ' · from ' + esc(p.home) : ''}</p></div></div></div>`).join('')}</div>`;
+     <p class="note">${esc(p.display_name)}${p.role === 'gm' ? ' · <span class="tag gm">DM</span>' : ''}${p.people ? ' · ' + esc(p.people) + ' level ' + esc(p.level) : ''}${p.crew_role ? ' · ' + esc(p.crew_role) : ''}${p.home ? ' · from ' + esc(p.home) : ''}</p>${p.user_id === S.user.id ? (p.role === 'player' ? `<a class="btn small" href="${memberRoute(p)}">🧑 Open my character</a>` : '') : msgButton(p)}</div></div></div>`).join('')}</div>`;
+  wireMessages(m); if (focus) $('.here', m)?.scrollIntoView({ block: 'center' });
   await combatView($('#combat', m));
 }
 
@@ -36,15 +42,15 @@ export const orderList = (cs, current) => `<ol class="init">${cs.map(c => `<li c
       <div class="sub">${c.hp != null ? `${c.hp} / ${c.hp_max} HP${c.temp ? ` +${c.temp} temp` : ''}` : esc(c.health)} ${(c.conditions || []).map(x => `<span class="cond">${esc(x)}</span>`).join('')}</div></div><span></span></li>`).join('')}</ol>`;
 
 // ---------------------------------------------------------------- GM party overview
-async function gmParty(m, focus) {
+async function gmParty(m, focus, quiet) {
   const players = S.party.filter(p => p.role === 'player' && p.status === 'active');
   const rows = await loadSheets(players);
   const card = p => {
     const d = rows.get(p.user_id);
-    if (!d) return `<div class="card"><h3 style="margin-top:0">${esc(p.display_name)}</h3><p class="muted">Has not chosen a character yet.</p><a class="btn small" href="${route('messages')}">Send a message</a></div>`;
+    if (!d) return `<div class="card ${p.user_id === focus ? 'here' : ''}"><h3 style="margin-top:0">${esc(p.display_name)}</h3><p class="muted">Has not chosen a character yet.</p>${msgButton(p)}</div>`;
     const max = hpMax(d), cur = hp(d), pct = Math.max(0, Math.min(100, cur / max * 100));
     const discs = d.disciplines || [];
-    return `<div class="card" data-u="${p.user_id}"><div class="pc"><img src="${esc(portrait(d, p))}" alt=""><div>
+    return `<div class="card ${p.user_id === focus ? 'here' : ''}" data-u="${p.user_id}"><div class="pc"><img src="${esc(portrait(d, p))}" alt=""><div>
       <h3 style="margin-top:0">${esc(d.name)} <small>${esc(p.display_name)}</small></h3>
       <div class="note">${esc(d.people)} · level ${d.level}${d.crewRole ? ' · ' + esc(d.crewRole) : ''}${d.xp ? ` · ${d.xp} XP` : ''}</div>
       <div class="hpbar" aria-label="Hit points"><i style="width:${pct}%"></i></div>
@@ -52,7 +58,7 @@ async function gmParty(m, focus) {
        <div class="stat"><b>${d.resolve ?? 0}/${rCap(d)}</b><span>Resolve</span></div>${d.godshard?.bound ? `<div class="stat"><b>${d.reserve ?? 0}/${dCap(d)}</b><span>Divine Reserve</span></div>` : ''}${d.strain ? `<div class="stat"><b>${d.strain}</b><span>Strain</span></div>` : ''}</div>
       <div>${(d.conditions || []).map(c => `<span class="cond">${esc(c)}</span>`).join('')}${d.exhaustion ? `<span class="cond">Exhaustion ${d.exhaustion}</span>` : ''}${d.burnout ? '<span class="cond">Burnout</span>' : ''}</div>
      </div></div>
-     <div class="row" style="margin-top:8px"><input type="number" min="0" inputmode="numeric" placeholder="HP" aria-label="Amount" class="amt" style="width:90px"><button class="small danger" data-hp="dmg">Damage</button><button class="small" data-hp="heal">Heal</button><button class="small" data-hp="temp">Temp</button><button class="small" data-cond>Conditions</button><button class="small" data-detail>Full sheet</button></div>
+     <div class="row" style="margin-top:8px"><input type="number" min="0" inputmode="numeric" placeholder="HP" aria-label="Amount" class="amt" style="width:90px"><button class="small danger" data-hp="dmg">Damage</button><button class="small" data-hp="heal">Heal</button><button class="small" data-hp="temp">Temp</button><button class="small" data-cond>Conditions</button><button class="small" data-detail>Full sheet</button>${msgButton(p)}</div>
      <details class="x"><summary>Unbound & Godshard</summary><div>${discs.length ? discs.map(x => `<div><b>${esc(x.name)}</b> · ${UNBOUND_RANKS[+x.rank || 1] || ''} (${esc(x.ability)})<div class="note">${esc((x.known || []).join(', '))}</div></div>`).join('') : '<p class="muted">No disciplines.</p>'}
       ${d.godshard?.bound ? `<p style="margin-top:8px"><b>Godshard:</b> ${esc(d.godshard.relic || 'Unnamed relic')} · ${esc(d.godshard.domain || '')} · ${GODSHARD_RANKS[+d.godshard.rank || 1]} mastery (${esc(d.godshard.ability)})${(d.godshard.techs || []).length ? `<br><span class="note">${esc(d.godshard.techs.join(', '))}</span>` : ''}</p>` : '<p class="note">No Godshard bound.</p>'}</div></details>
      <details class="x"><summary>Equipment & coins</summary><div><p><b>Coins:</b> ${['star', 'crown', 'sail', 'shell'].map(k => `${+d.coins?.[k] || 0} ${k[0].toUpperCase() + k.slice(1)}${(+d.coins?.[k] || 0) === 1 ? '' : 's'}`).join(', ')} <span class="note">(${wealth(d.coins).toLocaleString()} Crowns in all)</span></p>
@@ -83,8 +89,8 @@ async function gmParty(m, focus) {
     for (const p of list) { const d = rows.get(p.user_id); await adjust(p.user_id, { hp: hpMax(d), temp: 0, resolve: rCap(d), reserve: dCap(d), hdSpent: Math.max(0, (+d.hdSpent || 0) - Math.max(1, Math.floor(d.level / 2))), flags: { ...(d.flags || {}), sr: false }, ...(brews(d).length ? { hbState: brewRest(d) } : {}), death: { s: 0, f: 0 }, exhaustion: Math.max(0, (+d.exhaustion || 0) - 1) }, '', true); }
     toast('Everyone finished a long rest.'); gmParty(m);
   });
-  if (focus) $(`[data-u="${focus}"]`, m)?.scrollIntoView({ behavior: 'smooth' });
-  let t; on('characters', () => { clearTimeout(t); t = setTimeout(() => { if (!$('#dlg').open) gmParty(m); }, 400); });
+  wireMessages(m); if (focus && !quiet) $('.here', m)?.scrollIntoView({ block: 'center' });
+  let t; on('characters', () => { clearTimeout(t); t = setTimeout(() => { if (!$('#dlg').open) gmParty(m, focus, true); }, 400); });
 }
 
 function storyBits(d) {

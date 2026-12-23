@@ -1,9 +1,10 @@
 // Quest log and codex, GM notes, journal, handouts and sessions.
 import { sb, S, $, $$, esc, q, toast, fail, act, dialog, closeDialog, on, isGM, route, fmt, ago, when, toLocalInput, uploadFile, hydrateFiles, confirmBox, nameOf, tell } from './core.js';
+import { entryRoute, chips, connected, loadNodes, nodeFor } from './ways.js';
 import { pinButton } from './screenwin.js';
 import { googleUrl, inviteDialog } from './invites.js';
 
-const KINDS = { quest: ['Quests', 'Quest', '📜'], npc: ['NPCs', 'NPC', '🧑'], faction: ['Factions', 'Faction', '🏴'], location: ['Locations', 'Location', '🏝'], event: ['World events', 'Event', '🌊'], item: ['Important items', 'Item', '💎'], lore: ['Lore', 'Lore', '📚'] };
+export const KINDS = { quest: ['Quests', 'Quest', '📜'], npc: ['NPCs', 'NPC', '🧑'], faction: ['Factions', 'Faction', '🏴'], location: ['Locations', 'Location', '🏝'], event: ['World events', 'Event', '🌊'], item: ['Important items', 'Item', '💎'], lore: ['Lore', 'Lore', '📚'] };
 const STATUS = { quest: ['active', 'rumor', 'completed', 'failed'], npc: ['', 'ally', 'friendly', 'neutral', 'wary', 'hostile', 'dead'], faction: ['', 'allied', 'friendly', 'neutral', 'unfriendly', 'hostile'], location: ['', 'unvisited', 'visited', 'cleared'], event: ['', 'upcoming', 'underway', 'past'], item: ['', 'held', 'lost', 'sought'], lore: [''] };
 const audTag = r => r.audience === 'party' ? '<span class="tag ok">Shared with party</span>' : r.audience === 'some' ? `<span class="tag purple">Shared with ${esc((r.audience_users || []).map(u => S.party.find(p => p.user_id === u)?.char_name || nameOf(u)).join(', '))}</span>` : '<span class="tag gm">GM only</span>';
 const players = () => S.party.filter(p => p.role === 'player' && p.status === 'active');
@@ -71,16 +72,21 @@ async function bookCodexDialog(done) {
 }
 
 // ---------------------------------------------------------------- codex (quests, NPCs, factions, places, events, items, lore)
-export async function codexPage(m, kind = 'quest', focus) {
+let codexLive = null; // stops the listener of the page drawn before
+export async function codexPage(m, kind = 'quest', focus, quiet) {
   if (!KINDS[kind]) kind = 'npc';
   const gm = isGM();
-  const rows = await q(sb.from('codex').select('*').eq('campaign_id', S.camp.id).eq('kind', kind).order('sort').order('created_at'));
+  const [every, nodes] = await Promise.all([q(sb.from('codex').select('*').eq('campaign_id', S.camp.id).order('sort').order('created_at')), gm ? loadNodes() : []]);
+  const rows = every.filter(r => r.kind === kind);
   const notes = gm ? await q(sb.from('gm_notes').select('subject_id,body').eq('campaign_id', S.camp.id).eq('subject_type', 'codex')) : [];
   const noteOf = id => notes.find(n => n.subject_id === id)?.body;
+  // Who and what an entry leads to: the scenes it is played in, and entries that name it or that it names.
+  const about = new Map(every.map(r => [r.id, [r.summary, ...(r.data?.updates || []).map(u => u.text), noteOf(r.id)].filter(Boolean).join('\n')]));
+  const leads = r => { const n = gm && nodeFor(r, nodes); return `${n ? `<p style="margin:8px 0 0"><a class="btn small" href="${route('adventure', n.id)}">🗺 Open its scenes in the adventure guide</a></p>` : ''}${chips(connected(r, every, e => about.get(e.id)))}`; };
   const tabs = kind === 'quest' && !gm ? '' : `<nav class="tabs">${Object.entries(KINDS).filter(([k]) => gm ? k !== 'quest' : true).map(([k, [l, , ic]]) => `<a href="${route(gm ? 'codex' : 'quests', k)}" class="${k === kind ? 'on' : ''}">${ic} ${l}</a>`).join('')}</nav>`;
   const groups = kind === 'quest' ? [['Active', r => !r.status || r.status === 'active'], ['Rumors and leads', r => r.status === 'rumor'], ['Completed', r => r.status === 'completed'], ['Failed', r => r.status === 'failed']] : [['', () => true]];
-  const item = r => `<li id="x-${r.id}"><div class="main"><div class="t">${esc(r.name)} ${r.status && kind !== 'quest' ? `<span class="tag">${esc(r.status)}</span>` : ''}${r.value != null && (kind === 'faction' || kind === 'npc') ? ` <span class="tag ${r.value > 0 ? 'ok' : r.value < 0 ? 'warn' : ''}">${kind === 'faction' ? 'Reputation' : 'Attitude'} ${r.value > 0 ? '+' : ''}${r.value}</span>` : ''} ${gm ? audTag(r) : ''}</div>
-     ${r.summary ? `<div class="prose">${fmt(r.summary)}</div>` : ''}${gm && noteOf(r.id) ? `<div class="secret prose">${fmt(noteOf(r.id))}</div>` : ''}${r.data?.updates?.length ? `<ul class="act">${r.data.updates.map(u => `<li>${esc(u.text)}<time>${esc(ago(u.at))}</time></li>`).join('')}</ul>` : ''}</div>
+  const item = r => `<li id="x-${r.id}" class="${r.id === focus ? 'here' : ''}"><div class="main"><div class="t">${esc(r.name)} ${r.status && kind !== 'quest' ? `<span class="tag">${esc(r.status)}</span>` : ''}${r.value != null && (kind === 'faction' || kind === 'npc') ? ` <span class="tag ${r.value > 0 ? 'ok' : r.value < 0 ? 'warn' : ''}">${kind === 'faction' ? 'Reputation' : 'Attitude'} ${r.value > 0 ? '+' : ''}${r.value}</span>` : ''} ${gm ? audTag(r) : ''}</div>
+     ${r.summary ? `<div class="prose">${fmt(r.summary)}</div>` : ''}${gm && noteOf(r.id) ? `<div class="secret prose">${fmt(noteOf(r.id))}</div>` : ''}${r.data?.updates?.length ? `<ul class="act">${r.data.updates.map(u => `<li>${esc(u.text)}<time>${esc(ago(u.at))}</time></li>`).join('')}</ul>` : ''}${leads(r)}</div>
      ${gm ? `<div class="row"><button class="small" data-pin="${r.id}" title="Add to your GM screen" aria-label="Add ${esc(r.name)} to your GM screen">🖥</button><button class="small" data-edit="${r.id}">Edit</button>${r.audience === 'gm' ? `<button class="small primary" data-share="${r.id}">Share with party</button>` : ''}</div>` : ''}</li>`;
   const label = gm ? KINDS[kind][0] : kind === 'quest' ? 'Quest log' : KINDS[kind][0];
   m.innerHTML = `<div class="pagehead"><div><h1>${gm && kind !== 'quest' ? 'NPCs, factions & places' : label}</h1><p>${gm ? 'Everything starts hidden. Share an entry with the whole party or with chosen players when they learn of it.' : 'What your crew knows so far.'}</p></div>${gm ? `<div class="row"><button id="frombook">📚 Load from the book</button><button class="primary" id="add">➕ New ${KINDS[kind][1].toLowerCase()}</button></div>` : ''}</div>
@@ -93,8 +99,8 @@ export async function codexPage(m, kind = 'quest', focus) {
     $$('[data-edit]', m).forEach(b => act(b, () => codexDialog(kind, rows.find(r => r.id === b.dataset.edit), () => codexPage(m, kind))));
     $$('[data-share]', m).forEach(b => act(b, async () => { const r = rows.find(x => x.id === b.dataset.share); await q(sb.from('codex').update({ audience: 'party' }).eq('id', r.id)); toast(`${esc(r.name)} is now visible to the party.`); codexPage(m, kind); }));
   }
-  if (focus) $('#x-' + focus, m)?.scrollIntoView({ behavior: 'smooth' });
-  on('codex', () => { if (!$('#dlg').open) codexPage(m, kind); });
+  if (focus && !quiet) $('#x-' + focus, m)?.scrollIntoView({ block: 'center' });
+  codexLive?.(); codexLive = on('codex', () => { if (m.isConnected && !$('#dlg').open) codexPage(m, kind, focus, true).catch(fail); });
 }
 
 export async function codexDialog(kind, r, done) {
@@ -147,15 +153,17 @@ export async function journalPage(m, filter = 'all') {
   const gm = isGM();
   const rows = await q(sb.from('journal_entries').select('*').eq('campaign_id', S.camp.id).order('updated_at', { ascending: false }));
   const waiting = rows.filter(r => r.status === 'submitted' && r.author !== S.user.id);
+  const focus = rows.find(r => r.id === filter)?.id; if (focus) filter = 'all'; // the address of one entry
   const shown = rows.filter(r => filter === 'all' ? true : filter === 'mine' ? r.author === S.user.id : filter === 'review' ? r.status === 'submitted' : r.kind === filter);
   m.innerHTML = `<div class="pagehead"><div><h1>Campaign journal</h1><p>${gm ? 'Players write here. Entries reach the whole party once you approve them.' : 'Write down what your crew discovers. The Dungeon Master approves entries before the whole party sees them.'}</p></div><button class="primary" id="nj">✒️ New entry</button></div>
    <nav class="tabs"><a href="${route('journal', 'all')}" class="${filter === 'all' ? 'on' : ''}">Everything</a><a href="${route('journal', 'mine')}" class="${filter === 'mine' ? 'on' : ''}">Mine</a>${gm ? `<a href="${route('journal', 'review')}" class="${filter === 'review' ? 'on' : ''}">To approve ${waiting.length ? `<span class="badge">${waiting.length}</span>` : ''}</a>` : ''}
     ${Object.entries(JK).map(([k, l]) => `<a href="${route('journal', k)}" class="${filter === k ? 'on' : ''}">${l}</a>`).join('')}</nav>
-   ${shown.length ? shown.map(r => `<article class="card"><div class="row"><h3 style="margin:0">${esc(r.title)}</h3><span class="tag">${esc(JK[r.kind])}</span>${r.status !== 'published' || gm ? `<span class="tag ${JS[r.status][1]}">${JS[r.status][0]}</span>` : ''}<span class="spacer"></span><span class="note">${esc(nameOf(r.author))} · ${esc(ago(r.updated_at))}</span></div>
+   ${shown.length ? shown.map(r => `<article class="card ${r.id === focus ? 'here' : ''}"><div class="row"><h3 style="margin:0">${esc(r.title)}</h3><span class="tag">${esc(JK[r.kind])}</span>${r.status !== 'published' || gm ? `<span class="tag ${JS[r.status][1]}">${JS[r.status][0]}</span>` : ''}<span class="spacer"></span><span class="note">${esc(nameOf(r.author))} · ${esc(ago(r.updated_at))}</span></div>
      ${r.image_url ? `<img data-file="${esc(r.image_url)}" alt="" style="max-width:100%;max-height:360px;border-radius:8px;margin-top:8px">` : ''}<div class="prose" style="margin-top:6px">${fmt(r.body)}</div>
      <div class="row" style="margin-top:8px">${r.author === S.user.id || gm ? `<button class="small" data-je="${r.id}">Edit</button>` : ''}${gm && r.status !== 'published' ? `<button class="small primary" data-js="${r.id}" data-to="published">Share with party</button>` : ''}${gm && r.status === 'published' ? `<button class="small" data-js="${r.id}" data-to="gm">Hide from players</button>` : ''}${!gm && r.author === S.user.id && r.status === 'draft' ? `<button class="small primary" data-js="${r.id}" data-to="submitted">Send to the DM</button>` : ''}</div></article>`).join('')
      : '<div class="empty">No entries here yet.</div>'}`;
   await hydrateFiles(m);
+  if (focus) $('.here', m)?.scrollIntoView({ block: 'center' });
   act($('#nj', m), () => journalDialog(null, () => journalPage(m, filter)));
   $$('[data-je]', m).forEach(b => act(b, () => journalDialog(rows.find(r => r.id === b.dataset.je), () => journalPage(m, filter))));
   $$('[data-js]', m).forEach(b => act(b, async () => { await q(sb.from('journal_entries').update({ status: b.dataset.to }).eq('id', b.dataset.js)); toast(b.dataset.to === 'published' ? 'Shared with the party.' : b.dataset.to === 'submitted' ? 'Sent to the Dungeon Master.' : 'Hidden from players.'); journalPage(m, filter); }));
