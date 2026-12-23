@@ -14,7 +14,7 @@ const total = () => Object.values(S.unread.channels || {}).reduce((a, b) => a + 
 const unread = w => (w.kind === 'ch' ? S.unread.channels : S.unread.dms)?.[w.id] || 0;
 const wkey = w => w.kind + ':' + w.id;
 const save = () => localStorage.setItem(key(), JSON.stringify({ wins: st.wins, list: st.list }));
-const maxWins = () => phone() ? 3 : Math.max(1, Math.min(3, Math.floor((innerWidth - 300) / 340)));
+const maxWins = () => phone() ? 3 : Math.max(1, Math.min(3, Math.floor((innerWidth - 300) / 370)));
 const title = w => w.kind === 'ch' ? '# ' + (S.channels.find(c => c.id === w.id)?.name || 'channel') : '✉️ ' + (st.threads.find(t => t.id === w.id)?.label || 'Private');
 const badge = n => `<span class="cdock-n" ${n ? '' : 'hidden'}>${n > 99 ? '99+' : n || ''}</span>`;
 
