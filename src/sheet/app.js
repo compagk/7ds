@@ -161,6 +161,7 @@ function tabSheet(c){const p=people(c);const pb=PB(c.level);const guide=`<detail
   ${c.people==='Beastkin'&&ADAPT[c.giftChoice]?`<p class="note">${esc(ADAPT[c.giftChoice])}</p>`:''}
   ${p.uses?`<label class="chk"><input type="checkbox" data-k="giftUsed" ${c.giftUsed?'checked':''}> Used this long rest</label>`:''}
  </div>
+ ${islandOf(c.home)?`<details class="isle"><summary>About ${esc(islandOf(c.home).n)}, your home island</summary><div class="detail island">${islandImg(islandOf(c.home))}<div>${islandInfo(islandOf(c.home))}</div></div></details>`:''}
  ${(()=>{const o=ORIGINS.find(o=>o[0]===c.origin);return o?`<p class="note">Origin suggestion: skills ${esc(o[1])}; tool ${esc(o[2])}. Flavor only, no extra bonus.</p>`:''})()}
  </section>
 
@@ -358,7 +359,7 @@ function tabShip(c){const s=c.ship;const f=(k,l,t)=>fld(l,inp('ship.'+k,s[k],{ty
  ${fld('Crew morale (0–5)',sel('ship.morale',s.morale,[0,1,2,3,4,5],{num:1}))}</div></section>
  <section class="card"><h2>Upgrades</h2><ul class="upg">${UPGRADES.map(u=>`<li><label class="chk"><input type="checkbox" data-upg="${u[0]}" ${s.upgrades.includes(u[0])?'checked':''}> <b>${u[0]}</b> <small>${u[1]} C</small> ${u[2]}</label></li>`).join('')}</ul>
  <p class="note">Each once per vessel, two yard days, max three on a sloop.</p></section>
- <section class="card"><h2>Under fair skies <small>page 109</small></h2><p>Days from Bellhaven on a favorable passage. Ask the GM about your route and the weather.</p><table class="stack"><thead><tr><th>Destination</th><th>Days</th></tr></thead><tbody>${[['Gatewatch',4],['Stormbreak',5],['Old Meridian',4],['Ironharbor',2],['Blackfin Isle',3],['Driftwood Cay',1],['Havenreach',1],['Goldleaf',2],['Windmill Isle',2],['Whispering Isle',2],['Hollowstone',3],['Turtleback',3],['Lantern Isle',3],['Firstlight',4]].map(r=>`<tr><td>${r[0]}</td><td>${r[1]}</td></tr>`).join('')}</tbody></table><p class="note">Use the route through Bellhaven unless you discover a direct passage. Check the latest sighting of Turtleback before setting out. The island moves.</p></section>
+ <section class="card"><h2>Under fair skies <small>page 109</small></h2><p>Days from Bellhaven on a favorable passage. Ask the GM about your route and the weather.</p><table class="stack"><thead><tr><th>Destination</th><th>Days</th></tr></thead><tbody>${ISLANDS.filter(i=>i.days).map(i=>[i.n,i.days]).map(r=>`<tr><td>${r[0]}</td><td>${r[1]}</td></tr>`).join('')}</tbody></table><p class="note">Use the route through Bellhaven unless you discover a direct passage. Check the latest sighting of Turtleback before setting out. The island moves.</p></section>
  <section class="card"><h2>Naval turn</h2><table class="stack"><thead><tr><th>Task</th><th>Resolution</th></tr></thead><tbody>
  <tr><td>Maneuver</td><td>Action: ability + water vehicles PB + handling vs DC 13. Success: +20 ft next vessel turn, advantage on next mounted shot, or close/escape grapple.</td></tr>
  <tr><td>Fire</td><td>Action: DEX + PB if trained in siege weapons. One mount fires once per round.</td></tr>
@@ -702,8 +703,14 @@ function bPeople(d){return `<h3 class="bsec">Choose a people and a natural gift<
   ${people(d).options?`<div class="opts">${people(d).options.map(o=>`<button class="opt ${d.giftChoice===o?'on':''}" data-bgift="${esc(o)}"><b>${esc(o)}</b>${ADAPT[o]?`<small>${esc(ADAPT[o])}</small>`:''}</button>`).join('')}</div>`:''}
   ${d.people==='Human'?`<label class="fld"><span>Adaptable: one extra skill, tool or language</span>${giftSel(d.giftChoice,'id="bg-adapt" data-bgiftsel')}</label><p class="note">${isSkill(d.giftChoice)?'You’ll mark it with your other skills in step 3 (five in total).':d.giftChoice?'It’s added to your tools and languages automatically.':'Pick a skill to take five skills in step 3, or a tool or language to add it to your sheet.'}</p>`:''}</div></div>`:''}`;}
 
+// The island behind a home choice ("Hollowstone (GM approval)" is Hollowstone); undefined for a home the player made up.
+const islandOf=h=>ISLANDS.find(i=>i.n===String(h||'').replace(/ \(GM approval\)$/,''));
+const islandImg=i=>`<img src="../assets/islands/${i.n.toLowerCase().replace(/ /g,'-')}.jpg" alt="" loading="lazy" onerror="this.remove()">`;
+const islandDays=i=>i.days?`${i.days} day${i.days>1?'s':''} from Bellhaven`:'Home harbor';
+const islandInfo=i=>`<h3>${esc(i.n)} <small>${esc(i.region)} · ${islandDays(i)} · page ${i.page}</small></h3><p><b>Capital:</b> ${esc(i.cap.replace(/^No capital\./,'None.'))}</p><p>${esc(i.text)}</p><p><b>What makes it special:</b> ${esc(i.special)}</p><p class="note">Also heard here: ${esc(i.lang)}.${i.gm?' Ask your GM before choosing this as your home.':''}</p>`;
 function bHome(d){const o=ORIGINS.find(o=>o[0]===d.origin);return `<h3 class="bsec">Where you come from</h3><p class="note">Choose a home island, or talk it over with the GM. Islands marked “GM approval” need their okay first.</p>
- <h4>Home island</h4><div class="chips">${HOMES.map(h=>`<button class="chip ${d.home===h?'on':''}" data-bhome="${esc(h)}">${esc(h)}</button>`).join('')}</div>
+ <h4>Home island</h4><div class="pgrid igrid">${HOMES.map(h=>{const i=islandOf(h);return `<button class="pcard ${d.home===h?'on':''}" data-bhome="${esc(h)}" aria-pressed="${d.home===h}">${islandImg(i)}<span><b>${esc(i.n)}</b><small>${esc(i.region)}${i.gm?' · GM approval':''}</small></span></button>${d.home===h?`<div class="detail island">${islandImg(i)}<div>${islandInfo(i)}</div></div>`:''}`;}).join('')}</div>
+ ${d.home?'':'<p class="note">Tap an island to read about it.</p>'}
  <h4>Origin</h4><p class="note">Origins suggest skills and a tool to guide steps 2 and 3. They cost the usual choices and grant no extra benefits.</p><div class="ogrid">${ORIGINS.map(x=>`<button class="ocard ${d.origin===x[0]?'on':''}" data-borigin="${esc(x[0])}"><b>${esc(x[0])}</b><small>${esc(x[1])}</small><small>${esc(x[2])}</small></button>`).join('')}<button class="ocard ${d.origin==='Custom'?'on':''}" data-borigin="Custom"><b>Make your own</b><small>Any four skills, any tools</small></button></div>
  ${o?`<p class="note">We’ll highlight ${esc(o[1])} in step 3.</p>`:''}`;}
 
