@@ -1,0 +1,93 @@
+// Browser check of boards made for a fight: one tap puts the board on the table, brings the party to its
+// spot and starts the fight with the foes that already stand there. Uses a made-up adventure; needs the
+// local stack and web server only.
+//   SB_KEY=<local key> NODE_PATH=$(npm root -g) node boards-e2e.mjs
+import { createRequire } from 'node:module';
+import fs from 'node:fs';
+import assert from 'node:assert/strict';
+import { createClient } from '@supabase/supabase-js';
+const { chromium } = createRequire(import.meta.url)('playwright');
+const BASE = process.env.BASE || 'http://127.0.0.1:8080', SHOTS = process.env.SHOTS || '/tmp/shots';
+const CFG = { url: process.env.SB_URL || 'http://127.0.0.1:54321', key: process.env.SB_KEY };
+fs.mkdirSync(SHOTS, { recursive: true });
+const run = Date.now().toString(36), errors = [], pages = [], PASS = 'correct-horse-9';
+const ok = r => { if (r.error) throw r.error; return r.data; };
+const step = async (label, fn) => { process.stdout.write(label + ' … '); try { await fn(); console.log('ok'); } catch (e) { console.log('FAILED\n' + errors.join('\n')); for (const [i, p] of pages.entries()) await p.screenshot({ path: `${SHOTS}/boards-fail-${i}.png` }).catch(() => {}); await browser.close(); throw e; } };
+const account = async name => { const sb = createClient(CFG.url, CFG.key, { auth: { persistSession: false } }), email = `${name.toLowerCase()}-${run}@example.com`; const r = ok(await sb.auth.signUp({ email, password: PASS, options: { data: { display_name: name } } })); return { sb, email, id: r.user.id }; };
+
+const gm = await account('Keeper'), crew = [await account('Mara'), await account('Tobin'), await account('Isla')];
+const cid = ok(await gm.sb.rpc('create_campaign', { p_name: 'Boards test', p_description: '', p_settings: { starting_level: 3, max_level: 20, allow_import: true, godshards: true, require_approval: false } }));
+const inv = ok(await gm.sb.from('campaign_invites').insert({ campaign_id: cid, label: '' }).select().single());
+for (const p of crew) {
+  ok(await p.sb.rpc('join_campaign', { p_code: inv.code }));
+  const ch = ok(await p.sb.from('characters').insert({ id: 'b' + p.email.split('@')[0], owner: p.id, name: 'Sailor ' + p.email.split('-')[0], data: { name: 'Sailor ' + p.email.split('-')[0], level: 3 } }).select().single());
+  ok(await p.sb.rpc('select_character', { p_campaign: cid, p_char: ch.id }));
+}
+const map = `${cid}/gm/map-${run}.jpg`;
+ok(await gm.sb.storage.from('files').upload(map, new Blob([fs.readFileSync(new URL('../assets/art/map.jpg', import.meta.url))], { type: 'image/jpeg' }), { contentType: 'image/jpeg' }));
+const board = async (name, sort) => ok(await gm.sb.from('vtt_boards').insert({ campaign_id: cid, name, map_path: map, grid: 20, fog: false, reveals: [], sort }).select('id').single()).id;
+// The fight's board comes first in the list, so finding a map by its picture has to pass over it.
+const arena = await board('Encounters - Thugs on the pier', 0), second = await board('Encounters - The lookout', 1), town = await board('Cities - Testport', 2);
+const token = (board_id, label, x, y, more = {}) => ({ board_id, campaign_id: cid, label, kind: 'monster', color: '#a03030', x, y, size: 1, hidden: true, ...more });
+ok(await gm.sb.from('vtt_tokens').insert([1, 2, 3].map(i => token(arena, `Thug ${i}`, 0.2 + i / 20, 0.33))));
+ok(await gm.sb.from('vtt_tokens').insert([token(arena, 'Thug captain', 0.6, 0.33), token(arena, 'Bystander', 0.7, 0.4, { kind: 'npc' }), token(second, 'Masked figure 1', 0.31, 0.41, { size: 2 }), token(second, 'Masked figure 2', 0.51, 0.41, { size: 2 })]));
+const node = async (parent_id, sort, kind, title, content = {}) => ok(await gm.sb.from('adventure_nodes').insert({ campaign_id: cid, parent_id, sort, kind, title, content }).select('id').single()).id;
+const pier = { name: 'The pier', path: map, crop: null, grid: 20, fog: false, start: [0.5, 0.6] };
+const root = await node(null, 0, 'adventure', 'Test voyage'), act1 = await node(root, 0, 'chapter', 'Act one');
+await node(act1, 0, 'scene', 'The pier', { page: 1, source: 'test',
+  run: { steps: [{ title: 'Walk the town', do: 'Look around.', board: pier }], off: [], next: [] },
+  encounters: [
+    { name: 'Thugs on the pier', text: '', board: { ...pier, id: arena }, foes: [{ name: 'Thug', count: 3, ac: 12, hp: 20, cr: 1, init: 1, text: 'Club +4', at: [[0.2, 0.2]], size: { 3: { count: 2 } } }] },
+    { name: 'The lookout', text: '', board: { ...pier, id: second }, foes: [{ name: 'Spy', public_name: 'Masked figure', count: 2, ac: 12, hp: 20, cr: 1, init: 1, text: 'Knife +4', at: [[0.2, 0.2]], size: { 3: { count: 1 } } }] },
+    { name: 'No board of its own', text: '', board: pier, foes: [{ name: 'Rat', count: 1, ac: 10, hp: 4, cr: 0, init: 1, text: 'Bite +2' }] }] });
+
+const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
+async function open(who) {
+  const c = await browser.newContext({ viewport: { width: 1360, height: 860 } }); await c.addInitScript(cfg => { window.SEVENDS_CONFIG = cfg; }, CFG);
+  const p = await c.newPage(); pages.push(p); p.on('pageerror', e => errors.push(`[${who.email}] ${e.message}`));
+  await p.goto(BASE + '/campaigns/'); await p.fill('#authform input[name=email]', who.email); await p.fill('#authform input[name=password]', PASS); await p.click('#authform button[type=submit]'); await p.waitForSelector('.ctile');
+  return p;
+}
+const go = (p, page) => p.goto(`${BASE}/campaigns/#/c/${cid}/${page}`);
+const live = async () => ok(await gm.sb.from('vtt_state').select('board_id').eq('campaign_id', cid).maybeSingle())?.board_id;
+const toks = async id => ok(await gm.sb.from('vtt_tokens').select('id,label,kind,x,y,size,hidden,member_user').eq('board_id', id).order('label'));
+const until = async (what, fn) => { for (let i = 0; i < 50; i++) { if (await fn()) return; await new Promise(r => setTimeout(r, 200)); } throw new Error('Never happened: ' + what); };
+const G = await open(gm), P = await open(crew[0]);
+
+await step('a map asked for by its picture passes over the fights’ boards', async () => {
+  await go(G, 'guided'); await G.click('[data-map]'); await until('the town is on the table', async () => await live() === town);
+  await G.waitForSelector('#vtitle:text-is("Cities - Testport")'); assert.equal(await G.locator('#vrun').isVisible(), false);
+  ok(await gm.sb.from('vtt_tokens').insert({ board_id: town, campaign_id: cid, label: 'Mara the Bold', kind: 'pc', member_user: crew[0].id, color: '#2060c0', x: 0.1, y: 0.1, size: 1, hidden: false }));
+  await go(P, 'table'); await P.waitForSelector('#vtitle:text-is("Testport")');
+});
+await step('the boards list marks a fight’s board, and opening it shows only the DM', async () => {
+  if (!await G.locator('[data-b]').count()) await G.click('[data-tab=boards]');
+  await G.waitForSelector(`[data-b="${arena}"]`, { state: 'attached' }); await G.waitForFunction(id => document.querySelector(`[data-b="${id}"]`).textContent.includes('⚔️'), arena);
+  await G.evaluate(id => document.querySelector(`[data-b="${id}"]`).click(), arena); await G.waitForSelector('#brun'); await G.waitForSelector('#vrun:visible');
+  assert.equal(await live(), town); await G.screenshot({ path: `${SHOTS}/boards-panel.png` });
+});
+await step('one tap: board on the table, party in place, fight ready', async () => {
+  await G.click('#brun'); await G.waitForSelector('#lff'); assert.equal(await live(), arena);
+  const t = (await toks(arena)).filter(x => x.kind === 'pc'); assert.equal(t.length, 3);
+  assert(t.every(x => Math.abs(x.x - 0.5) < 0.08 && Math.abs(x.y - 0.6) < 0.08), JSON.stringify(t));
+  assert(t.some(x => x.label === 'Mara the Bold'), 'her own token came along'); assert.equal((await toks(town)).length, 0);
+});
+await step('players see no name that gives the fight away', async () => { await P.waitForFunction(() => document.querySelector('#vtitle').textContent === 'The table'); assert.doesNotMatch(await P.textContent('.vtt'), /Thugs/); });
+await step('the foes that stand there are used, and spare ones go', async () => {
+  await G.click('#lff button[value=go]'); await until('one thug left the board', async () => (await toks(arena)).filter(x => x.kind === 'monster' && /^Thug \d/.test(x.label)).length === 2);
+  const t = await toks(arena); assert.deepEqual(t.filter(x => x.kind !== 'pc').map(x => x.label), ['Bystander', 'Thug 1', 'Thug 2', 'Thug captain']);
+  assert(t.filter(x => /^Thug \d/.test(x.label)).every(x => x.hidden && Math.abs(x.y - 0.33) < 0.001)); assert.equal(await G.locator('#vrun').isVisible(), false);
+  await G.screenshot({ path: `${SHOTS}/boards-fight.png` });
+});
+await step('a second fight waits until the first has ended', async () => {
+  await go(G, 'encounters'); await G.waitForSelector('#storyf li:has-text("No board of its own")'); assert.equal(await G.locator('#storyf [data-onboard]').count(), 2);
+  await G.locator('#storyf li:has-text("The lookout") [data-onboard]').click(); await G.waitForSelector('text=A fight is already running'); assert.equal(await live(), arena);
+  ok(await gm.sb.from('encounters').update({ status: 'ended' }).eq('campaign_id', cid).eq('status', 'active'));
+});
+await step('from the Encounters page, with fewer foes than stand ready', async () => {
+  await go(G, 'encounters'); await G.locator('#storyf li:has-text("The lookout") [data-onboard]').click(); await G.waitForSelector('#lff'); assert.equal(await live(), second);
+  await G.click('#lff button[value=go]'); await until('one masked figure', async () => (await toks(second)).filter(x => x.kind === 'monster').length === 1);
+  const [f] = (await toks(second)).filter(x => x.kind === 'monster'); assert.equal(f.label, 'Masked figure'); assert.equal(f.size, 2); assert(Math.abs(f.y - 0.41) < 0.001);
+  assert.equal((await toks(second)).filter(x => x.kind === 'pc').length, 3); assert.equal((await toks(arena)).filter(x => x.kind === 'pc').length, 0);
+});
+assert.deepEqual(errors, []); await browser.close(); console.log('all good');

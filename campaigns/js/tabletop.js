@@ -14,6 +14,7 @@ import { openScreen, hasAssistant } from './screenwin.js';
 import { showMenu, closeMenu, place } from './menu.js';
 import { askItem } from './askgm.js';
 import { seaPlay } from './seaplay.js';
+import { storyFights, fightArgs } from './storyfights.js';
 
 const COLORS = { pc: '#2b6cb0', npc: '#2f855a', monster: '#9b2c2c', marker: '#b7791f' };
 let st = null; // page state
@@ -28,7 +29,7 @@ export async function tablePage(m) {
   st = { m, gm, boards: [], board: null, tokens: [], state: null, editId: null, tool: 'move', rt: null, mapUrl: '', lastSpot: null, zoom: 1, props: [], models: [], selProp: null, view3d: false, t3: null, cursors: new Map(), ...liveState() };
   m.innerHTML = `<div class="vtt ${gm ? 'gm' : 'player'}">
    <section class="vtt-stage" aria-label="Map">
-     <div class="vtt-bar">${gm ? `<a class="btn small" href="${route('home')}" title="Leave the table">‹ <span class="lbl2">Leave table</span></a><button class="small" id="vsession" hidden></button>` : ''}<b id="vtitle">The table</b><span id="vlive"></span><span class="spacer"></span>
+     <div class="vtt-bar">${gm ? `<a class="btn small" href="${route('home')}" title="Leave the table">‹ <span class="lbl2">Leave table</span></a><button class="small" id="vsession" hidden></button>` : ''}<b id="vtitle">The table</b>${gm ? '<button class="small primary" id="vrun" hidden></button>' : ''}<span id="vlive"></span><span class="spacer"></span>
        ${gm ? `<div class="seg" role="group" aria-label="Tool"><button data-tool="move" class="on" title="Move tokens">✋ <span class="lbl">Move</span></button><button data-tool="reveal" title="Drag to reveal part of the map">☀ <span class="lbl">Reveal</span></button><button data-tool="cover" title="Drag to hide part of the map again">☁ <span class="lbl">Hide</span></button><button data-tool="ping" title="Click to point something out">📍 <span class="lbl">Ping</span></button><button data-tool="crop" title="Drag a box: players see only that part of the map">✂️ <span class="lbl">Crop view</span></button></div><span class="seg" id="vfogshape" hidden role="group" aria-label="Fog shape"><button data-shape="box" class="on" title="Drag a box">▭ <span class="lbl">Box</span></button><button data-shape="brush" title="Paint freely, like an eraser (Reveal) or a brush (Hide)">🖌 <span class="lbl">Brush</span></button><label class="vbsize" title="Brush size"><span class="sr">Brush size</span><input type="range" id="vbsize" min="1" max="20" value="4" aria-label="Brush size"></label></span>`
          : `<button class="small" data-tool="ping" title="Click the map to point something out">📍 Ping</button>${!gm ? `<a class="btn small" href="${route('home')}">‹ Leave</a>` : ''}`}
        ${gm ? '<button class="small" id="vrot" hidden title="Turn the map a quarter turn clockwise for everyone (fog, crop and tokens turn with it)">↻ <span class="lbl">Rotate</span></button><button class="small" id="vwhole" hidden title="Switch between the cropped part and the whole map">🗺 Whole map</button><button class="small" id="vprev" aria-pressed="false" title="See the map the way players see it">👁 <span class="lbl">Preview as players</span></button>' : ''}
@@ -71,6 +72,7 @@ export async function tablePage(m) {
   $('#vfs', m).onclick = () => fullScreen(!document.body.classList.contains('vtt-app'));
   act($('#zin', m), () => { st.zoom = Math.min(4, st.zoom * 1.25); layout(); });
   act($('#zout', m), () => { st.zoom = Math.max(0.4, st.zoom / 1.25); layout(); });
+  if (gm) act($('#vrun', m), () => runFight(fightOn(st.board?.id)));
   if (gm) $$('[data-tab]', m).forEach(a => a.onclick = () => (isOpen(a.dataset.tab) ? closeTab : openTab)(a.dataset.tab));
   else $$('[data-rt]', m).forEach(a => a.onclick = e => { e.preventDefault(); rtab(a.dataset.rt); });
   document.removeEventListener('click', openHere); document.addEventListener('click', openHere);
@@ -81,7 +83,10 @@ export async function tablePage(m) {
     let was = []; try { was = JSON.parse(localStorage.getItem(OPEN_KEY)) || []; } catch { /* unreadable: none */ }
     if (innerWidth > 900) was.filter(t => st.room.undocked(t)).forEach(openTab); // undocked windows are where they were left
     const guided = sessionStorage.getItem('7ds-guide-board'); sessionStorage.removeItem('7ds-guide-board'); // sent here by the guided run, maybe with a map to open
-    if (guided) { openTab('guide'); const b = JSON.parse(guided); if (b) putBoard(b).catch(fail); }
+    const toRun = sessionStorage.getItem('7ds-run-fight'); sessionStorage.removeItem('7ds-run-fight'); // sent here to run a fight on its board
+    loadFights().then(() => { const x = toRun && fightOn(toRun); if (x) return runFight(x); if (toRun) toast('That board is gone. Start the fight from the Fight list instead.', { err: true }); }).catch(fail);
+    if (toRun) { /* the board comes up once the fights are known */ }
+    else if (guided) { openTab('guide'); const b = JSON.parse(guided); if (b) putBoard(b).catch(fail); }
     else if (st.early) openTab(st.early);
     else if (!st.board) openTab('boards'); // nothing to look at yet: start with the list of maps
   }
@@ -320,7 +325,10 @@ const dmView = () => st.gm && !st.preview;
 function drawTitle() {
   const b = st.board;
   const onTable = b && st.state.board_id === b.id;
-  $('#vtitle', st.m).textContent = b ? b.name : 'The table';
+  // Names of boards made for a fight would tell players what is coming, so they never see those.
+  $('#vtitle', st.m).textContent = !b || (!dmView() && /^Encounters - /.test(b.name)) ? 'The table' : dmView() ? b.name : b.name.replace(/^Cities - /, '');
+  const run = $('#vrun', st.m), x = b && fightOn(b.id);
+  if (run) { run.hidden = !x || st.preview || !!st.fight?.running(); if (x) { run.textContent = '⚔️ Run this encounter'; run.title = x.e.name; } }
   if (st.preview) $('#vlive', st.m).innerHTML = b && onTable ? '<span class="tag ok">👁 Preview: exactly what players see</span>' : '<span class="tag gm">👁 Preview: players see this only once you put it on the table</span>';
   else $('#vlive', st.m).innerHTML = st.gm ? (b ? (onTable ? '<span class="tag ok">On the table<span class="lbl">: players see this</span></span>' : '<span class="tag gm">Only you can see this board</span>') : '') : (b ? '<span class="tag ok">Live</span>' : '');
 }
@@ -870,15 +878,16 @@ function mapMenu(cx, cy, target) {
 // Before the table moves, the DM picks which tokens (and scenery) come along, so the party
 // doesn't have to be set up again. They arrive next to the way back (a piece on the new board
 // that links to the old one), or in the middle of the map.
-async function goToBoard(id) {
+async function goToBoard(id, spot = null) {
   const b = st.boards.find(x => x.id === id); if (!b) return;
   const from = st.state.board_id && st.state.board_id !== id ? st.state.board_id : (st.board && st.board.id !== id ? st.board.id : null);
   const [toks, props] = from ? await Promise.all([
     q(sb.from('vtt_tokens').select('*').eq('board_id', from).order('created_at')),
     q(sb.from('vtt_props').select('*').eq('board_id', from).order('created_at'))]) : [[], []];
-  if (toks.length || props.length) {
+  // A board that was only being looked at has nothing to bring unless the party stands on it.
+  if ((toks.length || props.length) && (from === st.state.board_id || toks.some(t => t.kind === 'pc'))) {
     const pick = await carryDialog(b, toks, props); if (!pick) return;
-    if (pick.tokens.length || pick.props.length) await carry(from, b, pick);
+    if (pick.tokens.length || pick.props.length) await carry(from, b, pick, spot);
   }
   await q(sb.from('vtt_state').upsert({ campaign_id: S.camp.id, board_id: id, updated_at: new Date().toISOString() }));
   st.editId = id; st.selProp = null; st.gmWhole = false; await reload(); refreshPanel();
@@ -905,9 +914,9 @@ function carryDialog(to, toks, props) {
     d.addEventListener('close', () => finish(null), { once: true });
   });
 }
-async function carry(fromId, to, pick) {
+async function carry(fromId, to, pick, spot) {
   const back = (await q(sb.from('vtt_props').select('x,y').eq('board_id', to.id).eq('link_board', fromId).limit(1)))[0];
-  const ax = back?.x ?? 0.5, ay = back?.y ?? 0.5, step = 1 / (to.grid || 25);
+  const ax = spot?.[0] ?? back?.x ?? 0.5, ay = spot?.[1] ?? back?.y ?? 0.5, step = 1 / (to.grid || 25);
   // Spots around the arrival point, nearest first (the arrival spot itself stays free for the door).
   const spots = [];
   for (let r = 1; spots.length < pick.tokens.length + pick.props.length && r < 40; r++)
@@ -1250,9 +1259,10 @@ function boardsPanel(el) {
   const onTable = st.state.board_id;
   el.innerHTML = `<button class="primary small" id="nb" style="width:100%">➕ New board</button>
     ${st.boards.length > 8 ? '<input type="search" id="bfind" placeholder="Find a board…" aria-label="Find a board" style="margin-top:6px">' : ''}
-    ${folderList('boards', st.boards, boardFolder, b => `<li class="${b.id === st.editId ? 'sel' : ''}" data-name="${esc(b.name.toLowerCase())}"><a href="#" class="main" data-b="${b.id}">${esc(b.name)}${b.id === onTable ? ' <span class="tag ok">on the table</span>' : ''}</a></li>`, { empty: 'No boards yet.', open: b => b.id === st.editId || b.id === onTable })}
+    ${folderList('boards', st.boards, boardFolder, b => `<li class="${b.id === st.editId ? 'sel' : ''}" data-name="${esc(b.name.toLowerCase())}"><a href="#" class="main" data-b="${b.id}">${fightOn(b.id) ? '⚔️ ' : ''}${esc(b.name)}${b.id === onTable ? ' <span class="tag ok">on the table</span>' : ''}</a></li>`, { empty: 'No boards yet.', open: b => b.id === st.editId || b.id === onTable })}
     ${st.board ? `<div class="card" style="padding:10px"><h3 style="margin-top:0">${esc(st.board.name)}</h3>
-      ${st.board.id === onTable ? '<button class="small" id="offt" style="width:100%">Take off the table</button>' : '<button class="small primary" id="ont" style="width:100%">🎲 Put on the table</button>'}
+      ${fightOn(st.board.id) ? `<button class="primary" id="brun" style="width:100%;margin-bottom:6px" ${st.fight?.running() ? 'disabled title="A fight is already running"' : ''}>⚔️ Run this encounter</button><p class="note" style="margin:0 0 6px">Puts this board on the table with the party in place, then starts the fight. The foes wait here, hidden until you show them.</p>` : ''}
+      ${st.board.id === onTable ? '<button class="small" id="offt" style="width:100%">Take off the table</button>' : '<button class="small ' + (fightOn(st.board.id) ? '' : 'primary') + '" id="ont" style="width:100%">🎲 Put on the table</button>'}
       <label class="fld"><span>Grid squares across (0 = no grid)</span><input type="number" id="bgrid" min="0" max="200" value="${st.board.grid}">${printedGrid(st.board) ? '<small class="note">This map has its own squares printed, so the table draws none on top.</small>' : ''}</label>
       <label class="check"><input type="checkbox" id="bfog" ${st.board.fog ? 'checked' : ''}> Fog of war (players see only revealed areas)</label>
       <div class="row"><button class="small" id="fogall">Reveal all</button><button class="small" id="fognone">Hide all</button></div>
@@ -1265,6 +1275,7 @@ function boardsPanel(el) {
   $$('[data-b]', el).forEach(a => a.onclick = async e => { e.preventDefault(); st.editId = a.dataset.b; st.selProp = null; st.gmWhole = false; await reload([]); draw(); boardsPanel(el); });
   if (!st.board) return;
   const b = st.board;
+  act($('#brun', el), () => runFight(fightOn(b.id)));
   act($('#ont', el), () => goToBoard(b.id));
   act($('#offt', el), async () => { await q(sb.from('vtt_state').upsert({ campaign_id: S.camp.id, board_id: null, updated_at: new Date().toISOString() })); await reload(['state']); boardsPanel(el); });
   // Scenery sizes and heights are counted in squares, so a new grid would grow or shrink every
@@ -1351,14 +1362,19 @@ function tokensPanel(el) {
 }
 
 // Puts the players who have no token here on the board: side by side around a spot, or along the
-// bottom of the part of the map that players see.
-async function addParty(spot = null) {
+// bottom of the part of the map that players see. A token someone has on the board they come from moves over.
+async function addParty(spot = null, from = null) {
   const c = st.board.crop || { x: 0, y: 0, w: 1, h: 1 }, have = new Set(st.tokens.map(t => t.member_user).filter(Boolean)), [dx, dy] = square();
   const who = S.party.filter(p => p.role === 'player' && p.status === 'active' && !have.has(p.user_id)), wide = Math.min(3, who.length);
+  const old = from && from !== st.board.id && who.length ? await q(sb.from('vtt_tokens').select('id,member_user').eq('board_id', from).eq('kind', 'pc').in('member_user', who.map(p => p.user_id))) : [];
   const at = i => spot ? [spot[0] + (i % 3 - (wide - 1) / 2) * dx, spot[1] + Math.floor(i / 3) * dy] : [c.x + c.w * 0.08 + i * Math.min(c.w * 0.06, Math.max(dx, 0.02)) * 1.2, c.y + c.h * 0.92];
-  const inside = (v, a, b) => Math.max(a, Math.min(b, v));
-  const rows = who.map((p, i) => { const [x, y] = at(i); return { board_id: st.board.id, campaign_id: S.camp.id, label: (p.char_name || p.display_name || 'Sailor').slice(0, 60), kind: 'pc', member_user: p.user_id, color: COLORS.pc, x: inside(x, c.x + 0.01, c.x + c.w - 0.01), y: inside(y, c.y + 0.01, c.y + c.h - 0.01), size: 1, hidden: false }; });
-  if (rows.length) await q(sb.from('vtt_tokens').insert(rows, { defaultToNull: false })); await reload(['tokens']);
+  const inside = (v, a, b) => Math.max(a, Math.min(b, v)), rows = [];
+  for (const [i, p] of who.entries()) {
+    const [x0, y0] = at(i), place = { board_id: st.board.id, x: inside(x0, c.x + 0.01, c.x + c.w - 0.01), y: inside(y0, c.y + 0.01, c.y + c.h - 0.01) }, mine = old.find(t => t.member_user === p.user_id);
+    if (mine) await q(sb.from('vtt_tokens').update(place).eq('id', mine.id));
+    else rows.push({ ...place, campaign_id: S.camp.id, label: (p.char_name || p.display_name || 'Sailor').slice(0, 60), kind: 'pc', member_user: p.user_id, color: COLORS.pc, size: 1, hidden: false });
+  }
+  if (rows.length) await q(sb.from('vtt_tokens').insert(rows, { defaultToNull: false })); if (who.length) sync('tokens'); await reload(['tokens']);
 }
 // One square of the grid as a share of the map's width and height.
 function square() {
@@ -1384,19 +1400,46 @@ const seaTable = my => ({
   },
 });
 
+// ------------------------------------------------------------------ boards made for a fight in the adventure
+// A fight names its own board in the adventure (encounters[].board.id). That board stands ready with its
+// scenery and its foes, hidden, so one tap can put it on the table, bring the party and start the fight.
+async function loadFights() { const my = st, list = await storyFights(); if (st !== my) return; my.fights = list; drawTitle(); livePanel('boards'); }
+const fightOn = id => st.fights?.find(x => x.e.board?.id === id && st.boards.some(b => b.id === id)) || null;
+async function runFight(x) {
+  const my = st;
+  for (let i = 0; !my.fight && i < 50; i++) await new Promise(r => setTimeout(r, 100)); // the turn order is still loading
+  if (st !== my) return;
+  if (!my.fight) throw new Error('The table is still loading. Try again in a moment.');
+  if (my.fight.running()) { toast('A fight is already running. End it first.', { err: true }); return; }
+  const id = x.e.board.id, from = my.state.board_id;
+  if (from !== id) await q(sb.from('vtt_state').upsert({ campaign_id: S.camp.id, board_id: id, updated_at: new Date().toISOString() }));
+  my.editId = id; my.selProp = null; my.gmWhole = false; await reload(); if (st !== my || my.board?.id !== id) return;
+  await addParty(x.e.board.start ? turnSpot(x.e.board.start, my.board.rotation) : null, from); if (st !== my) return;
+  refreshPanel(); my.fight.launch(...fightArgs(x));
+}
+// Foes set out on a fight's own board that no creature in the fight has taken: how many there are follows the size of the party.
+function setOut(enc, used) {
+  const x = fightOn(st.board?.id); if (!x || x.e.name !== enc?.name) return [];
+  const names = x.e.foes.map(f => f.public_name || f.name);
+  return st.tokens.filter(t => t.hidden && !t.member_user && !used.has(t.id) && names.some(n => t.label === n || (t.label.startsWith(n + ' ') && /^\d+$/.test(t.label.slice(n.length + 1)))));
+}
+
 // ------------------------------------------------------------------ what the guided run does at the table
 // A map from the adventure: the DM's own board with that picture if there is one, else a new board, cropped
 // to the map with its grid. Then it goes on the table like any other board.
+// Boards made for one fight only count when they are asked for by id: their picture may belong to a whole town.
+const boardFor = b => { const same = st.boards.filter(y => y.map_path === b.path && !fightOn(y.id)); return st.boards.find(y => y.id === b.id) || same.find(y => y.id === st.state.board_id) || same[0]; };
 async function putBoard(b) {
-  let x = st.boards.find(y => y.id === st.state.board_id && y.map_path === b.path) || st.boards.find(y => y.map_path === b.path);
+  if (!st.fights) await loadFights();
+  let x = boardFor(b);
   if (!x) {
     x = await q(sb.from('vtt_boards').insert({ campaign_id: S.camp.id, name: b.name.slice(0, 120), map_path: b.path, grid: b.grid || 0, fog: !!b.fog, reveals: [], crop: b.crop || null }).select().single());
     await reload(['boards']); if (b.fog) toast('This map starts covered. Use ☀ Reveal to open it up as they explore.');
   }
-  await goToBoard(x.id);
+  await goToBoard(x.id, x.id === b.id && b.start ? turnSpot(b.start, x.rotation) : null);
 }
 const guideTable = {
-  isOn: b => st.boards.find(x => x.id === st.state.board_id)?.map_path === b.path,
+  isOn: b => { const x = boardFor(b); return !!x && x.id === st.state.board_id; },
   partyMissing: () => { const have = new Set(st.tokens.map(t => t.member_user)); return st.board?.id === st.state.board_id && S.party.some(p => p.role === 'player' && p.status === 'active' && !have.has(p.user_id)); },
   putBoard,
   putParty: b => addParty(b.start ? turnSpot(b.start, st.board.rotation) : null),
@@ -1591,7 +1634,7 @@ async function encPanel(el) {
   await st.fight.drawer(box);
 }
 // Whose turn it is glows on the map.
-function fightLit() { st.actingTok = st.fight?.actingToken() || null; litChanged(); }
+function fightLit() { drawTitle(); st.actingTok = st.fight?.actingToken() || null; litChanged(); }
 // Tapping someone who is in the fight shows them in the card; any other token opens its settings (always in the right-click menu too).
 function tapToken(t) { if (!st.fight?.tap(t.id)) tokenDialog(t); }
 async function startFight() {
@@ -1606,7 +1649,23 @@ async function startFight() {
       await q(sb.from('vtt_tokens').update({ hidden }).in('id', tokens.map(t => t.id))); if (st !== my) return;
       sync('tokens'); await reload(['tokens']); livePanel('tokens');
     },
-    async place(cs) {
+    run: x => runFight(x),
+    async tidy(used, enc) {
+      const spare = setOut(enc, used); if (!spare.length) return;
+      await q(sb.from('vtt_tokens').delete().in('id', spare.map(t => t.id))); if (st !== my) return;
+      sync('tokens'); await reload(['tokens']); livePanel('tokens');
+    },
+    async place(cs, used, enc) {
+      // A foe standing ready under another name ("Thug 1" when only one thug comes) takes the new name and keeps its spot.
+      const ready = setOut(enc, used), left = [];
+      for (const c of cs) {
+        const f = my.fights && fightOn(my.board.id)?.e.foes.find(f => c.name === f.name || (c.name.startsWith(f.name + ' ') && /^\d+$/.test(c.name.slice(f.name.length + 1)))), n = f && (f.public_name || f.name);
+        const i = n ? ready.findIndex(t => t.label === n || t.label.replace(/ \d+$/, '') === n) : -1;
+        if (i < 0) { left.push(c); continue; }
+        await q(sb.from('vtt_tokens').update({ label: tokenLabel(c) }).eq('id', ready.splice(i, 1)[0].id));
+      }
+      if (left.length < cs.length) { if (st !== my) return; await reload(['tokens']); }
+      cs = left; if (!cs.length) return;
       // Creatures from the adventure know their spot, size and model; the spot only counts on their own map.
       const c0 = my.board.crop || { x: 0, y: 0, w: 1, h: 1 }, inside = (v, a, b) => Math.max(a, Math.min(b, v));
       const model = n => n && (my.models.find(m => m.name === n + ' (detailed)') || my.models.find(m => m.name === n))?.id || null;

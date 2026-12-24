@@ -28,7 +28,9 @@ export function diceText(text) {
 }
 
 // api: tokens() on the board · color(c) · changed() the lit token may differ · setHidden(tokens, hidden)
-//      · place(combatants) puts foes on the board, hidden · canPlace() · panel() redraw the drawer if open · roll(expr, label, { as, secret })
+//      · place(combatants, used, enc) puts foes on the board, hidden (used = ids of the tokens already paired up)
+//      · tidy(used, enc) clears away foes that were set out for this fight but aren't in it · run(x) a fight from the adventure on its own board
+//      · canPlace() · panel() redraw the drawer if open · roll(expr, label, { as, secret })
 export async function fightTable({ strip, card, api }) {
   let f = null, picked = null, seq = 0, folded = (localStorage.getItem(FOLD) ?? (innerWidth <= 600 ? '0' : '1')) === '0', lastRoll = '', statsOpen = localStorage.getItem(FOLD + '-stats') === '1';
   const alive = () => strip.isConnected && !!S.camp;
@@ -202,7 +204,7 @@ export async function fightTable({ strip, card, api }) {
       <div class="fd-story">${fromStory.html}</div>
       ${list.length ? `<h4 class="tool-h">Prepared</h4><ul class="list vtt-list">${list.map(e => `<li><a class="main" href="${route('encounters', e.id)}" target="_blank" rel="noopener" title="Open to change it">${esc(e.name)}${e.difficulty ? ` <span class="tag">${esc(e.difficulty)}</span>` : ''}</a><button class="primary small" data-start="${e.id}">Start</button></li>`).join('')}</ul>` : story.length ? '' : '<p class="muted">No prepared fights. Make one here, or launch one from a scene.</p>'}
       <button class="small" data-new>➕ New fight</button>`;
-    fromStory.wire(el, async (...a) => launch(...a));
+    fromStory.wire(el, async (...a) => launch(...a), x => api.run(x));
     $$('[data-start]', el).forEach(b => act(b, () => start(b.dataset.start)));
     act($('[data-new]', el), () => {
       const d = dialog(`<form id="nff"><h2>New fight</h2><label class="fld"><span>Name</span><input name="name" maxlength="160" required placeholder="Reef ambush"></label><p class="note">The party joins on its own. Add creatures from the Fight list once it has started.</p><div class="row end"><button type="button" onclick="this.closest('dialog').close()">Cancel</button><button class="primary">Start</button></div></form>`);
@@ -227,19 +229,19 @@ export async function fightTable({ strip, card, api }) {
   }
   async function place(tell) {
     const have = new Set(pairs().values()), add = f.cs.filter(c => c.kind !== 'pc' && !have.has(c));
-    if (add.length) await api.place(add);
+    if (add.length) await api.place(add, new Set(pairs().keys()), f.enc);
     if (tell || add.length) toast(add.length ? `Added ${add.length} token${add.length === 1 ? '' : 's'}, hidden until you show them.` : 'Those foes are already on the board.');
   }
   async function start(id) {
     const next = fightModel(await q(sb.from('encounters').select('*').eq('id', id).single()));
     await next.load(); await next.start();
     seq++; f = next; picked = null; draw();
-    if (api.canPlace()) { await place(false); draw(); }
+    if (api.canPlace()) { await place(false); await api.tidy(new Set(pairs().keys()), f.enc); draw(); }
   }
 
   await load();
   return {
-    drawer, start, launch, redraw: () => { if (f) { drawStrip(); drawCard(); } },
+    drawer, start, launch, running: () => !!f, redraw: () => { if (f) { drawStrip(); drawCard(); } },
     actingToken: () => { const c = acting(); return c ? tokenOf(c)?.id : null; },
     // A tap on a token: resolves to true when it belongs to someone in the fight, who then shows in the card.
     tap(tokenId) { const c = f && pairs().get(tokenId); if (!c) return false; pick(c.id); return true; },
