@@ -1,5 +1,5 @@
-// Browser check of boards made for a fight: one tap puts the board on the table, brings the party to its
-// spot and starts the fight with the foes that already stand there. Uses a made-up adventure; needs the
+// Browser check of boards made for a fight: one tap opens the board for the DM and starts the fight with
+// the foes that already stand there; players see it, and the party arrives, when it is put on the table. Uses a made-up adventure; needs the
 // local stack and web server only.
 //   SB_KEY=<local key> NODE_PATH=$(npm root -g) node boards-e2e.mjs
 import { createRequire } from 'node:module';
@@ -66,18 +66,27 @@ await step('the boards list marks a fight’s board, and opening it shows only t
   await G.evaluate(id => document.querySelector(`[data-b="${id}"]`).click(), arena); await G.waitForSelector('#brun'); await G.waitForSelector('#vrun:visible');
   assert.equal(await live(), town); await G.screenshot({ path: `${SHOTS}/boards-panel.png` });
 });
-await step('one tap: board on the table, party in place, fight ready', async () => {
-  await G.click('#brun'); await G.waitForSelector('#lff'); assert.equal(await live(), arena);
-  const t = (await toks(arena)).filter(x => x.kind === 'pc'); assert.equal(t.length, 3);
-  assert(t.every(x => Math.abs(x.x - 0.5) < 0.08 && Math.abs(x.y - 0.6) < 0.08), JSON.stringify(t));
-  assert(t.some(x => x.label === 'Mara the Bold'), 'her own token came along'); assert.equal((await toks(town)).length, 0);
+await step('running it opens the board for the DM only', async () => {
+  await G.click('#brun'); await G.waitForSelector('#lff'); await G.waitForTimeout(500); assert.equal(await live(), town);
+  assert.equal((await toks(arena)).filter(x => x.kind === 'pc').length, 0); assert.equal(await P.textContent('#vtitle'), 'Testport');
 });
-await step('players see no name that gives the fight away', async () => { await P.waitForFunction(() => document.querySelector('#vtitle').textContent === 'The table'); assert.doesNotMatch(await P.textContent('.vtt'), /Thugs/); });
 await step('the foes that stand there are used, and spare ones go', async () => {
   await G.click('#lff button[value=go]'); await until('one thug left the board', async () => (await toks(arena)).filter(x => x.kind === 'monster' && /^Thug \d/.test(x.label)).length === 2);
   const t = await toks(arena); assert.deepEqual(t.filter(x => x.kind !== 'pc').map(x => x.label), ['Bystander', 'Thug 1', 'Thug 2', 'Thug captain']);
   assert(t.filter(x => /^Thug \d/.test(x.label)).every(x => x.hidden && Math.abs(x.y - 0.33) < 0.001)); assert.equal(await G.locator('#vrun').isVisible(), false);
-  await G.screenshot({ path: `${SHOTS}/boards-fight.png` });
+  assert.equal(await live(), town);
+});
+await step('the button puts it on the table, with the party in place', async () => {
+  await G.click('#vput:has-text("Put on the table")'); await until('the board is on the table', async () => await live() === arena); await until('the party is there', async () => (await toks(arena)).filter(x => x.kind === 'pc').length === 3);
+  const t = (await toks(arena)).filter(x => x.kind === 'pc'); assert(t.every(x => Math.abs(x.x - 0.5) < 0.08 && Math.abs(x.y - 0.6) < 0.08), JSON.stringify(t));
+  assert(t.some(x => x.label === 'Mara the Bold'), 'her own token came along'); assert.equal((await toks(town)).length, 0);
+  await P.waitForSelector('#vmap'); await P.waitForFunction(() => document.querySelector('#vtitle').textContent === 'The table'); assert.doesNotMatch(await P.textContent('.vtt'), /Thugs on the pier/);
+  await G.waitForSelector('#vput:has-text("Take off the table")'); await G.screenshot({ path: `${SHOTS}/boards-fight.png` });
+});
+await step('and takes it off again: players see an empty table, the DM keeps the board', async () => {
+  await G.click('#vput'); await until('nothing is on the table', async () => !await live()); await P.waitForSelector('text=Waiting for the Dungeon Master'); assert.equal(await P.locator('#vmap').count(), 0);
+  await G.waitForSelector('#vput:has-text("Put on the table")'); assert.equal(await G.textContent('#vtitle'), 'Encounters - Thugs on the pier'); await G.waitForSelector('text=Only you can see this board');
+  await G.click('#vput'); await until('it is back', async () => await live() === arena); await P.waitForSelector('#vmap'); assert.equal((await toks(arena)).filter(x => x.kind === 'pc').length, 3);
 });
 await step('a second fight waits until the first has ended', async () => {
   await go(G, 'encounters'); await G.waitForSelector('#storyf li:has-text("No board of its own")'); assert.equal(await G.locator('#storyf [data-onboard]').count(), 2);
@@ -85,9 +94,9 @@ await step('a second fight waits until the first has ended', async () => {
   ok(await gm.sb.from('encounters').update({ status: 'ended' }).eq('campaign_id', cid).eq('status', 'active'));
 });
 await step('from the Encounters page, with fewer foes than stand ready', async () => {
-  await go(G, 'encounters'); await G.locator('#storyf li:has-text("The lookout") [data-onboard]').click(); await G.waitForSelector('#lff'); assert.equal(await live(), second);
+  await go(G, 'encounters'); await G.locator('#storyf li:has-text("The lookout") [data-onboard]').click(); await G.waitForSelector('#lff'); assert.equal(await live(), arena);
   await G.click('#lff button[value=go]'); await until('one masked figure', async () => (await toks(second)).filter(x => x.kind === 'monster').length === 1);
   const [f] = (await toks(second)).filter(x => x.kind === 'monster'); assert.equal(f.label, 'Masked figure'); assert.equal(f.size, 2); assert(Math.abs(f.y - 0.41) < 0.001);
-  assert.equal((await toks(second)).filter(x => x.kind === 'pc').length, 3); assert.equal((await toks(arena)).filter(x => x.kind === 'pc').length, 0);
+  await G.click('#vput'); await until('the party moved on', async () => (await toks(second)).filter(x => x.kind === 'pc').length === 3); assert.equal((await toks(arena)).filter(x => x.kind === 'pc').length, 0);
 });
 assert.deepEqual(errors, []); await browser.close(); console.log('all good');
