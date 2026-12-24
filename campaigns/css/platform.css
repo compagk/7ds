@@ -153,6 +153,12 @@ dialog h2{margin-bottom:10px}
 .msg:hover{background:var(--paper2)}
 .msg.cont{padding-top:0}.msg.cont .avatar{visibility:hidden;height:0}
 .msg .who{font-weight:700}.msg .who small{font-weight:400;color:var(--mute);margin-left:6px;font-size:12px}
+.msg .who-n{display:inline;background:none;border:0;padding:0;min-height:0;font:inherit;color:inherit;text-align:left;cursor:pointer}
+.msg .who-n:hover{text-decoration:underline}
+.chat .chans #nicks{margin:0 4px 8px;flex:none}
+/* The DM's private nickname for a player, beside or under the character's name */
+.nick{font-weight:400;font-size:12px;font-style:italic;opacity:.85}
+.cwin-name .nick,.cdock-item .nick,.chat .chans a .nick{display:block;overflow:hidden;text-overflow:ellipsis;line-height:1.15}
 .msg .txt{white-space:pre-wrap;overflow-wrap:anywhere}
 .msg .txt .mention{background:var(--brassbg);border-radius:4px;padding:0 3px;font-weight:700}
 .msg.me-mentioned{background:light-dark(#f7e7b9,#3a3216)}
