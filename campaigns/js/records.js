@@ -270,7 +270,7 @@ export async function handoutsPage(m, focus) {
      ${h.body ? `<div class="prose" style="margin-top:8px">${fmt(h.body)}</div>` : ''}${h.revealed_at ? `<p class="note">Shared ${esc(ago(h.revealed_at))}</p>` : ''}
      ${gm ? `<div class="row" style="margin-top:8px"><button class="small" data-he="${h.id}">Edit</button>${h.audience !== 'party' ? `<button class="small primary" data-hr="${h.id}">Reveal to party</button>` : `<button class="small" data-hh="${h.id}">Hide again</button>`}<button class="small" data-hs="${h.id}" title="Pops it up on every player's screen">🎭 Show to the table</button><button class="small" data-pin="${h.id}" title="Add to your GM screen">🖥 GM screen</button></div>` : ''}</article>`).join('')}</div>`
      : `<div class="empty">${gm ? 'No handouts yet.' : 'Nothing has been shared with you yet.'}</div>`}`;
-  await hydrateFiles(m);
+  hydrateFiles(m).catch(fail); // not waited for: the buttons below must work while the pictures load
   if (focus) $('#h-' + focus, m)?.scrollIntoView({ behavior: 'smooth' });
   if (!gm) { on('handouts', () => handoutsPage(m, focus)); return; }
   act($('#nh', m), () => handoutDialog(null, () => handoutsPage(m)));
@@ -282,26 +282,52 @@ export async function handoutsPage(m, focus) {
   $$('[data-hh]', m).forEach(b => act(b, async () => { await q(sb.rpc('reveal_handout', { p_handout: b.dataset.hh, p_audience: 'gm', p_users: [], p_announce: false })); handoutsPage(m); }));
 }
 
+// What the file store accepts (the 'files' bucket).
+const HANDOUT_TYPES = ['image/png', 'image/jpeg', 'image/webp', 'image/gif', 'application/pdf'];
 export function handoutDialog(h, done, preset = {}) {
+  const had = h?.file_path || preset.file_path;
   const d = dialog(`<form id="hf"><h2>${h ? 'Edit handout' : 'New handout'}</h2>
+   <label class="filedrop" id="hdrop"><input type="file" name="file" accept="${HANDOUT_TYPES.join(',')}"><b>${had ? '📤 Replace the file' : '📤 Upload a picture, map or PDF'}</b><span class="note" id="hfile" aria-live="polite">Click to choose a file, or drop one here. Up to 25 MB.${had ? '' : ' You can also leave this empty and only write text.'}</span><img id="hprev" alt="" hidden></label>
    <div class="grid2"><label class="fld"><span>Title</span><input name="title" maxlength="160" required value="${esc(h?.title || preset.title || '')}"></label>
    <label class="fld"><span>Kind</span><select name="kind">${['text', 'image', 'map'].map(k => `<option ${(h?.kind || preset.kind) === k ? 'selected' : ''}>${k}</option>`).join('')}</select></label></div>
    <label class="fld"><span>Text (optional)</span><textarea name="body" rows="6" maxlength="20000">${esc(h?.body || preset.body || '')}</textarea></label>
-   <label class="fld"><span>${h?.file_path || preset.file_path ? 'Replace the file' : 'Picture, map or PDF (optional)'}</span><input type="file" name="file" accept="image/*,application/pdf"></label>
    ${audienceFields(h || {})}
    <div class="row end" style="margin-top:10px">${h ? '<button type="button" class="danger" id="hdel">Delete</button><span class="spacer"></span>' : ''}<button type="button" onclick="this.closest('dialog').close()">Cancel</button><button class="primary">Save</button></div></form>`, { wide: true });
-  $('#hf', d).onsubmit = async e => {
+  const form = $('#hf', d), drop = $('#hdrop', d), prev = $('#hprev', d), hint = $('#hfile', d).textContent;
+  const picked = () => {
+    const file = form.file.files[0], bad = file && (!HANDOUT_TYPES.includes(file.type) ? 'Choose a picture (PNG, JPG, WebP or GIF) or a PDF.' : file.size > 25 * 1024 * 1024 ? 'Files can be up to 25 MB.' : '');
+    if (bad) { form.file.value = ''; fail(new Error(bad)); }
+    const f = bad ? null : file;
+    if (prev.src) URL.revokeObjectURL(prev.src);
+    prev.hidden = !f?.type.startsWith('image/');
+    if (prev.hidden) prev.removeAttribute('src'); else prev.src = URL.createObjectURL(f);
+    $('#hfile', d).textContent = f ? `${f.name} (${f.size < 1e6 ? Math.max(1, Math.round(f.size / 1e3)) + ' KB' : (f.size / 1e6).toFixed(1) + ' MB'})` : hint;
+    if (!f) return;
+    const title = form.elements.title;
+    if (!title.value.trim()) title.value = f.name.replace(/\.[^.]+$/, '').replace(/[_\s]+/g, ' ').trim().slice(0, 160);
+    if (!h && form.kind.value === 'text' && f.type.startsWith('image/')) form.kind.value = 'image';
+  };
+  form.file.onchange = picked;
+  drop.ondragover = e => { e.preventDefault(); drop.classList.add('over'); };
+  drop.ondragleave = () => drop.classList.remove('over');
+  drop.ondrop = e => {
+    e.preventDefault(); drop.classList.remove('over'); if (!e.dataTransfer.files.length) return;
+    const one = new DataTransfer(); one.items.add(e.dataTransfer.files[0]); form.file.files = one.files; picked();
+  };
+  form.onsubmit = async e => {
     e.preventDefault(); const f = e.target; const v = Object.fromEntries(new FormData(f));
+    const b = $('button.primary', f); if (b.disabled) return; b.disabled = true;
     try {
       const aud = readAudience(d);
       const file = f.file.files[0];
+      if (file) b.textContent = 'Uploading…';
       const path = file ? await uploadFile(file, 'gm') : h?.file_path || preset.file_path || null;
       const row = { campaign_id: S.camp.id, title: v.title.trim(), kind: v.kind, body: v.body, file_path: path };
       const saved = h ? await q(sb.from('handouts').update(row).eq('id', h.id).select().single()) : await q(sb.from('handouts').insert({ ...row, audience: 'gm' }).select().single());
       if (aud.audience !== (h?.audience || 'gm') || JSON.stringify(aud.audience_users) !== JSON.stringify(h?.audience_users || []))
         await q(sb.rpc('reveal_handout', { p_handout: saved.id, p_audience: aud.audience, p_users: aud.audience_users, p_announce: aud.audience === 'party' }));
       closeDialog(); toast('Handout saved.'); done?.(saved);
-    } catch (x) { fail(x); }
+    } catch (x) { fail(x); b.disabled = false; b.textContent = 'Save'; }
   };
   act($('#hdel', d), async () => { if (!await confirmBox('Delete this handout?', 'Delete', true)) return; await q(sb.from('handouts').delete().eq('id', h.id)); if (h.file_path && !h.file_path.startsWith('lib:')) await sb.storage.from('files').remove([h.file_path]); closeDialog(); done?.(); });
 }
