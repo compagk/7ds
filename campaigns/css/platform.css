@@ -29,6 +29,9 @@ input[type=checkbox],input[type=radio]{width:auto;min-height:0;accent-color:var(
 textarea{resize:vertical;min-height:90px;line-height:1.45}
 label.fld{display:flex;flex-direction:column;gap:4px;margin:0 0 12px;font-weight:500}
 label.fld>span{font-size:14px;color:var(--mute)}
+label.filedrop{position:relative;display:flex;flex-direction:column;align-items:center;gap:4px;margin:0 0 14px;padding:16px;border:2px dashed var(--brass);border-radius:10px;text-align:center;cursor:pointer}
+label.filedrop.over,label.filedrop:hover{background:var(--paper2)}label.filedrop:focus-within{outline:2px solid var(--brass);outline-offset:2px}
+label.filedrop input{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer}label.filedrop img{max-width:100%;max-height:180px;border-radius:8px;margin-top:6px}label.filedrop .note{overflow-wrap:anywhere}
 label.check{display:flex;align-items:center;gap:8px;margin:6px 0}
 .grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:0 14px}
 .grid3{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:0 12px}
