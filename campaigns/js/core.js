@@ -162,9 +162,22 @@ export async function dropKeptFiles() {
   kept.clear();
   if (window.caches) for (const k of await caches.keys()) if (k.startsWith(KEEP)) await caches.delete(k);
 }
+// Fetches the links for many files at once, so a page full of pictures doesn't ask for them one by one.
+async function signMany(paths) {
+  const need = [...new Set(paths)].filter(p => p && !p.startsWith('giphy:') && !(signed.get(p)?.exp > Date.now()));
+  await Promise.all(['library', 'files'].map(async bucket => {
+    const lib = bucket === 'library', mine = need.filter(p => p.startsWith('lib:') === lib);
+    if (mine.length < 2) return;
+    const { data } = await sb.storage.from(bucket).createSignedUrls(mine.map(p => lib ? p.slice(4) : p), 3600);
+    // The answers come in the order asked. One without a link is asked for again by fileUrl.
+    data?.forEach((d, i) => { if (d.signedUrl && !d.error) signed.set(mine[i], { url: d.signedUrl, exp: Date.now() + 3500e3 }); });
+  }));
+}
 // Fill <img data-file="path"> elements with signed URLs.
 export async function hydrateFiles(root = document) {
-  for (const img of $$('[data-file]', root)) {
+  const all = $$('[data-file]', root);
+  await signMany(all.map(el => el.dataset.file));
+  for (const img of all) {
     const u = await fileUrl(img.dataset.file);
     if (u) { if (img.tagName === 'A') img.href = u; else img.src = u; }
     else img.replaceWith(Object.assign(document.createElement('span'), { className: 'note', textContent: 'File not available' }));
