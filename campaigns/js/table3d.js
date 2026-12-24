@@ -3,6 +3,7 @@
 // them one) and the DM's scenery models sit where they were placed. It reads everything from the
 // tabletop (ctx) and changes nothing itself: moves go back through ctx, which saves them the same
 // way the 2D view does, so the server's rules still decide who may move what.
+import { readHeights, makeLand } from './land3d.js';
 let T = null;
 
 const W = 100; // world width of the visible part of the map
@@ -31,8 +32,24 @@ export async function open3d(wrap, ctx) {
   const ground = new T.Mesh(new T.PlaneGeometry(1, 1), new T.MeshStandardMaterial({ color: 0xffffff, roughness: 0.95 }));
   ground.rotation.x = -Math.PI / 2; ground.receiveShadow = true; scene.add(ground);
   let fogCv = document.createElement('canvas'), fogTex = null;
-  const fog = new T.Mesh(new T.PlaneGeometry(1, 1), new T.MeshBasicMaterial({ transparent: true, depthWrite: false }));
+  const fog = new T.Mesh(ground.geometry, new T.MeshBasicMaterial({ transparent: true, depthWrite: false }));
   fog.rotation.x = -Math.PI / 2; fog.position.y = 0.05; fog.renderOrder = 2; scene.add(fog);
+  const flat = ground.geometry, landG = new T.Group(); scene.add(landG);
+  // A picture seen from above has nothing to show on an upright wall, so walls and quays get courses.
+  const wallU = { uCourse: { value: 0 } };
+  ground.material.onBeforeCompile = sh => {
+    Object.assign(sh.uniforms, wallU);
+    sh.vertexShader = 'varying vec3 vLW;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvLW = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+    sh.fragmentShader = 'uniform float uCourse;\nvarying vec3 vLW;\n' + sh.fragmentShader.replace('#include <map_fragment>', `#include <map_fragment>
+      if (uCourse > 0.0) {
+        vec3 fn = normalize(cross(dFdx(vLW), dFdy(vLW))); float steep = 1.0 - smoothstep(0.22, 0.42, abs(fn.y));
+        float row = vLW.y / uCourse, along = (abs(fn.x) > abs(fn.z) ? vLW.z : vLW.x) / (uCourse * 2.2) + 0.5 * mod(floor(row), 2.0);
+        vec2 e = abs(fract(vec2(along, row)) - 0.5); float gap = max(smoothstep(0.41, 0.48, e.y), smoothstep(0.455, 0.485, e.x));
+        float tone = 0.86 + 0.28 * fract(sin(dot(floor(vec2(along, row)), vec2(12.99, 78.23))) * 43758.5);
+        diffuseColor.rgb *= mix(1.0, tone * (1.0 - 0.45 * gap), steep);
+      }`);
+  };
+  let land = null; // the board's hills and water (land3d.js), or null on a flat map
   const tokensG = new T.Group(), propsG = new T.Group(); scene.add(tokensG, propsG);
   let mapKey = '', D = 60, crop = { x: 0, y: 0, w: 1, h: 1 }, cellW = 4, dirty = true, dead = false;
   const tokObjs = new Map(), propObjs = new Map(), models = new Map();
@@ -65,10 +82,20 @@ export async function open3d(wrap, ctx) {
   controls.addEventListener('change', redraw);
 
   // ---------------------------------------------------------------- ground and fog
+  // Gives the ground its hills, or makes it flat again. The fog lies over the same shape.
+  function setLand(l) {
+    for (const m of [...landG.children]) { landG.remove(m); m.geometry.dispose(); m.material.dispose(); }
+    if (ground.geometry !== flat) ground.geometry.dispose();
+    land = l; heights.clear(); wallU.uCourse.value = l ? cellW * 0.32 : 0; ground.geometry = l ? l.surface() : flat; ground.castShadow = !!l;
+    fog.geometry = ground.geometry; if (!l) return;
+    for (const g of l.sides()) { const m = new T.Mesh(g, new T.MeshStandardMaterial({ map: ground.material.map, color: 0x8d8478, roughness: 1, side: T.DoubleSide })); m.receiveShadow = true; landG.add(m); }
+  }
+  // Where the pointer's line of sight meets the ground.
+  const floor = v => (land && land.hit(ray.ray, v)) || ray.ray.intersectPlane(plane, v);
   // A board at sea has no map: the water is the ground. Squares are 5 feet, like on deck.
   async function toSea() {
     seaMod = seaMod || await import('./sea3d.js'); if (dead || !ctx.sea?.()) return;
-    const b = ctx.board(); D = W * 0.625; ground.scale.set(W, D, 1); fog.scale.set(W, D, 1); ground.visible = false; cellW = W / crop.w / (b.grid || 200);
+    const b = ctx.board(); D = W * 0.625; ground.scale.set(W, D, 1); fog.scale.set(W, D, 1); ground.visible = false; setLand(null); cellW = W / crop.w / (b.grid || 200);
     gridU.uGridOn.value = 1; gridU.uGridS.value = cellW;
     const c = sun.shadow.camera; c.left = c.bottom = -34; c.right = c.top = 34; c.updateProjectionMatrix(); sun.shadow.normalBias = 0.03;
     controls.minDistance = 2.5; controls.maxDistance = 170; camera.near = 0.2; camera.far = 2400; camera.updateProjectionMatrix();
@@ -95,7 +122,7 @@ export async function open3d(wrap, ctx) {
     const first = !mapKey; mapKey = key;
     if (ctx.sea?.()) { await toSea(); return; }
     leaveSea();
-    const img = ctx.mapUrl() ? await loadImage(ctx.mapUrl()).catch(() => null) : null;
+    const [img, high] = await Promise.all([ctx.mapUrl(), ctx.landUrl?.()].map(u => u ? loadImage(u).catch(() => null) : null));
     if (dead || key !== mapKey) return;
     const rot = b.rotation || 0, [dw, dh] = img ? (rot % 180 ? [img.naturalHeight, img.naturalWidth] : [img.naturalWidth, img.naturalHeight]) : [1600, 1000];
     D = W * (dh * crop.h) / (dw * crop.w);
@@ -125,6 +152,7 @@ export async function open3d(wrap, ctx) {
       ground.material.map?.dispose(); ground.material.map = tex; ground.material.color.set(0xffffff);
     } else { ground.material.map = null; ground.material.color.set('#c8b88f'); }
     ground.material.needsUpdate = true;
+    setLand(img && high && !rot ? makeLand(T, readHeights(high), { W, D, cell: cellW, crop }) : null);
     sun.shadow.camera.left = -W * 0.7; sun.shadow.camera.right = W * 0.7; sun.shadow.camera.top = D * 0.7; sun.shadow.camera.bottom = -D * 0.7; sun.shadow.camera.updateProjectionMatrix();
     roomFits(); if (first) home();
     drawFog(); syncPieces(); redraw();
@@ -299,7 +327,7 @@ export async function open3d(wrap, ctx) {
           m.traverse(c => { if (c.isMesh) { c.material = Array.isArray(c.material) ? c.material.map(fix) : fix(c.material); if (mode === 'hide') { c.userData.fogHide = true; c.castShadow = !noShadow(); } } }); o.add(m); if (o.userData.solid) syncPieces(); redraw(); } });
       }
       const [x, z] = toWorld(p.x, p.y);
-      o.position.set(x, p.lift * cellW, z); o.rotation.y = -p.turn * Math.PI / 180; o.userData.solid = !!p.solid;
+      o.position.set(x, (land && !sea ? land.stand(x, z, p.size * cellW * 0.35) : 0) + p.lift * cellW, z); o.rotation.y = -p.turn * Math.PI / 180; o.userData.solid = !!p.solid;
       if (o.userData.pu) { o.userData.pu.u.uLP.value.set(x, z); o.userData.pu.u.uLR.value.set(Math.cos(o.rotation.y), Math.sin(o.rotation.y)); }
       const pad = o.children.find(c => c.userData.pad); if (pad) pad.material.opacity = sel === p.id ? 0.45 : 0;
     }
@@ -317,13 +345,14 @@ export async function open3d(wrap, ctx) {
   const down = new T.Raycaster(), dn = new T.Vector3(0, -1, 0), from = new T.Vector3(), nrm = new T.Vector3();
   const solidBodies = () => { const out = []; for (const o of propObjs.values()) if (o.userData.solid) for (const c of o.children) if (c.userData.body) out.push(c); return out; };
   function topAt(x, z, bodies) {
+    const low = land ? land.at(x, z) : 0;
     from.set(x, 500, z); down.set(from, dn);
     for (const h of down.intersectObjects(bodies, true)) {
       if (!h.face) continue;
       nrm.copy(h.face.normal).transformDirection(h.object.matrixWorld);
-      if (nrm.y > 0.5) return Math.max(0, h.point.y);
+      if (nrm.y > 0.5) return Math.max(low, h.point.y);
     }
-    return 0;
+    return low;
   }
   // Looking down through a detailed model is slow, and most tokens stand still, so each spot's height
   // is remembered until any solid scenery is added, removed, moved, turned, resized or lifted.
@@ -338,9 +367,9 @@ export async function open3d(wrap, ctx) {
     return solids;
   }
   function standY(x, z, r) {
-    const all = solidsNow(); if (!all.length) return 0;
+    const low = land && !sea ? land.stand(x, z, r) : 0, all = solidsNow(); if (!all.length) return low;
     const bodies = all.filter(({ box: b }) => x + r >= b.min.x && x - r <= b.max.x && z + r >= b.min.z && z - r <= b.max.z).map(s => s.body);
-    if (!bodies.length) return 0;
+    if (!bodies.length) return low;
     const spot = x.toFixed(3) + ',' + z.toFixed(3) + ',' + r.toFixed(3);
     if (heights.has(spot)) return heights.get(spot);
     if (heights.size > 4000) heights.clear();
@@ -364,7 +393,7 @@ export async function open3d(wrap, ctx) {
   function surfaceAt(e) {
     pointer(e);
     const top = ray.intersectObjects(bodies(), true)[0];
-    if (top) hit.copy(top.point); else if (!ray.ray.intersectPlane(plane, hit)) return null;
+    if (top) hit.copy(top.point); else if (!floor(hit)) return null;
     if (Math.abs(hit.x) > W / 2 + 1e-6 || Math.abs(hit.z) > D / 2 + 1e-6) return null;
     const [x, y] = toMap(hit.x, hit.z); return { x, y };
   }
@@ -413,7 +442,7 @@ export async function open3d(wrap, ctx) {
     if (!drag.moved && Math.hypot(e.clientX - drag.x0, e.clientY - drag.y0) < 4) return;
     drag.moved = true; pointer(e);
     const onTop = drag.k === 'token' && ray.intersectObjects(solidBodies(), true)[0];
-    if (onTop) hit.copy(onTop.point); else if (!ray.ray.intersectPlane(plane, hit)) return;
+    if (onTop) hit.copy(onTop.point); else if (!floor(hit)) return;
     const deck = onTop && gridU.uGridOn.value > 0.5 && onDeck(owner(onTop.object), hit, drag.item.size);
     const [x, y] = toMap(hit.x, hit.z);
     if (drag.k === 'token') ctx.dragToken(drag.item, x, y, !!deck); else { const at = ctx.snapProp ? ctx.snapProp(drag.item, x, y) : { x, y }; drag.item.x = at.x; drag.item.y = at.y; syncPieces(); }
@@ -444,7 +473,7 @@ export async function open3d(wrap, ctx) {
     const o = hits.length && owner(hits[0].object);
     let at = null;
     if (sea && ray.ray.intersectPlane(plane, hit)) { const [x, y] = toMap(Math.max(-W / 2, Math.min(W / 2, hit.x)), Math.max(-D / 2, Math.min(D / 2, hit.z))); at = { x, y }; } // (far out counts as the edge)
-    else if (ground.visible && ray.ray.intersectPlane(plane, hit) && Math.abs(hit.x) <= W / 2 && Math.abs(hit.z) <= D / 2) { const [x, y] = toMap(hit.x, hit.z); at = { x, y }; }
+    else if (ground.visible && floor(hit) && Math.abs(hit.x) <= W / 2 && Math.abs(hit.z) <= D / 2) { const [x, y] = toMap(hit.x, hit.z); at = { x, y }; }
     if (o) return { kind: o.userData.kind, id: o.userData.id, at };
     return at ? { kind: 'map', at } : null;
   }
@@ -494,7 +523,7 @@ export async function open3d(wrap, ctx) {
     const ring = new T.Mesh(new T.CylinderGeometry(1, 1, 0.25, 48, 1, true), new T.MeshBasicMaterial({ color, transparent: true, side: T.DoubleSide, depthTest: false }));
     ring.renderOrder = 6; g.add(ring);
     if (name) { const tg = label(name, '#ffffff'); tg.position.y = cellW * 1.4; tg.scale.set(cellW * 2.4, cellW * 0.6, 1); g.add(tg); }
-    g.position.set(wx, 0.2, wz); scene.add(g); pings.push({ g, ring, t0: performance.now() }); redraw();
+    g.position.set(wx, (land ? land.at(wx, wz) : 0) + 0.2, wz); scene.add(g); pings.push({ g, ring, t0: performance.now() }); redraw();
   }
   function stepPings(now) {
     for (let i = pings.length - 1; i >= 0; i--) {
@@ -542,7 +571,7 @@ export async function open3d(wrap, ctx) {
   // The spot of the map under a point of the screen, or null off the map.
   function mapAt(cx, cy) {
     pointer({ clientX: cx, clientY: cy });
-    if ((!ground.visible && !sea) || !ray.ray.intersectPlane(plane, hit) || Math.abs(hit.x) > W / 2 || Math.abs(hit.z) > D / 2) return null;
+    if ((!ground.visible && !sea) || !floor(hit) || Math.abs(hit.x) > W / 2 || Math.abs(hit.z) > D / 2) return null;
     const [x, y] = toMap(hit.x, hit.z); return { x, y };
   }
 
@@ -560,7 +589,7 @@ export async function open3d(wrap, ctx) {
   import('./room3d.js').then(m => { if (dead) return; room = m.openRoom({ T, scene, camera, redraw, anisotropy: renderer.capabilities.getMaxAnisotropy() }); roomFits(); redraw(); }).catch(e => console.warn('The game room could not be drawn:', e.message));
 
   return {
-    async update(what = 'all') { if (dead) return; if (what === 'fog') { drawFog(); syncPieces(); return; } if (what === 'pieces') { syncPieces(); return; } if (!ctx.board()) { leaveSea(); ground.visible = fog.visible = false; mapKey = ''; roomFits(); syncPieces(); return; } ground.visible = !ctx.sea?.(); await buildGround(); drawFog(); syncPieces(); },
+    async update(what = 'all') { if (dead) return; if (what === 'fog') { drawFog(); syncPieces(); return; } if (what === 'pieces') { syncPieces(); return; } if (!ctx.board()) { leaveSea(); ground.visible = fog.visible = false; setLand(null); mapKey = ''; roomFits(); syncPieces(); return; } ground.visible = !ctx.sea?.(); await buildGround(); drawFog(); syncPieces(); },
     ping, pick, cursors, mapAt, sea: () => sea, room: () => room,
     cursorCount: () => curObjs.size, // (used by the browser tests)
     highlight(m) { lit = m; applyLit(); },
@@ -588,7 +617,7 @@ export async function open3d(wrap, ctx) {
     },
     // The colour drawn at a spot of the map (x, y = 0..1), for the browser tests.
     sample(x, y) {
-      const [wx, wz] = toWorld(x, y), v = new T.Vector3(wx, 0.06, wz).project(camera), c = renderer.domElement, gl = renderer.getContext();
+      const [wx, wz] = toWorld(x, y), v = new T.Vector3(wx, (land ? land.at(wx, wz) : 0) + 0.06, wz).project(camera), c = renderer.domElement, gl = renderer.getContext();
       renderer.render(scene, camera);
       const px = new Uint8Array(4); gl.readPixels(Math.round((v.x + 1) / 2 * gl.drawingBufferWidth), Math.round((v.y + 1) / 2 * gl.drawingBufferHeight), 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
       return [...px];

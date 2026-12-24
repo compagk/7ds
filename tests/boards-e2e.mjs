@@ -99,4 +99,12 @@ await step('from the Encounters page, with fewer foes than stand ready', async (
   const [f] = (await toks(second)).filter(x => x.kind === 'monster'); assert.equal(f.label, 'Masked figure'); assert.equal(f.size, 2); assert(Math.abs(f.y - 0.41) < 0.001);
   await G.click('#vput'); await until('the party moved on', async () => (await toks(second)).filter(x => x.kind === 'pc').length === 3); assert.equal((await toks(arena)).filter(x => x.kind === 'pc').length, 0);
 });
+await step('a painted ground has real heights: pieces on the quay stand above those on the water', async () => {
+  ok(await gm.sb.from('vtt_boards').update({ map_path: 'site:grounds/01.jpg', grid: 11 }).eq('id', second));
+  const [dry, wet] = ok(await gm.sb.from('vtt_tokens').insert([token(second, 'On the quay', 0.06, 0.12), token(second, 'In the water', 0.6, 0.12)]).select('id')).map(x => x.id);
+  await G.click('#v3d'); await G.waitForSelector('canvas.v3d-canvas');
+  const y = id => G.evaluate(i => document.querySelector('#v3dwrap')?.__t3?.tokenY(i) ?? null, id);
+  await until('the land', async () => await y(dry) > 1 && await y(wet) > 0 && await y(dry) - await y(wet) > 3); await G.screenshot({ path: `${SHOTS}/boards-land.png` });
+  assert.equal(await G.locator('#vmap').evaluate(i => new URL(i.src).protocol), 'blob:');
+});
 assert.deepEqual(errors, []); await browser.close(); console.log('all good');
