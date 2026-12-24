@@ -638,15 +638,18 @@ await step('the DM links scenery to a blank board and follows the link; players 
   if (!up.error && up.data?.length) throw new Error('player changed a link');
   let cross = ''; try { psql(`update vtt_props set link_board = (select id from vtt_boards where campaign_id <> '${cid}' limit 1) where id = '${pid}' and exists (select 1 from vtt_boards where campaign_id <> '${cid}')`); } catch (e) { cross = String(e.message || e); }
   if (psql(`select coalesce(link_board::text, '') from vtt_props where id = '${pid}'`) !== below) throw new Error('a link pointed into another campaign');
-  // Double-click follows it: the blank board goes on the table and players' screens follow.
+  // Double-click opens it for the DM alone; players stay where they are until it is put on the table.
   s = await at(); await gm.mouse.dblclick(s.x, s.y + 6);
+  await gm.waitForFunction(() => document.querySelector('#vtitle')?.textContent === 'Below deck'); await gm.waitForTimeout(400);
+  if (psql(`select board_id from vtt_state where campaign_id = '${cid}'`) !== harbor) throw new Error('a double-click showed players another board');
+  await gm.click('#vput');
   // First the DM picks who comes along: the party is ticked, others are not.
   await gm.waitForSelector('#cf');
   const ticks = await gm.$$eval('#cf [data-carry=token]', c => c.map(x => [x.parentElement.textContent.trim().split(/\s+/)[0], x.checked]));
   if (!ticks.some(([n, on]) => n === 'Mara' && on) || !ticks.some(([n, on]) => n === 'Nico' && on) || ticks.some(([n, on]) => n !== 'Mara' && n !== 'Nico' && on)) throw new Error('wrong defaults: ' + JSON.stringify(ticks));
   await gm.click('#cf button.primary');
   for (let i = 0; i < 40 && psql(`select board_id from vtt_state where campaign_id = '${cid}'`) !== below; i++) await gm.waitForTimeout(150);
-  if (psql(`select board_id from vtt_state where campaign_id = '${cid}'`) !== below) throw new Error('double-click did not move the table');
+  if (psql(`select board_id from vtt_state where campaign_id = '${cid}'`) !== below) throw new Error('the button did not move the table');
   await mara.waitForFunction(() => document.querySelector('#vtitle')?.textContent === 'Below deck', null, { timeout: 10000 });
   await gm.waitForFunction(() => document.querySelector('#vtitle')?.textContent === 'Below deck');
   const moved = psql(`select count(*) from vtt_tokens where board_id = '${below}' and label in ('Mara', 'Nico')`);
