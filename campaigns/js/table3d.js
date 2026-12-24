@@ -70,7 +70,8 @@ export async function open3d(wrap, ctx) {
     D = W * (dh * crop.h) / (dw * crop.w);
     ground.scale.set(W, D, 1); fog.scale.set(W, D, 1);
     cellW = W / crop.w / (b.grid || 25);
-    gridU.uGridOn.value = b.grid ? 1 : 0; gridU.uGridS.value = cellW;
+    const lines = b.grid && !ctx.printedGrid?.(); // (some maps have their squares printed)
+    gridU.uGridOn.value = lines ? 1 : 0; gridU.uGridS.value = cellW;
     gridU.uGridO.value.set(-crop.x / crop.w * W - W / 2, -crop.y / crop.h * D - D / 2);
     if (img) {
       const k = Math.min(1, 4096 / Math.max(dw * crop.w, dh * crop.h));
@@ -80,7 +81,7 @@ export async function open3d(wrap, ctx) {
       if (rot === 90) { g.translate(dw, 0); g.rotate(Math.PI / 2); } else if (rot === 180) { g.translate(dw, dh); g.rotate(Math.PI); } else if (rot === 270) { g.translate(0, dh); g.rotate(-Math.PI / 2); }
       g.drawImage(img, 0, 0);
       // The grid is drawn into the map picture, so fog covers it like the rest of the map.
-      if (b.grid) {
+      if (lines) {
         g.setTransform(1, 0, 0, 1, 0, 0); const lw = Math.max(1.25, cv.width / 700);
         const step = dw / b.grid * k, ox = ((-crop.x * dw * k) % step + step) % step, oy = ((-crop.y * dh * k) % step + step) % step;
         g.beginPath();

@@ -17,7 +17,7 @@ import { askItem } from './askgm.js';
 const COLORS = { pc: '#2b6cb0', npc: '#2f855a', monster: '#9b2c2c', marker: '#b7791f' };
 let st = null; // page state
 // The DM's buttons along the left of the map. Each opens its list over the map; pressing it again closes it.
-const TABS = [['scene', '📖', 'Scene'], ['party', '👥', 'Party'], ['enc', '⚔️', 'Fight'], ['boards', '🗺', 'Boards'], ['tokens', '♟', 'Tokens'], ['models', '🧊', 'Models'], ['handouts', '🖼', 'Handouts'], ['notes', '📝', 'Notes'], ['sound', '🔊', 'Sound']];
+const TABS = [['guide', '🧭', 'Guide'], ['scene', '📖', 'Scene'], ['party', '👥', 'Party'], ['enc', '⚔️', 'Fight'], ['boards', '🗺', 'Boards'], ['tokens', '♟', 'Tokens'], ['models', '🧊', 'Models'], ['handouts', '🖼', 'Handouts'], ['notes', '📝', 'Notes'], ['sound', '🔊', 'Sound']];
 
 export async function tablePage(m) {
   const gm = isGM();
@@ -78,7 +78,10 @@ export async function tablePage(m) {
     st.room = makeRoom(m, { docked: makeWay, changed: tabsLit });
     let was = []; try { was = JSON.parse(localStorage.getItem(OPEN_KEY)) || []; } catch { /* unreadable: none */ }
     if (innerWidth > 900) was.filter(t => st.room.undocked(t)).forEach(openTab); // undocked windows are where they were left
-    if (!st.board) openTab('boards'); // nothing to look at yet: start with the list of maps
+    const guided = sessionStorage.getItem('7ds-guide-board'); sessionStorage.removeItem('7ds-guide-board'); // sent here by the guided run, maybe with a map to open
+    if (guided) { openTab('guide'); const b = JSON.parse(guided); if (b) putBoard(b).catch(fail); }
+    else if (st.early) openTab(st.early);
+    else if (!st.board) openTab('boards'); // nothing to look at yet: start with the list of maps
   }
   if (gm) startFight().catch(fail);
   if (gm) import('./live.js').then(l => { const my = st; return l.sessionButton($('#vsession', m), s => { my.session = s; if (st === my) objectives(); }); }).catch(fail);
@@ -389,9 +392,16 @@ function layout() {
 
 function cell() { const { w } = mapSize(); return st.board.grid ? w / st.board.grid : w / 25; }
 
+// These pages of the Adventure Book have squares printed on the map, this many across the page. A board
+// set to that number keeps the printed ones: the table's own lines would run beside them.
+const PRINTED = { p0204: 45, p0313: 14, p0314: 18, p0317: 27, p0321: 23, p0323: 18, p0329: 23, p0330: 21, p0331: 34, p0332: 34, p0334: 34, p0336: 20, p0337: 14, p0340: 34 };
+function printedGrid(b, img = $('#vmap', st.m)) {
+  const n = PRINTED[/^lib:adventure-book\/img\/(p\d{4})\.jpg$/.exec(b?.map_path || '')?.[1]]; if (!n) return false;
+  return !!b.grid && Math.abs(b.grid - ((b.rotation || 0) % 180 && img?.naturalWidth ? n * img.naturalHeight / img.naturalWidth : n)) <= 1; // (turning the board rounds its number)
+}
 function drawGrid() {
   const c = $('#vgrid', st.m); if (!c) return; const g = c.getContext('2d'); g.clearRect(0, 0, c.width, c.height);
-  if (!st.board.grid) return;
+  if (!st.board.grid || printedGrid(st.board)) return;
   // A faint light edge beside each dark line keeps the grid readable on dark maps (night, deep water) too.
   const s = c.width / st.board.grid; g.beginPath();
   for (let x = 0; x <= c.width + 1; x += s) { g.moveTo(Math.round(x) + .5, 0); g.lineTo(Math.round(x) + .5, c.height); }
@@ -693,7 +703,7 @@ async function saveMove(t) {
 function ctx3d() {
   return {
     board: () => st.board,
-    mapUrl: () => st.mapUrl,
+    mapUrl: () => st.mapUrl, printedGrid: () => printedGrid(st.board),
     crop: () => viewCrop(),
     fogCanvas: () => st.board?.fog ? $('#vfog', st.m) : null,
     dmView,
@@ -1106,6 +1116,7 @@ function tabsLit() {
 }
 function openTab(tab) {
   const t = TABS.find(x => x[0] === tab); if (!t) return;
+  if (!st.room) { st.early = tab; return; } // pressed before the table had loaded: opens when it has
   if (isOpen(tab)) { st.room.raise(sideOf(tab)); return; }
   const w = Object.assign(document.createElement('aside'), { className: 'vtt-side', innerHTML: `<div class="row vtt-sidehead"><h2>${t[1]} ${t[2]}</h2><span class="spacer"></span><button class="small" data-dock></button><button class="small" data-x aria-label="Close ${t[2]}">✕</button></div><div class="vtt-body"></div>` });
   w.dataset.list = tab; w.setAttribute('aria-label', t[2]);
@@ -1143,6 +1154,13 @@ async function panel(tab) {
     if (tab === 'models') return modelsPanel(el);
     if (tab === 'party') return partyPanel(el);
     if (tab === 'enc') return encPanel(el);
+    if (tab === 'guide') {
+      if ($('.vguide', el)) { st.guide?.redraw(); return; } // (it follows its own state; the board on the table may have changed)
+      const my = st, box = Object.assign(document.createElement('div'), { className: 'vguide' }); el.replaceChildren(box);
+      const { guidedPanel } = await import('./guided.js');
+      const g = await guidedPanel(box, { table: guideTable, launch: async (...a) => my.fight ? my.fight.launch(...a) : toast('The table is still loading. Try again in a moment.', { err: true }) });
+      if (box.isConnected) my.guide = g; return;
+    }
     if (tab === 'scene' && !$('.vscene', el)) { // (like the notes, never redrawn while open: outcomes are typed here)
       const box = Object.assign(document.createElement('div'), { className: 'vscene', innerHTML: '<div class="loading"></div>' }); el.replaceChildren(box);
       const goal = Object.assign(document.createElement('div'), { className: 'tip prose', id: 'vgoal', hidden: true }); el.prepend(goal); objectives();
@@ -1211,7 +1229,7 @@ function boardsPanel(el) {
     ${folderList('boards', st.boards, boardFolder, b => `<li class="${b.id === st.editId ? 'sel' : ''}" data-name="${esc(b.name.toLowerCase())}"><a href="#" class="main" data-b="${b.id}">${esc(b.name)}${b.id === onTable ? ' <span class="tag ok">on the table</span>' : ''}</a></li>`, { empty: 'No boards yet.', open: b => b.id === st.editId || b.id === onTable })}
     ${st.board ? `<div class="card" style="padding:10px"><h3 style="margin-top:0">${esc(st.board.name)}</h3>
       ${st.board.id === onTable ? '<button class="small" id="offt" style="width:100%">Take off the table</button>' : '<button class="small primary" id="ont" style="width:100%">🎲 Put on the table</button>'}
-      <label class="fld"><span>Grid squares across (0 = no grid)</span><input type="number" id="bgrid" min="0" max="200" value="${st.board.grid}"></label>
+      <label class="fld"><span>Grid squares across (0 = no grid)</span><input type="number" id="bgrid" min="0" max="200" value="${st.board.grid}">${printedGrid(st.board) ? '<small class="note">This map has its own squares printed, so the table draws none on top.</small>' : ''}</label>
       <label class="check"><input type="checkbox" id="bfog" ${st.board.fog ? 'checked' : ''}> Fog of war (players see only revealed areas)</label>
       <div class="row"><button class="small" id="fogall">Reveal all</button><button class="small" id="fognone">Hide all</button></div>
       <p class="note" style="margin:6px 0 0">${st.board.crop ? 'The map is cropped: everyone sees just that part, blown up. 🗺 Whole map (above the map) shows you all of it.' : 'Players see the whole map. Use ✂️ Crop view to show them just part of it.'}</p>
@@ -1299,15 +1317,52 @@ function tokensPanel(el) {
     <p class="note">Drag tokens on the map. Click one to edit it. Players can move only their own.</p>`;
   act($('#tparty', el), async () => {
     const have = new Set(st.tokens.map(t => t.member_user).filter(Boolean));
-    const rows = players.filter(p => !have.has(p.user_id)).map((p, i) => ({ board_id: st.board.id, campaign_id: S.camp.id, label: (p.char_name || p.display_name || 'Sailor').slice(0, 60), kind: 'pc', member_user: p.user_id, color: COLORS.pc, x: Math.min(0.95, 0.08 + i * 0.06), y: 0.92, size: 1, hidden: false }));
-    if (!rows.length) { toast('The whole party already has tokens here.'); return; }
-    await q(sb.from('vtt_tokens').insert(rows, { defaultToNull: false })); await reload(['tokens']); tokensPanel(el);
+    if (players.every(p => have.has(p.user_id))) { toast('The whole party already has tokens here.'); return; }
+    await addParty(); tokensPanel(el);
   });
   wireFolders(el);
   act($('#tnew', el), () => tokenDialog(null));
   $$('[data-t]', el).forEach(a => a.onclick = e => { e.preventDefault(); tokenDialog(st.tokens.find(t => t.id === a.dataset.t)); });
   $$('[data-vis]', el).forEach(b => act(b, async () => { const t = st.tokens.find(x => x.id === b.dataset.vis); await q(sb.from('vtt_tokens').update({ hidden: !t.hidden }).eq('id', t.id)); sync('tokens'); await reload(['tokens']); tokensPanel(el); }));
 }
+
+// Puts the players who have no token here on the board: side by side around a spot, or along the
+// bottom of the part of the map that players see.
+async function addParty(spot = null) {
+  const c = st.board.crop || { x: 0, y: 0, w: 1, h: 1 }, have = new Set(st.tokens.map(t => t.member_user).filter(Boolean)), [dx, dy] = square();
+  const who = S.party.filter(p => p.role === 'player' && p.status === 'active' && !have.has(p.user_id)), wide = Math.min(3, who.length);
+  const at = i => spot ? [spot[0] + (i % 3 - (wide - 1) / 2) * dx, spot[1] + Math.floor(i / 3) * dy] : [c.x + c.w * 0.08 + i * Math.min(c.w * 0.06, Math.max(dx, 0.02)) * 1.2, c.y + c.h * 0.92];
+  const inside = (v, a, b) => Math.max(a, Math.min(b, v));
+  const rows = who.map((p, i) => { const [x, y] = at(i); return { board_id: st.board.id, campaign_id: S.camp.id, label: (p.char_name || p.display_name || 'Sailor').slice(0, 60), kind: 'pc', member_user: p.user_id, color: COLORS.pc, x: inside(x, c.x + 0.01, c.x + c.w - 0.01), y: inside(y, c.y + 0.01, c.y + c.h - 0.01), size: 1, hidden: false }; });
+  if (rows.length) await q(sb.from('vtt_tokens').insert(rows, { defaultToNull: false })); await reload(['tokens']);
+}
+// One square of the grid as a share of the map's width and height.
+function square() {
+  const img = $('#vmap', st.m), [w, h] = turned(img?.naturalWidth || 1600, img?.naturalHeight || 1000, st.board.rotation), s = 1 / (st.board.grid || 25);
+  return [s, s * w / h];
+}
+// A spot measured on a map as it was printed, on this board, which the DM may have turned.
+const turnSpot = ([x, y], rot) => { for (let r = rot || 0; r > 0; r -= 90) [x, y] = [1 - y, x]; return [x, y]; };
+
+// ------------------------------------------------------------------ what the guided run does at the table
+// A map from the adventure: the DM's own board with that picture if there is one, else a new board, cropped
+// to the map with its grid. Then it goes on the table like any other board.
+async function putBoard(b) {
+  let x = st.boards.find(y => y.id === st.state.board_id && y.map_path === b.path) || st.boards.find(y => y.map_path === b.path);
+  if (!x) {
+    x = await q(sb.from('vtt_boards').insert({ campaign_id: S.camp.id, name: b.name.slice(0, 120), map_path: b.path, grid: b.grid || 0, fog: !!b.fog, reveals: [], crop: b.crop || null }).select().single());
+    await reload(['boards']); if (b.fog) toast('This map starts covered. Use ☀ Reveal to open it up as they explore.');
+  }
+  await goToBoard(x.id);
+}
+const guideTable = {
+  isOn: b => st.boards.find(x => x.id === st.state.board_id)?.map_path === b.path,
+  partyMissing: () => { const have = new Set(st.tokens.map(t => t.member_user)); return st.board?.id === st.state.board_id && S.party.some(p => p.role === 'player' && p.status === 'active' && !have.has(p.user_id)); },
+  putBoard,
+  putParty: b => addParty(b.start ? turnSpot(b.start, st.board.rotation) : null),
+  openScene: () => openTab('scene'),
+  async showHandout(id) { await q(sb.rpc('vtt_spotlight', { p_campaign: S.camp.id, p_handout: id })); toast('Showing it to the table.'); showHandout(id); await reload(['state']); livePanel('handouts'); },
+};
 
 function tokenDialog(t, preset = {}) {
   const v = t || { label: '', kind: 'monster', color: COLORS.monster, size: 1, hidden: true, ...preset };
@@ -1512,7 +1567,12 @@ async function startFight() {
       sync('tokens'); await reload(['tokens']); livePanel('tokens');
     },
     async place(cs) {
-      const rows = cs.map((c, i) => ({ board_id: my.board.id, campaign_id: S.camp.id, label: tokenLabel(c), kind: c.kind === 'monster' ? 'monster' : 'npc', color: c.kind === 'ally' ? COLORS.npc : COLORS.monster, x: 0.42 + (i % 6) * 0.07, y: Math.min(0.95, 0.3 + Math.floor(i / 6) * 0.07), size: 1, hidden: true, member_user: null }));
+      // Creatures from the adventure know their spot, size and model; the spot only counts on their own map.
+      const c0 = my.board.crop || { x: 0, y: 0, w: 1, h: 1 }, inside = (v, a, b) => Math.max(a, Math.min(b, v));
+      const model = n => n && (my.models.find(m => m.name === n + ' (detailed)') || my.models.find(m => m.name === n))?.id || null;
+      const where = (c, i) => { const p = c.statblock?.place, at = p?.at && p.path === my.board.map_path ? turnSpot(p.at, my.board.rotation) : [c0.x + c0.w * (0.42 + (i % 6) * 0.07), c0.y + c0.h * Math.min(0.95, 0.3 + Math.floor(i / 6) * 0.07)];
+        return { x: inside(at[0], 0.01, 0.99), y: inside(at[1], 0.01, 0.99), size: Math.max(0.25, Math.min(10, p?.squares || 1)), model_id: model(p?.model) }; };
+      const rows = cs.map((c, i) => ({ board_id: my.board.id, campaign_id: S.camp.id, label: tokenLabel(c), kind: c.kind === 'monster' ? 'monster' : 'npc', color: c.kind === 'ally' ? COLORS.npc : COLORS.monster, ...where(c, i), hidden: true, member_user: null }));
       await q(sb.from('vtt_tokens').insert(rows, { defaultToNull: false })); if (st !== my) return;
       await reload(['tokens']); livePanel('tokens');
     },

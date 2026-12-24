@@ -5,6 +5,7 @@ import { sb, S, $, $$, esc, q, toast, fail, act, on, route, CONDITIONS, dialog, 
 import { rewardDialog } from './party.js';
 import { fightModel, hasRewards, isDown } from './fightmodel.js';
 import { createEncounter } from './combat.js';
+import { storyFights, fightList } from './storyfights.js';
 
 const nameSeen = c => c.public_name || c.name;
 export const tokenLabel = c => nameSeen(c).slice(0, 60); // foes are matched to their tokens by this
@@ -194,11 +195,14 @@ export async function fightTable({ strip, card, api }) {
     });
   }
   async function startList(el) {
-    const list = await q(sb.from('encounters').select('id,name,difficulty').eq('campaign_id', S.camp.id).eq('status', 'prepared').order('created_at', { ascending: false }));
+    const [list, story] = await Promise.all([q(sb.from('encounters').select('id,name,difficulty').eq('campaign_id', S.camp.id).eq('status', 'prepared').order('created_at', { ascending: false })), storyFights()]);
     if (!el.isConnected || f) return;
+    const fromStory = fightList(story, { open: $('.fd-story details', el)?.open });
     el.innerHTML = `<p class="note">Starting a fight rolls initiative, shows the turn order to players and puts the foes on the map, hidden until you show them.</p>
-      ${list.length ? `<ul class="list vtt-list">${list.map(e => `<li><a class="main" href="${route('encounters', e.id)}" target="_blank" rel="noopener" title="Open to change it">${esc(e.name)}${e.difficulty ? ` <span class="tag">${esc(e.difficulty)}</span>` : ''}</a><button class="primary small" data-start="${e.id}">Start</button></li>`).join('')}</ul>` : '<p class="muted">No prepared fights. Make one here, or launch one from a scene.</p>'}
+      <div class="fd-story">${fromStory.html}</div>
+      ${list.length ? `<h4 class="tool-h">Prepared</h4><ul class="list vtt-list">${list.map(e => `<li><a class="main" href="${route('encounters', e.id)}" target="_blank" rel="noopener" title="Open to change it">${esc(e.name)}${e.difficulty ? ` <span class="tag">${esc(e.difficulty)}</span>` : ''}</a><button class="primary small" data-start="${e.id}">Start</button></li>`).join('')}</ul>` : story.length ? '' : '<p class="muted">No prepared fights. Make one here, or launch one from a scene.</p>'}
       <button class="small" data-new>➕ New fight</button>`;
+    fromStory.wire(el, async (...a) => launch(...a));
     $$('[data-start]', el).forEach(b => act(b, () => start(b.dataset.start)));
     act($('[data-new]', el), () => {
       const d = dialog(`<form id="nff"><h2>New fight</h2><label class="fld"><span>Name</span><input name="name" maxlength="160" required placeholder="Reef ambush"></label><p class="note">The party joins on its own. Add creatures from the Fight list once it has started.</p><div class="row end"><button type="button" onclick="this.closest('dialog').close()">Cancel</button><button class="primary">Start</button></div></form>`);
