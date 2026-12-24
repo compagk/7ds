@@ -15,12 +15,12 @@ export async function open3d(wrap, ctx) {
   renderer.domElement.className = 'v3d-canvas';
   wrap.append(renderer.domElement);
   const ui = document.createElement('div'); ui.className = 'v3d-ui';
-  ui.innerHTML = '<button class="small" data-v3="left" title="Turn your own view (nobody else\'s)" aria-label="Turn my view left">↶</button><button class="small" data-v3="right" title="Turn your own view (nobody else\'s)" aria-label="Turn my view right">↷</button><button class="small" data-v3="reset" title="Back to the starting view">⟲ View</button><button class="small" data-v3="top" title="Look straight down">⬇ Top</button><span class="v3d-hint">Your view is your own: drag to turn · right-drag or two fingers to pan · scroll to zoom</span>';
+  ui.innerHTML = '<button class="small" data-v3="left" title="Turn your own view (nobody else\'s)" aria-label="Turn my view left">↶</button><button class="small" data-v3="right" title="Turn your own view (nobody else\'s)" aria-label="Turn my view right">↷</button><button class="small" data-v3="reset" title="Back to the starting view">⟲ View</button><button class="small" data-v3="top" title="Look straight down">⬇ Top</button><span class="seg v3d-sea" hidden role="group" aria-label="Views of the sea"><button class="small" data-v3="ships" title="Both ships in the picture">⛵ Ships</button><button class="small" data-v3="deck" title="Close to your own deck">🧍 Deck</button><button class="small" data-v3="film" title="The view turns to the action by itself, unless you are moving it">🎬 Follow</button></span><span class="v3d-hint">Your view is your own: drag to turn · right-drag or two fingers to pan · scroll to zoom</span>';
   wrap.append(ui);
 
   const scene = new T.Scene(); scene.background = new T.Color('#0b1620');
   const camera = new T.PerspectiveCamera(42, 1, 0.5, 6000);
-  scene.add(new T.HemisphereLight(0xfff3dc, 0x1c2b38, 1.6));
+  const hemi = new T.HemisphereLight(0xfff3dc, 0x1c2b38, 1.6); scene.add(hemi);
   const sun = new T.DirectionalLight(0xffffff, 2.2); sun.position.set(-60, 140, 80); sun.castShadow = true;
   sun.shadow.mapSize.set(2048, 2048); Object.assign(sun.shadow.camera, { left: -90, right: 90, top: 90, bottom: -90, far: 400 });
   sun.shadow.normalBias = 0.1; // without it, models shadow themselves in rings and stripes
@@ -36,6 +36,7 @@ export async function open3d(wrap, ctx) {
   const tokensG = new T.Group(), propsG = new T.Group(); scene.add(tokensG, propsG);
   let mapKey = '', D = 60, crop = { x: 0, y: 0, w: 1, h: 1 }, cellW = 4, dirty = true, dead = false;
   const tokObjs = new Map(), propObjs = new Map(), models = new Map();
+  let sea = null, seaMod = null; // a board at sea: moving water and ships (sea3d.js)
 
   // map fraction (0..1 of the whole map) <-> world
   const toWorld = (x, y) => [((x - crop.x) / crop.w - 0.5) * W, ((y - crop.y) / crop.h - 0.5) * D];
@@ -45,6 +46,7 @@ export async function open3d(wrap, ctx) {
   function resize() { const r = wrap.getBoundingClientRect(); if (!r.width) return; renderer.setSize(r.width, r.height); camera.aspect = r.width / r.height; camera.updateProjectionMatrix(); redraw(); }
   const ro = new ResizeObserver(resize); ro.observe(wrap);
   function home(top = false) {
+    if (sea && !top) { sea.whole(); return; }
     const s = Math.max(W, D);
     camera.position.set(0, top ? s * 1.15 : s * 0.75, top ? 0.01 : s * 0.8); controls.target.set(0, 0, 0); controls.update(); redraw();
   }
@@ -58,12 +60,36 @@ export async function open3d(wrap, ctx) {
   controls.addEventListener('change', redraw);
 
   // ---------------------------------------------------------------- ground and fog
+  // A board at sea has no map: the water is the ground. Squares are 5 feet, like on deck.
+  async function toSea() {
+    seaMod = seaMod || await import('./sea3d.js'); if (dead || !ctx.sea?.()) return;
+    const b = ctx.board(); D = W * 0.625; ground.scale.set(W, D, 1); fog.scale.set(W, D, 1); ground.visible = false; cellW = W / crop.w / (b.grid || 200);
+    gridU.uGridOn.value = 1; gridU.uGridS.value = cellW;
+    const c = sun.shadow.camera; c.left = c.bottom = -34; c.right = c.top = 34; c.updateProjectionMatrix(); sun.shadow.normalBias = 0.03;
+    controls.minDistance = 2.5; controls.maxDistance = 170; camera.near = 0.2; camera.far = 2400; camera.updateProjectionMatrix();
+    const fresh = !sea;
+    if (fresh) { sea = seaMod.openSea({ T, scene, camera, controls, renderer, sun, hemi, propObjs, tokObjs, ctx, cell: () => cellW, squares: () => ctx.board()?.grid || 200, dragging: () => drag?.k === 'prop' ? drag.item.id : null }); seaUi(true); }
+    await syncPieces(); if (fresh) sea.whole(0.01); ctx.seaReady?.(sea);
+  }
+  function leaveSea() {
+    if (!sea) return; sea.close(); sea = null; camera.clearViewOffset(); seaUi(false); ctx.seaReady?.(null);
+    hemi.color.set(0xfff3dc); hemi.groundColor.set(0x1c2b38); hemi.intensity = 1.6; sun.color.set(0xffffff); sun.intensity = 2.2; sun.position.set(-60, 140, 80); sun.shadow.normalBias = 0.1;
+    controls.minDistance = 5; controls.maxDistance = 600; camera.near = 0.5; camera.far = 6000; camera.updateProjectionMatrix();
+    for (const o of propObjs.values()) propsG.remove(o); propObjs.clear(); for (const o of tokObjs.values()) tokensG.remove(o); tokObjs.clear();
+  }
+  function seaUi(on) { ui.querySelector('.v3d-sea').hidden = !on; ui.classList.toggle('sea', on); if (on) { const f = ui.querySelector('[data-v3=film]'); f.classList.toggle('on', sea.filming()); f.setAttribute('aria-pressed', sea.filming()); } }
+  ui.querySelector('[data-v3=ships]').onclick = () => sea?.whole();
+  ui.querySelector('[data-v3=deck]').onclick = () => sea?.deck();
+  ui.querySelector('[data-v3=film]').onclick = () => { if (!sea) return; sea.film(!sea.filming()); seaUi(true); };
+
   async function buildGround() {
     const b = ctx.board(); if (!b) return;
     crop = ctx.crop();
-    const key = [ctx.mapUrl(), b.rotation, JSON.stringify(crop), b.grid].join('|');
+    const key = [ctx.mapUrl(), b.rotation, JSON.stringify(crop), b.grid, !!ctx.sea?.()].join('|');
     if (key === mapKey) return;
     const first = !mapKey; mapKey = key;
+    if (ctx.sea?.()) { await toSea(); return; }
+    leaveSea();
     const img = ctx.mapUrl() ? await loadImage(ctx.mapUrl()).catch(() => null) : null;
     if (dead || key !== mapKey) return;
     const rot = b.rotation || 0, [dw, dh] = img ? (rot % 180 ? [img.naturalHeight, img.naturalWidth] : [img.naturalWidth, img.naturalHeight]) : [1600, 1000];
@@ -274,7 +300,8 @@ export async function open3d(wrap, ctx) {
     }
     for (const [id, o] of propObjs) if (!seenP.has(id)) { propsG.remove(o); propObjs.delete(id); }
     // Scenery is in place now, so set how high each token stands.
-    for (const t of toks) { const o = tokObjs.get(t.id); if (o) o.position.y = standY(o.position.x, o.position.z, Math.max(0.6, t.size * cellW) * 0.35); }
+    if (sea) sea.placed(); // (ships and whoever is aboard ride the water)
+    else for (const t of toks) { const o = tokObjs.get(t.id); if (o) o.position.y = standY(o.position.x, o.position.z, Math.max(0.6, t.size * cellW) * 0.35); }
     redraw();
   }
 
@@ -411,7 +438,8 @@ export async function open3d(wrap, ctx) {
     const hits = ray.intersectObjects(ctx.canEditProps() ? [tokensG, propsG] : [tokensG], true).filter(h => owner(h.object)?.visible);
     const o = hits.length && owner(hits[0].object);
     let at = null;
-    if (ground.visible && ray.ray.intersectPlane(plane, hit) && Math.abs(hit.x) <= W / 2 && Math.abs(hit.z) <= D / 2) { const [x, y] = toMap(hit.x, hit.z); at = { x, y }; }
+    if (sea && ray.ray.intersectPlane(plane, hit)) { const [x, y] = toMap(Math.max(-W / 2, Math.min(W / 2, hit.x)), Math.max(-D / 2, Math.min(D / 2, hit.z))); at = { x, y }; } // (far out counts as the edge)
+    else if (ground.visible && ray.ray.intersectPlane(plane, hit) && Math.abs(hit.x) <= W / 2 && Math.abs(hit.z) <= D / 2) { const [x, y] = toMap(hit.x, hit.z); at = { x, y }; }
     if (o) return { kind: o.userData.kind, id: o.userData.id, at };
     return at ? { kind: 'map', at } : null;
   }
@@ -509,18 +537,21 @@ export async function open3d(wrap, ctx) {
   // The spot of the map under a point of the screen, or null off the map.
   function mapAt(cx, cy) {
     pointer({ clientX: cx, clientY: cy });
-    if (!ground.visible || !ray.ray.intersectPlane(plane, hit) || Math.abs(hit.x) > W / 2 || Math.abs(hit.z) > D / 2) return null;
+    if ((!ground.visible && !sea) || !ray.ray.intersectPlane(plane, hit) || Math.abs(hit.x) > W / 2 || Math.abs(hit.z) > D / 2) return null;
     const [x, y] = toMap(hit.x, hit.z); return { x, y };
   }
 
   // ---------------------------------------------------------------- loop
   let raf = 0;
-  const loop = () => { raf = requestAnimationFrame(loop); if (pings.length) stepPings(performance.now()); if (!dirty) return; dirty = false; renderer.render(scene, camera); };
+  // Water is drawn all the time, so a slow device gets a coarser picture rather than a jerky one.
+  let slowN = 0, slowT = 0, sharp = Math.min(2, devicePixelRatio || 1);
+  function easeOff() { const n = performance.now(), d = n - slowT; slowT = n; if (d > 500) return; slowN = d > 38 ? slowN + 1 : Math.max(0, slowN - 0.5); if (slowN > 45 && sharp > 0.6) { slowN = 0; sharp = Math.max(0.6, sharp * 0.72); renderer.setPixelRatio(sharp); resize(); } }
+  const loop = () => { raf = requestAnimationFrame(loop); if (pings.length) stepPings(performance.now()); if (sea && !document.hidden && wrap.isConnected) { easeOff(); sea.step(performance.now()); dirty = true; } if (!dirty) return; dirty = false; renderer.render(scene, camera); };
   resize(); loop();
 
   return {
-    async update(what = 'all') { if (dead) return; if (what === 'fog') { drawFog(); syncPieces(); return; } if (what === 'pieces') { syncPieces(); return; } if (!ctx.board()) { ground.visible = fog.visible = false; mapKey = ''; syncPieces(); return; } ground.visible = true; await buildGround(); drawFog(); syncPieces(); },
-    ping, pick, cursors, mapAt,
+    async update(what = 'all') { if (dead) return; if (what === 'fog') { drawFog(); syncPieces(); return; } if (what === 'pieces') { syncPieces(); return; } if (!ctx.board()) { leaveSea(); ground.visible = fog.visible = false; mapKey = ''; syncPieces(); return; } ground.visible = !ctx.sea?.(); await buildGround(); drawFog(); syncPieces(); },
+    ping, pick, cursors, mapAt, sea: () => sea,
     cursorCount: () => curObjs.size, // (used by the browser tests)
     highlight(m) { lit = m; applyLit(); },
     // Slide this person's view across the table (keyboard panning). x = right, y = forward, in
@@ -553,7 +584,7 @@ export async function open3d(wrap, ctx) {
       return [...px];
     },
     close() {
-      dead = true; cancelAnimationFrame(raf); ro.disconnect(); controls.dispose();
+      dead = true; sea?.close(); sea = null; cancelAnimationFrame(raf); ro.disconnect(); controls.dispose();
       scene.traverse(o => { o.geometry?.dispose?.(); (Array.isArray(o.material) ? o.material : [o.material]).forEach(mt => { mt?.map?.dispose?.(); mt?.dispose?.(); }); });
       renderer.dispose(); renderer.forceContextLoss?.(); wrap.innerHTML = '';
     },

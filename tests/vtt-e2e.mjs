@@ -721,7 +721,7 @@ await step('docked chat: messenger bar along the bottom, pop-ups, unread counts,
   await mara.click('#cdockset'); if (await mara.isChecked('#cdocksound')) throw new Error('sound should start off');
   await mara.check('#cdocksound'); if (await mara.evaluate(() => localStorage.getItem('7ds-chat-sound')) !== 'on') throw new Error('sound setting not kept');
   await mara.uncheck('#cdocksound'); await mara.click('#cdocksetx'); await mara.click('#cdockbtn');
-  await mara.click(`${dw} .cwin-x`); await mara.click(`${gw} .cwin-x`);
+  await mara.click(`${dw} [data-dock^=close]`); await mara.click(`${gw} .cwin-x`);
   if (await mara.locator('#cdock .cwin:not(.cwin-list)').count()) throw new Error('windows did not close');
   await mara.evaluate(t => { location.hash = t; }, table); await mara.waitForSelector('.vtok[aria-label="Mara"]', { state: 'attached' });
 });

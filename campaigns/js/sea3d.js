@@ -1,0 +1,325 @@
+// The sea under the 3D tabletop: moving water, sky and weather, ships that ride the waves with whoever
+// stands on their deck, and what a battle looks like (shots, splinters, spray, ropes, a sinking ship).
+// table3d.js makes one of these when the board is at sea and calls step() for every frame.
+// Everything here is only a picture: where ships and tokens are is decided by the tabletop.
+import { onShip } from './seamodel.js';
+
+// Colours are written as they appear on screen (sRGB). amp = how high the waves are, in squares.
+const LOOK = {
+  day: { zen: '#2f78b7', hor: '#c4e2ea', deep: '#0b4a63', mid: '#1f8a96', sun: '#fff3d6', dir: [-0.45, 0.62, 0.55], amp: 0.3, cloud: 0.42, cloudC: '#ffffff', fog: 0.0016, hemi: [0xfff6e6, 0x2b6478, 1.75], light: [0xfff1d8, 2.4], glint: 1 },
+  dusk: { zen: '#3a3f77', hor: '#f3a56a', deep: '#1b2f52', mid: '#7b5a78', sun: '#ffd08a', dir: [-0.8, 0.17, -0.55], amp: 0.3, cloud: 0.5, cloudC: '#f7b48c', fog: 0.0018, hemi: [0xffd9b8, 0x33405f, 1.45], light: [0xffb070, 2.3], glint: 1.5 },
+  night: { zen: '#050b1d', hor: '#23405f', deep: '#04121f', mid: '#143a54', sun: '#dfeaff', dir: [0.5, 0.5, -0.65], amp: 0.28, cloud: 0.36, cloudC: '#33506e', fog: 0.002, hemi: [0x9db8e0, 0x0b1a2c, 1.15], light: [0xbfd3ff, 1.3], glint: 0.9, stars: 1 },
+  fog: { zen: '#aebdc0', hor: '#c9d3d2', deep: '#3b5f66', mid: '#7c9c9e', sun: '#f4f6ee', dir: [-0.3, 0.8, 0.4], amp: 0.2, cloud: 0.1, cloudC: '#dfe6e4', fog: 0.011, hemi: [0xf1f6f5, 0x67808a, 2], light: [0xf5f5ea, 1.0], glint: 0.15 },
+  storm: { zen: '#1b2732', hor: '#54646c', deep: '#0b2430', mid: '#2b5560', sun: '#b8c8cc', dir: [-0.4, 0.6, 0.4], amp: 0.62, cloud: 0.86, cloudC: '#3b4952', fog: 0.0042, hemi: [0xb9c9d2, 0x1d2f3a, 1.35], light: [0xc7d6de, 1.2], glint: 0.25, rain: 1 },
+};
+const MAX = 6; // ships that leave a wake
+const WAVES = [[0.93, 0.37, 0.135, 0.42, 0.55], [0.35, 0.94, 0.24, 0.27, 0.8], [-0.6, 0.8, 0.43, 0.16, 1.1], [0.99, -0.14, 0.75, 0.1, 1.5]]; // direction, 2π/length, height, speed
+const f1 = n => (Number.isInteger(n) ? n + '.0' : String(n));
+const WAVE_GL = `float wave(vec2 p, float t, float amp) { return amp * (${WAVES.map(w => `${f1(w[3])} * sin(dot(p, vec2(${f1(w[0])}, ${f1(w[1])})) * ${f1(w[2])} + t * ${f1(w[4])})`).join(' + ')}); }
+vec2 slope(vec2 p, float t, float amp) { vec2 g = vec2(0.0); float c;
+${WAVES.map(w => `c = cos(dot(p, vec2(${f1(w[0])}, ${f1(w[1])})) * ${f1(w[2])} + t * ${f1(w[4])}) * ${f1(w[3] * w[2])}; g += c * vec2(${f1(w[0])}, ${f1(w[1])});`).join('\n')} return g * amp; }
+`;
+const NOISE_GL = `float hash(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
+float noise(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f); return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x), mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x), f.y); }
+float fbm(vec2 p) { return noise(p) * 0.5 + noise(p * 2.03 + 7.1) * 0.27 + noise(p * 4.1 + 3.7) * 0.15 + noise(p * 8.3) * 0.08; }
+`;
+const smooth = k => k * k * (3 - 2 * k), clamp = (v, a, b) => Math.max(a, Math.min(b, v)), mix = (a, b, k) => a + (b - a) * k;
+const turnTo = (a, b) => { let d = (b - a) % (2 * Math.PI); if (d > Math.PI) d -= 2 * Math.PI; if (d < -Math.PI) d += 2 * Math.PI; return d; };
+
+// t: what the 3D table lends us { T, scene, camera, controls, renderer, sun, hemi, propObjs, tokObjs, ctx, cell(): one square in world units, squares(): squares across, dragging(): id }
+export function openSea(t) {
+  const { T, scene, camera, controls, propObjs, tokObjs, ctx } = t;
+  const cv = t.renderer.domElement;
+  const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const G = new T.Group(); scene.add(G);
+  const rgb = h => { const n = parseInt(h.slice(1), 16); return new T.Vector3((n >> 16 & 255) / 255, (n >> 8 & 255) / 255, (n & 255) / 255); };
+  let cell = t.cell(), look = LOOK.day, sky = '', speed = 0, want = 0, now = 0, last = 0, wind = 0, head = 0, headSet = false;
+  const off = new T.Vector2();
+
+  // ---- water and sky
+  const U = { t: { value: 0 }, off: { value: off }, amp: { value: 0.15 }, cell: { value: cell }, zen: { value: rgb(LOOK.day.zen) }, hor: { value: rgb(LOOK.day.hor) }, deep: { value: rgb(LOOK.day.deep) }, mid: { value: rgb(LOOK.day.mid) },
+    sunC: { value: rgb(LOOK.day.sun) }, sunD: { value: new T.Vector3(0, 1, 0) }, glint: { value: 1 }, haze: { value: 0.002 }, flash: { value: 0 }, cloud: { value: 0.4 }, cloudC: { value: rgb('#ffffff') }, stars: { value: 0 },
+    shipP: { value: Array.from({ length: MAX }, () => new T.Vector4()) }, shipD: { value: Array.from({ length: MAX }, () => new T.Vector4()) } };
+  const water = new T.Mesh(new T.PlaneGeometry(1, 1, 150, 150), new T.ShaderMaterial({ uniforms: U,
+    // The sheet follows the camera, with its fine middle where people look and its edge at the horizon.
+    vertexShader: `uniform float t, amp, cell; uniform vec2 off; varying vec3 vW; varying float vH; ${WAVE_GL}
+      void main() { vec2 q = position.xy * 2.0; vec2 s = sign(q) * (abs(q) * 70.0 + pow(abs(q), vec2(4.0)) * 1100.0); vec3 w = (modelMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz; w.x += s.x; w.z -= s.y;
+      float far = 1.0 - smoothstep(60.0, 260.0, length(s)); vH = wave((w.xz + off) * 0.5 / cell, t, 1.0) * far; w.y = vH * amp; vW = w; gl_Position = projectionMatrix * viewMatrix * vec4(w, 1.0); }`,
+    fragmentShader: `uniform float t, amp, cell, glint, haze, flash; uniform vec2 off; uniform vec3 zen, hor, deep, mid, sunC, sunD; uniform vec4 shipP[${MAX}], shipD[${MAX}]; varying vec3 vW; varying float vH; ${WAVE_GL}${NOISE_GL}
+      void main() {
+        vec2 p = (vW.xz + off) * 0.5 / cell; vec3 V = normalize(cameraPosition - vW); float dist = length(cameraPosition - vW), near = 1.0 - smoothstep(30.0, 240.0, dist);
+        vec2 g = slope(p, t, 0.55) * 0.9; float e = 0.12;
+        vec2 a = p * 2.1 + vec2(t * 0.35, t * 0.22), b = p * 4.7 - vec2(t * 0.3, -t * 0.4);
+        float n0 = noise(a) + 0.5 * noise(b), nx = noise(a + vec2(e, 0.0)) + 0.5 * noise(b + vec2(e, 0.0)), ny = noise(a + vec2(0.0, e)) + 0.5 * noise(b + vec2(0.0, e));
+        g += (vec2(nx, ny) - n0) / e * 0.2 * mix(0.35, 1.0, near);
+        vec3 N = normalize(vec3(-g.x, 1.0, -g.y)); float nv = max(dot(N, V), 0.0), fres = 0.04 + 0.96 * pow(1.0 - nv, 4.0);
+        vec3 R = reflect(-V, N); R.y = abs(R.y); vec3 skyC = mix(hor, zen, pow(clamp(R.y, 0.0, 1.0), 0.55));
+        vec3 col = mix(deep, mid, clamp(0.28 + vH * 0.42 + g.x * 0.25 + 0.16 * n0, 0.0, 1.0));
+        col = mix(col, skyC, clamp(fres * 0.72, 0.0, 0.8));
+        float sp = max(dot(R, sunD), 0.0); col += sunC * glint * (pow(sp, 260.0) * 1.1 + pow(sp, 40.0) * 0.16);
+        float grain = fbm(p * 5.5 + vec2(t * 0.12, 0.0)), foam = smoothstep(0.52, 0.95, vH) * smoothstep(0.45, 0.72, grain) * 0.75;
+        for (int i = 0; i < ${MAX}; i++) { vec4 P = shipP[i], S = shipD[i]; if (S.x <= 0.0) continue;
+          vec2 d = vW.xz - P.xy; float al = dot(d, P.zw), sd = dot(d, vec2(-P.w, P.z)), as = abs(sd), run = S.z;
+          float taper = S.y * sqrt(max(0.02, 1.0 - pow(clamp(al / S.x, -0.75, 1.0), 2.0))), hull = as - taper, inl = step(abs(al), S.x);
+          col *= 1.0 - 0.35 * inl * (1.0 - smoothstep(0.0, S.y * 0.9, hull));
+          foam += inl * (1.0 - smoothstep(0.0, cell * (0.9 + run), hull + (grain - 0.5) * cell * 1.6)) * (0.35 + 0.5 * run);
+          float back = S.x - al, arm = S.y * 0.15 + back * 0.3, fade = exp(-back / (S.x * 2.6)) * step(0.0, back);
+          foam += run * fade * (1.0 - smoothstep(0.0, cell * (0.55 + back * 0.09 / cell), abs(as - arm))) * smoothstep(0.3, 0.62, grain) * 1.1;
+          float aft = -al - S.x * 0.8, wide = S.y * 0.75 + max(aft, 0.0) * 0.07;
+          foam += run * step(0.0, aft) * exp(-aft / (S.x * 4.0)) * (1.0 - smoothstep(wide * 0.5, wide, as)) * smoothstep(0.34, 0.66, grain + 0.12 * run); }
+        col = mix(col, mix(vec3(0.93, 0.97, 0.97), hor, 0.25) * (0.55 + 0.45 * clamp(sunD.y * 3.0 + glint * 0.4, 0.0, 1.0)), clamp(foam, 0.0, 0.92));
+        float f = 1.0 - exp(-dist * dist * haze * haze); f = max(f, smoothstep(280.0, 900.0, dist)); col = mix(col, hor, f); gl_FragColor = vec4(col + flash * 0.35, 1.0); }` }));
+  water.rotation.x = 0; water.frustumCulled = false; G.add(water);
+  const dome = new T.Mesh(new T.SphereGeometry(1100, 40, 24), new T.ShaderMaterial({ uniforms: U, side: T.BackSide, depthWrite: false,
+    vertexShader: 'varying vec3 vD; void main() { vD = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+    fragmentShader: `uniform float t, cloud, stars, flash, glint; uniform vec2 off; uniform vec3 zen, hor, sunC, sunD, cloudC; varying vec3 vD; ${NOISE_GL}
+      void main() { vec3 d = normalize(vD); float h = max(d.y, 0.0); vec3 col = mix(hor, zen, pow(h, 0.55)); float s = max(dot(d, sunD), 0.0);
+        col += sunC * (smoothstep(0.9988, 0.9994, s) * 0.9 + pow(s, 90.0) * 0.35 + pow(s, 7.0) * 0.13) * min(1.0, 0.4 + glint);
+        if (stars > 0.0) { vec2 q = d.xz / (0.35 + h) * 90.0; float st = hash(floor(q)); col += stars * step(0.988, st) * smoothstep(0.45, 0.05, length(fract(q) - 0.5)) * (0.5 + 0.5 * sin(t * 2.0 + st * 900.0)) * smoothstep(0.03, 0.25, h); }
+        vec2 c = d.xz / (h + 0.13) * 1.15 + off * 0.0016 + t * 0.006; float m = smoothstep(1.0 - cloud, 1.28 - cloud, fbm(c) + 0.12) * smoothstep(0.0, 0.16, h);
+        col = mix(col, mix(cloudC, cloudC * 0.72 + zen * 0.12, fbm(c * 1.7 + 4.0)), m * 0.85); gl_FragColor = vec4(col + flash * (0.25 + m * 0.6), 1.0); }` }));
+  dome.frustumCulled = false; dome.renderOrder = -5; G.add(dome);
+  // How high the water stands at a spot (the same sum the water is drawn with).
+  const height = (x, z) => { const k = 0.5 / cell, px = (x + off.x) * k, pz = (z + off.y) * k; let h = 0; for (const w of WAVES) h += w[3] * Math.sin((px * w[0] + pz * w[1]) * w[2] + U.t.value * w[4]); return h * U.amp.value; };
+
+  // ---- islands that slip by on the horizon, and gulls
+  const isleM = new T.MeshBasicMaterial({ color: 0x57707a, fog: false }), isles = [];
+  for (let i = 0; i < 9; i++) {
+    const w = 26 + (i * 37 % 40), h = 5 + (i * 23 % 13), g = new T.CylinderGeometry(w * 0.1, w, h, 11, 4), p = g.attributes.position;
+    for (let v = 0; v < p.count; v++) { const n = Math.sin(p.getX(v) * 0.9 + i) * Math.cos(p.getZ(v) * 0.7 + i * 2); p.setXYZ(v, p.getX(v) * (1 + n * 0.25), p.getY(v) + (p.getY(v) > -h / 2 + 0.1 ? n * h * 0.16 : 0), p.getZ(v) * 0.5); }
+    const o = new T.Mesh(g, isleM); o.userData = { along: (i / 9 - 0.5) * 1500, side: (i % 2 ? 1 : -1) * (330 + (i * 71 % 190)), h }; isles.push(o); G.add(o);
+  }
+  const gullM = new T.MeshBasicMaterial({ color: 0xf5f7f7, side: T.DoubleSide }), gulls = [];
+  for (let i = 0; i < 5; i++) { const g = new T.BufferGeometry(); g.setAttribute('position', new T.Float32BufferAttribute([0, 0, -0.16, 0, 0, 0.2, 0.75, 0, -0.1, 0, 0, -0.16, -0.75, 0, -0.1, 0, 0, 0.2], 3)); const o = new T.Mesh(g, gullM); o.userData = { r: 9 + i * 4, h: 9 + i * 1.3, w: 0.16 + i * 0.02, p: i * 1.9 }; gulls.push(o); G.add(o); }
+
+  // ---- rain
+  const RAIN = 700, rainG = new T.BufferGeometry(), rainA = new Float32Array(RAIN * 6); rainG.setAttribute('position', new T.BufferAttribute(rainA, 3).setUsage(T.DynamicDrawUsage));
+  const drops = Array.from({ length: RAIN }, () => [Math.random() - 0.5, Math.random(), Math.random() - 0.5]);
+  const rain = new T.LineSegments(rainG, new T.LineBasicMaterial({ color: 0xbfd3dc, transparent: true, opacity: 0.4 })); rain.frustumCulled = false; rain.visible = false; G.add(rain);
+  let nextFlash = 6;
+
+  // ---- smoke, spray, splinters: one pool of points
+  const N = 700, pp = new Float32Array(N * 3), pc = new Float32Array(N * 4), ps = new Float32Array(N), parts = []; let pi = 0;
+  const pg = new T.BufferGeometry(); for (const [n, a, k] of [['position', pp, 3], ['tint', pc, 4], ['size', ps, 1]]) pg.setAttribute(n, new T.BufferAttribute(a, k).setUsage(T.DynamicDrawUsage));
+  const points = new T.Points(pg, new T.ShaderMaterial({ transparent: true, depthWrite: false, uniforms: { px: { value: 600 } },
+    vertexShader: 'attribute vec4 tint; attribute float size; uniform float px; varying vec4 c; void main() { c = tint; vec4 m = modelViewMatrix * vec4(position, 1.0); gl_PointSize = size * px / -m.z; gl_Position = projectionMatrix * m; }',
+    fragmentShader: 'varying vec4 c; void main() { float d = length(gl_PointCoord - 0.5) * 2.0; if (d > 1.0) discard; gl_FragColor = vec4(c.rgb, c.a * (1.0 - d * d)); }' })); points.frustumCulled = false; points.renderOrder = 4; G.add(points);
+  const puff = (pos, vel, { size = 1, grow = 0, life = 1.5, c = [1, 1, 1], a = 0.8, g = 0, drag = 0.6 } = {}) => { parts[pi] = { x: pos.x, y: pos.y, z: pos.z, vx: vel[0], vy: vel[1], vz: vel[2], size, grow, life, age: 0, c, a, g, drag }; pi = (pi + 1) % N; };
+  const rnd = (a = 1) => (Math.random() - 0.5) * 2 * a;
+  const burst = (n, pos, spread, up, o) => { for (let i = 0; i < n; i++) puff({ x: pos.x + rnd(cell * 0.4), y: pos.y + rnd(cell * 0.3), z: pos.z + rnd(cell * 0.4) }, [rnd(spread) * cell, (up * (0.4 + Math.random() * 0.8) + rnd(spread * 0.2)) * cell, rnd(spread) * cell], { ...o, size: o.size * cell * (0.6 + Math.random() * 0.8), grow: (o.grow || 0) * cell, g: (o.g || 0) * cell }); };
+  const smoke = (pos, n = 14) => burst(n, pos, 2.6, 1.6, { size: 1.5, grow: 1.7, life: 2.6, c: [0.86, 0.86, 0.84], a: 0.5 });
+  const splash = (pos, n = 34) => { burst(n, pos, 1.5, 10, { size: 0.9, life: 1.7, c: [0.93, 0.98, 1], a: 0.85, g: 13, drag: 0.1 }); burst(12, pos, 4, 1.5, { size: 1.3, grow: 1.4, life: 1.3, c: [0.95, 1, 1], a: 0.45 }); };
+  const splinters = pos => { burst(30, pos, 6, 7, { size: 0.32, life: 1.6, c: [0.46, 0.3, 0.17], a: 1, g: 14, drag: 0.1 }); burst(12, pos, 2, 2, { size: 1.6, grow: 1.6, life: 1.9, c: [0.35, 0.3, 0.27], a: 0.55 }); burst(8, pos, 2, 2, { size: 1.5, life: 0.35, c: [1, 0.78, 0.35], a: 0.95 }); };
+
+  // ---- ships and who rides them
+  const ships = new Map(); // prop id -> { x, z, r now; from/to/at/dur of a move; shock, heel, sink }
+  const E = o => { o.rotation.order = 'YXZ'; };
+  const isShip = p => !!ctx.sea()?.ships?.[p.id];
+  const eu = new T.Vector3(), v3 = new T.Vector3(), v4 = new T.Vector3(), ray = new T.Raycaster();
+  let first = true, follow = 0;
+  // Called after the table's pieces were put in place: ships glide there instead of jumping.
+  function placed() {
+    cell = t.cell(); U.cell.value = cell; const st = ctx.sea(); if (!st) return;
+    for (const p of ctx.props()) {
+      const o = propObjs.get(p.id); if (!o || !isShip(p)) continue; E(o);
+      const x = o.position.x, z = o.position.z, r = -p.turn * Math.PI / 180, s = st.ships[p.id]; let m = ships.get(p.id);
+      if (!m) {
+        ships.set(p.id, m = { x, z, r, to: { x, z, r }, at: -99, dur: 1, shock: 0, shockV: 0, heel: 0, sink: 0, run: 0 });
+        // A ship that comes into sight sails in from farther out.
+        const h = propObjs.get(st.home); if (!first && h && h !== o) { v3.set(x - h.position.x, 0, z - h.position.z).normalize(); m.x = x + v3.x * cell * 45 - Math.sin(r) * cell * 25; m.z = z + v3.z * cell * 45 - Math.cos(r) * cell * 25; m.from = { x: m.x, z: m.z, r }; m.at = now; m.dur = 7; }
+      } else if (Math.hypot(m.to.x - x, m.to.z - z) > 1e-4 || Math.abs(turnTo(m.to.r, r)) > 1e-4) {
+        m.from = { x: m.x, z: m.z, r: m.r }; m.to = { x, z, r }; m.at = now; m.dur = t.dragging() === p.id || calm ? 0.01 : clamp(Math.hypot(m.x - x, m.z - z) / (cell * 14), 1.4, 5); if (t.dragging() !== p.id) follow = Math.max(follow, m.dur);
+      }
+      m.L = (s.L || 6) * cell; m.B = (s.B || 2) * cell; m.lift = p.lift * cell; m.sunk = s.cond === 'sunk'; m.low = s.cond === 'disabled'; m.burn = s.cond === 'crippled' || s.cond === 'disabled'; m.o = o;
+      if (p.id === st.home) { head = r; headSet = true; }
+    }
+    for (const id of ships.keys()) if (!propObjs.has(id) || !st.ships[id]) ships.delete(id);
+    if (ships.size) first = false;
+    if (follow) { if (film && now - touched > 6) whole(Math.max(1.6, follow)); follow = 0; }
+    ride(); sail();
+  }
+  // Each token on a deck remembers its place there. It is worked out again only when the token itself
+  // moved, because a moving ship and its crew arrive as separate changes.
+  function ride() {
+    const G2 = t.squares(), props = ctx.props(), st = ctx.sea();
+    for (const tk of ctx.tokens()) {
+      const o = tokObjs.get(tk.id); if (!o) continue; const was = o.userData.ride, key = tk.x + ',' + tk.y;
+      if (was && was.key === key && ships.has(was.ship)) continue;
+      let p = props.find(p => ships.has(p.id) && onShip(tk, p, st.ships[p.id], G2)) || null;
+      if (!p) { o.userData.ride = null; continue; }
+      const m = ships.get(p.id), dx = o.position.x - m.to.x, dz = o.position.z - m.to.z, c = Math.cos(m.to.r), s = Math.sin(m.to.r);
+      const jump = was && was.ship !== p.id && o.userData.shown ? { from: o.userData.shown.clone(), at: now } : null;
+      o.userData.ride = { key, ship: p.id, x: dx * c - dz * s, z: dx * s + dz * c, y: null, size: Math.max(0.6 * cell, tk.size * cell), jump };
+    }
+  }
+  // The deck under a spot, in the ship's own frame: the middle of nine looks straight down.
+  function deckY(o, x, z, r) {
+    const bodies = o.children.filter(c => c.userData.body); if (!bodies.length) return null;
+    o.updateMatrixWorld(true); const up = v4.set(0, 1, 0).transformDirection(o.matrixWorld).clone(), ys = [];
+    for (let i = 0; i < 9; i++) {
+      const a = i * Math.PI / 4, k = i ? r : 0; v3.set(x + Math.cos(a) * k, 60 * cell, z + Math.sin(a) * k); o.localToWorld(v3); ray.set(v3, up.clone().negate()); let y = 0;
+      for (const h of ray.intersectObjects(bodies, true)) { if (!h.face) continue; eu.copy(h.face.normal).transformDirection(h.object.matrixWorld); if (eu.dot(up) > 0.5) { y = o.worldToLocal(h.point.clone()).y; break; } }
+      ys.push(y);
+    }
+    return ys.sort((a, b) => a - b)[4];
+  }
+  function sail() { const st = ctx.sea(); if (!st) return; want = (st.speed ?? 2) / 3; if (sky !== (st.sky || 'day')) paint(st.sky || 'day'); }
+  function paint(k) {
+    sky = k; look = LOOK[k] || LOOK.day; const L = look;
+    U.zen.value = rgb(L.zen); U.hor.value = rgb(L.hor); U.deep.value = rgb(L.deep); U.mid.value = rgb(L.mid); U.sunC.value = rgb(L.sun); U.cloudC.value = rgb(L.cloudC); U.sunD.value.set(...L.dir).normalize();
+    U.glint.value = L.glint; U.haze.value = L.fog; U.cloud.value = L.cloud; U.stars.value = L.stars || 0; rain.visible = !!L.rain;
+    scene.fog = new T.FogExp2(new T.Color(L.hor), L.fog); t.hemi.color.set(L.hemi[0]); t.hemi.groundColor.set(L.hemi[1]); t.hemi.intensity = L.hemi[2]; t.sun.color.set(L.light[0]); t.sun.intensity = L.light[1];
+    t.sun.position.set(...L.dir).multiplyScalar(170); if (t.sun.position.y < 60) t.sun.position.y = 60;
+    const far = U.hor.value.clone().lerp(U.zen.value, 0.32).multiplyScalar(L.stars ? 0.75 : 0.88); isleM.color.setRGB(far.x, far.y, far.z, T.SRGBColorSpace);
+    gulls.forEach(g => { g.visible = k === 'day' || k === 'dusk'; }); isles.forEach(i => { i.visible = k !== 'fog' && k !== 'storm'; });
+  }
+
+  // ---- ropes between ships that are hooked together
+  const ROPES = 3, SEG = 8, ropeG = new T.BufferGeometry(), ropeA = new Float32Array(ROPES * SEG * 6); ropeG.setAttribute('position', new T.BufferAttribute(ropeA, 3).setUsage(T.DynamicDrawUsage));
+  const ropes = new T.LineSegments(ropeG, new T.LineBasicMaterial({ color: 0xd9c08a })); ropes.frustumCulled = false; ropes.visible = false; G.add(ropes);
+  function hooked() {
+    const st = ctx.sea(), h = st && ships.get(st.home), foe = st && Object.keys(st.ships).find(id => id !== st.home && st.ships[id].grap && ships.has(id));
+    ropes.visible = !!(h && foe && st.ships[st.home].grap); if (!ropes.visible) return; const f = ships.get(foe);
+    for (let i = 0; i < ROPES; i++) { const al = (i - 1) * 0.45 * h.L, a = rail(h, f, al), b = rail(f, h, al);
+      for (let j = 0; j < SEG; j++) for (const [e, k] of [[0, j / SEG], [3, (j + 1) / SEG]]) { const q = (i * SEG + j) * 6 + e; ropeA[q] = mix(a.x, b.x, k); ropeA[q + 1] = mix(a.y, b.y, k) - Math.sin(k * Math.PI) * cell * 0.5; ropeA[q + 2] = mix(a.z, b.z, k); } }
+    ropeG.attributes.position.needsUpdate = true;
+  }
+  const deckOf = m => (m.o.userData.sea ??= { y: null }).y ?? 1.4 * cell;
+  function rail(m, other, al = 0, up = 0.6) { // a point on the rail of m that faces the other ship
+    const s = Math.sin(m.r), c = Math.cos(m.r), side = Math.sign((other.x - m.x) * c - (other.z - m.z) * s) || 1;
+    return new T.Vector3(m.x + s * al + c * side * m.B, m.o.position.y + deckOf(m) + up * cell, m.z + c * al - s * side * m.B);
+  }
+
+  // ---- one frame
+  function step(ms) {
+    const dt = Math.min(0.06, (ms - (last || ms)) / 1000); last = ms; now += dt; if (!headSet) sail();
+    U.t.value += dt * (calm ? 0.45 : 1); speed += (want - speed) * Math.min(1, dt * 0.7); wind += dt;
+    const targetAmp = look.amp * cell * (calm ? 0.5 : 1); U.amp.value += (targetAmp - U.amp.value) * Math.min(1, dt * 0.8);
+    const v = (0.12 + speed * 1.6) * cell * 5 * (calm ? 0.3 : 1); off.x += Math.sin(head) * v * dt; off.y += Math.cos(head) * v * dt;
+    water.position.set(controls.target.x, 0, controls.target.z); dome.position.copy(camera.position);
+    const fx = Math.sin(head), fz = Math.cos(head);
+    for (const i of isles) { i.userData.along -= v * dt * 0.35; if (i.userData.along < -750) i.userData.along += 1500; i.position.set(fx * i.userData.along - fz * i.userData.side, i.userData.h * 0.42, fz * i.userData.along + fx * i.userData.side); }
+    for (const g of gulls) { const d = g.userData, a = wind * d.w + d.p; g.position.set(Math.cos(a) * d.r, d.h + Math.sin(wind * 0.7 + d.p) * 0.8, Math.sin(a) * d.r); g.rotation.y = -a; g.scale.setScalar(1.3 * cell); const q = g.geometry.attributes.position, f = Math.sin(wind * 7 + d.p) * 0.32; q.setY(2, f); q.setY(4, f); q.needsUpdate = true; }
+    // ships
+    let n = 0;
+    for (const m of ships.values()) {
+      const k = clamp((now - m.at) / m.dur, 0, 1), e = smooth(k), px = m.x, pz = m.z;
+      if (m.from && k < 1) { m.x = mix(m.from.x, m.to.x, e); m.z = mix(m.from.z, m.to.z, e); m.r = m.from.r + turnTo(m.from.r, m.to.r) * e; } else { m.x = m.to.x; m.z = m.to.z; m.r = m.to.r; m.from = null; }
+      const s = Math.sin(m.r), c = Math.cos(m.r), go = dt ? Math.hypot(m.x - px, m.z - pz) / dt / (cell * 14) : 0, side = dt ? ((m.x - px) * c - (m.z - pz) * s) / dt / (cell * 14) : 0;
+      m.run += ((m.low || m.sunk ? 0 : Math.min(1.2, speed + go * 0.7)) - m.run) * Math.min(1, dt * 1.5); m.heel += (clamp(side, -1, 1) * 0.16 - m.heel) * Math.min(1, dt * 1.6);
+      m.shockV += (-m.shock * 26 - m.shockV * 2.6) * dt; m.shock += m.shockV * dt;
+      m.sink += ((m.sunk ? 1 : m.low ? 0.07 : 0) - m.sink) * Math.min(1, dt * (m.sunk ? 0.22 : 0.5));
+      const fore = height(m.x + s * m.L * 0.7, m.z + c * m.L * 0.7), aft = height(m.x - s * m.L * 0.7, m.z - c * m.L * 0.7), right = height(m.x + c * m.B, m.z - s * m.B), left = height(m.x - c * m.B, m.z + s * m.B);
+      const o = m.o; o.position.set(m.x, m.lift + (fore + aft + right + left) / 4 * 0.75 - m.sink * m.L * 1.9, m.z);
+      o.rotation.set(-(fore - aft) / (m.L * 1.4) * 0.55 - m.run * 0.012 - Math.min(m.sink * 1.5, 0.75), m.r, (right - left) / (m.B * 2) * 0.3 + Math.sin(U.t.value * 0.7 + m.L) * look.amp * 0.05 + m.heel + m.shock);
+      o.visible = m.sink < 0.985;
+      const pu = o.userData.pu; if (pu) { pu.u.uLP.value.set(m.x, m.z); pu.u.uLR.value.set(Math.cos(m.r), Math.sin(m.r)); }
+      if (!m.o.userData.sea && o.children.some(b => b.userData.body)) { const y = deckY(o, 0, m.L * 0.3, m.B * 0.3); m.o.userData.sea = { y: y || 1.4 * cell }; }
+      if (n < MAX && m.sink < 0.6) { U.shipP.value[n].set(m.x, m.z, s, c); U.shipD.value[n].set(m.L, m.B, clamp(m.run, 0, 1.2), 1); n++; }
+      if (m.run > 0.35 && !calm && Math.random() < dt * 14 * m.run) { const sd = Math.random() < 0.5 ? 1 : -1; puff({ x: m.x + s * m.L * 0.92 + c * sd * m.B * 0.25, y: cell * 0.2, z: m.z + c * m.L * 0.92 - s * sd * m.B * 0.25 }, [c * sd * cell * 2.4 - s * cell * 3, cell * (1.6 + Math.random() * 1.6), -s * sd * cell * 2.4 - c * cell * 3], { size: cell * 0.6, grow: cell * 0.7, life: 0.9, c: [0.95, 0.99, 1], a: 0.5, g: cell * 6 }); }
+      if (m.burn && !m.sunk && Math.random() < dt * 9) { const q = { x: m.x + rnd(m.L * 0.4) * s, y: o.position.y + deckOf(m) + cell * 0.4, z: m.z + rnd(m.L * 0.4) * c }; puff(q, [-s * cell * 2 + rnd(cell * 0.6), cell * 3.2, -c * cell * 2 + rnd(cell * 0.6)], { size: cell * 1.3, grow: cell * 1.3, life: 3.4, c: [0.16, 0.15, 0.16], a: 0.5, drag: 0.1 }); if (Math.random() < 0.6) puff(q, [rnd(cell * 0.4), cell * 2.2, rnd(cell * 0.4)], { size: cell * 0.8, life: 0.6, c: [1, 0.55, 0.15], a: 0.9 }); }
+    }
+    for (; n < MAX; n++) U.shipD.value[n].x = 0;
+    // whoever stands on a deck goes where it goes
+    for (const o of tokObjs.values()) {
+      const r = o.userData.ride, m = r && ships.get(r.ship);
+      if (!m) { if (r === null) { o.position.y = height(o.position.x, o.position.z); o.quaternion.set(0, 0, 0, 1); } continue; }
+      if (r.y == null) { r.y = deckY(m.o, r.x, r.z, r.size * 0.35); }
+      v3.set(r.x, r.y ?? 1.4 * cell, r.z).applyEuler(m.o.rotation).add(m.o.position);
+      if (r.jump) { const k = clamp((now - r.jump.at) / 1.1, 0, 1); if (k < 1) { v4.copy(r.jump.from); v3.lerpVectors(v4, v3, smooth(k)); v3.y += Math.sin(k * Math.PI) * cell * 3.4; } else r.jump = null; }
+      o.position.copy(v3); (o.userData.shown ??= new T.Vector3()).copy(v3); o.quaternion.copy(m.o.quaternion); if (o.userData.fall) { o.userData.fall = Math.min(1, o.userData.fall + dt * 2); o.rotateX(-o.userData.fall * 1.45); }
+    }
+    hooked(); shots(dt); particles(dt); view(dt);
+    if (rain.visible) { const c = controls.target; for (let i = 0; i < RAIN; i++) { const d = drops[i]; d[1] -= dt * 1.7; if (d[1] < 0) d[1] += 1; const x = c.x + d[0] * 70, y = d[1] * 34, z = c.z + d[2] * 70; rainA.set([x, y, z, x + 0.28, y + 1.15, z + 0.1], i * 6); } rainG.attributes.position.needsUpdate = true;
+      if (!calm && (nextFlash -= dt) < 0) { nextFlash = 9 + Math.random() * 14; U.flash.value = 1; } }
+    U.flash.value *= Math.exp(-dt * 5);
+  }
+  function particles(dt) {
+    for (let i = 0; i < N; i++) {
+      const p = parts[i]; if (!p || p.age >= p.life) { pc[i * 4 + 3] = 0; ps[i] = 0; continue; }
+      p.age += dt; const d = Math.exp(-p.drag * dt); p.vx *= d; p.vz *= d; p.vy = p.vy * d - p.g * dt; p.x += p.vx * dt; p.y += p.vy * dt; p.z += p.vz * dt; p.size += p.grow * dt;
+      pp[i * 3] = p.x; pp[i * 3 + 1] = p.y; pp[i * 3 + 2] = p.z; pc.set([...p.c, p.a * (1 - p.age / p.life)], i * 4); ps[i] = p.size;
+    }
+    points.material.uniforms.px.value = cv.height / (2 * Math.tan(camera.fov * Math.PI / 360)); for (const a of ['position', 'tint', 'size']) pg.attributes[a].needsUpdate = true;
+  }
+
+  // ---- things in flight
+  const flying = [];
+  const bolt = new T.CylinderGeometry(0.06, 0.09, 1.5, 6), ball = new T.SphereGeometry(0.3, 10, 8), dark = new T.MeshStandardMaterial({ color: 0x2a2522, roughness: 0.7 });
+  function throwIt(a, b, kind, done, time) {
+    const o = new T.Mesh(kind === 'cannon' ? ball : bolt, dark); o.scale.setScalar(cell * (kind === 'arrow' ? 0.45 : 1.25)); G.add(o);
+    const d = a.distanceTo(b); flying.push({ o, a, b, h: Math.max(cell, d * (kind === 'cannon' ? 0.13 : 0.09)), at: 0, dur: time || clamp(d / (cell * 42), 0.35, 1.8), done, tail: kind === 'cannon' });
+  }
+  function shots(dt) {
+    for (let i = flying.length - 1; i >= 0; i--) {
+      const f = flying[i]; f.at += dt; const k = Math.min(1, f.at / f.dur), y = q => mix(f.a.y, f.b.y, q) + Math.sin(q * Math.PI) * f.h; f.o.position.set(mix(f.a.x, f.b.x, k), y(k), mix(f.a.z, f.b.z, k));
+      v3.set(f.b.x - f.a.x, (y(Math.min(1, k + 0.02)) - y(k)) / 0.02, f.b.z - f.a.z).normalize(); f.o.quaternion.setFromUnitVectors(v4.set(0, 1, 0), v3);
+      if (f.tail) puff(f.o.position, [0, 0, 0], { size: cell * 0.7, grow: cell * 0.5, life: 0.7, c: [0.8, 0.8, 0.8], a: 0.3 });
+      if (k >= 1) { G.remove(f.o); flying.splice(i, 1); f.done?.(); }
+    }
+  }
+
+  // ---- what the battle tells: plays one effect, resolves when the next may follow
+  const wait = s => new Promise(r => setTimeout(r, s * 1000));
+  const spotOf = id => { const o = tokObjs.get(id); return o ? o.position.clone().setY(o.position.y + cell * 0.9) : null; };
+  const hitShip = (m, k = 1) => { m.shockV += (Math.random() < 0.5 ? -1 : 1) * 0.55 * k; };
+  async function play(f) {
+    const a = ships.get(f.a), b = ships.get(f.b), s = ships.get(f.s);
+    if (f.f === 'shot' && a && b) {
+      focus(a, b); await wait(film ? 0.7 : 0.1); const from = rail(a, b, a.L * 0.2, 0.7), to = rail(b, a, rnd(b.L * 0.45), -0.35);
+      if (!f.hit) { const over = Math.random() < 0.5; v3.set(to.x - from.x, 0, to.z - from.z).normalize(); const c = over ? b.B * 2 + cell * 4 : -cell * 3.5; to.x += v3.x * c; to.z += v3.z * c; to.y = 0; }
+      smoke(from, f.k === 'cannon' ? 20 : 5); if (f.k === 'cannon') burst(8, from, 1.5, 1, { size: 1.6, life: 0.25, c: [1, 0.8, 0.4], a: 1 }); hitShip(a, f.k === 'cannon' ? 0.35 : 0.12);
+      return new Promise(r => throwIt(from, to, f.k, () => { if (f.hit) { splinters(to); if (f.hit === 1) { hitShip(b, 1); shake = 0.5; } else splash(to.clone().setY(0), 14); } else splash(to); wait(0.8).then(r); }));
+    }
+    if (f.f === 'arrow') { const p = spotOf(f.a), q = spotOf(f.b); if (p && q) return new Promise(r => { if (!f.hit) { q.x += rnd(cell * 1.6); q.y += cell; } throwIt(p, q, 'arrow', () => { if (f.hit) burst(6, q, 2, 2, { size: 0.35, life: 0.5, c: [0.75, 0.15, 0.1], a: 0.9, g: 8 }); wait(0.35).then(r); }); }); }
+    if (f.f === 'melee') { const p = spotOf(f.a), q = spotOf(f.b); if (p && q) { const mid = p.lerp(q, 0.65); burst(12, mid, 5, 3, { size: 0.22, life: 0.4, c: [1, 0.9, 0.55], a: 1, g: 9 }); if (f.hit) burst(8, q, 2, 2, { size: 0.38, life: 0.6, c: [0.72, 0.12, 0.08], a: 0.9, g: 9 }); } return wait(0.55); }
+    if (f.f === 'mend' && s) { for (let i = 0; i < 4; i++) { burst(6, rail(s, { x: s.x + rnd(9), z: s.z + rnd(9) }, rnd(s.L * 0.5), -0.3), 1.5, 2.5, { size: 0.3, life: 0.7, c: [1, 0.86, 0.45], a: 1, g: 6 }); await wait(0.16); } return; }
+    if (f.f === 'brace' && s) { for (let i = -4; i <= 4; i++) for (const sd of [-1, 1]) burst(1, rail(s, { x: s.x + Math.cos(s.r) * sd * 9, z: s.z - Math.sin(s.r) * sd * 9 }, i / 4 * s.L * 0.8, 0.2), 0.3, 1.6, { size: 0.9, life: 1.1, c: [0.55, 0.85, 1], a: 0.8 }); return wait(0.6); }
+    if (f.f === 'hook' && s && b) { focus(s, b); for (const al of [-0.45, 0, 0.45]) throwIt(rail(s, b, al * s.L), rail(b, s, al * s.L), 'arrow', null, 0.5); return wait(0.7); }
+    if (f.f === 'lurch' && s) { s.shockV += 0.34; splash(rail(s, b || { x: s.x + 5, z: s.z }, s.L * 0.6, -2).setY(0), 12); return wait(0.4); }
+    if (f.f === 'flood' && s) { hitShip(s, 0.6); for (const al of [-0.4, 0.1, 0.5]) splash(rail(s, { x: s.x + rnd(9), z: s.z + rnd(9) }, al * s.L, -2).setY(0), 12); return wait(0.9); }
+    if (f.f === 'sink' && s) { focus(s, s); for (let i = 0; i < 7; i++) { splash(new T.Vector3(s.x + rnd(s.L * 0.7), 0, s.z + rnd(s.B * 1.4)), 20); await wait(0.5); } return; }
+    if (f.f === 'fall') { const o = tokObjs.get(f.k); if (o) o.userData.fall = 0.01; return wait(0.5); }
+    if (f.f === 'sail' && s) { await wait(0.1); return wait(Math.min(2.6, s.dur * 0.7)); }
+    if (f.f === 'cross') return wait(1.1);
+  }
+  let chain = Promise.resolve();
+  const queue = list => { for (const f of list) chain = chain.then(() => dead ? null : Promise.race([play(f), wait(6)])).catch(e => console.warn(e)); return chain; };
+
+  // ---- the camera: it glides to the action unless this person is steering it
+  let glide = null, touched = -99, shake = 0, film = localStorage.getItem('7ds-sea-film') !== '0' && !calm, dead = false, shaken = new T.Vector3();
+  controls.addEventListener('start', () => { touched = now; glide = null; });
+  function lookAt(target, from, dur = 1.6) { glide = { p0: camera.position.clone(), t0: controls.target.clone(), p1: from, t1: target, at: 0, dur }; }
+  function view(dt) {
+    aside(dt); camera.position.sub(shaken); shaken.set(0, 0, 0);
+    if (shake > 0.01 && !calm) { shake *= Math.exp(-dt * 6); shaken.set(rnd(shake * 0.35), rnd(shake * 0.35), rnd(shake * 0.35)); camera.position.add(shaken); }
+    if (!glide) return; glide.at += dt; const k = smooth(clamp(glide.at / glide.dur, 0, 1));
+    camera.position.lerpVectors(glide.p0, glide.p1, k); controls.target.lerpVectors(glide.t0, glide.t1, k); if (glide.at >= glide.dur) glide = null; controls.update();
+  }
+  // Lists and the battle card lie over parts of the picture: its middle moves to where there is room.
+  let slide = { x: 0, y: 0 }, room = { x: 0, y: 0, wide: 1.5, high: 1 }, measured = -9, framed = null;
+  function measureRoom() { const w = cv.clientWidth || 1, h = cv.clientHeight || 1, c = ctx.covered?.() || {}, l = c.l || 0, r = c.r || 0, b = c.b || 0; measured = now; room = { x: (r - l) / 2, y: b / 2, wide: Math.max(200, w - l - r) / h, high: Math.max(160, h - b) / h }; }
+  function aside(dt) {
+    if (now - measured > 0.4) { measureRoom(); if (framed && film && !glide && now - touched > 6 && (Math.abs(framed.y - room.y) > 45 || Math.abs(framed.x - room.x) > 60)) whole(1.2); } const w = cv.clientWidth, h = cv.clientHeight, k = 1 - Math.exp(-dt * 4); if (!w || !h) return;
+    slide.x += (room.x - slide.x) * k; slide.y += (room.y - slide.y) * k; camera.setViewOffset(w, h, Math.round(slide.x), Math.round(slide.y), w, h);
+  }
+  // Both ships in the picture, seen over the shoulder of whichever side the camera is on now.
+  function frame(a, b, dur, tight = 1) {
+    const x = (a.x + b.x) / 2, z = (a.z + b.z) / 2, apart = Math.hypot(a.x - b.x, a.z - b.z) + a.L + b.L, view = (measureRoom(), framed = room, 2 * Math.tan(camera.fov * Math.PI / 360)), d = clamp(Math.max(apart * 1.1 / room.wide, apart * 0.88 / room.high) / view * tight, a.L * 2.4, 150);
+    // stand behind the players' ship, a little astern, looking across her at the other one
+    let ax = a.x - b.x, az = a.z - b.z; const l = Math.hypot(ax, az); if (l < 0.1) { ax = Math.cos(a.r); az = -Math.sin(a.r); } else { ax /= l; az /= l; }
+    ax = ax * 0.75 - Math.sin(a.r) * 0.6; az = az * 0.75 - Math.cos(a.r) * 0.6; const m = Math.hypot(ax, az) || 1;
+    lookAt(new T.Vector3(x, a.L * 0.28, z), new T.Vector3(x + ax / m * d * 0.92, Math.max(d * 0.36, a.L * 0.9), z + az / m * d * 0.92), dur);
+  }
+  const pair = () => { const st = ctx.sea(), h = ships.get(st?.home) || [...ships.values()][0]; if (!h) return null; const f = [...ships].filter(([id, m]) => m !== h && !m.sunk && !st.ships[id]?.gone).map(([, m]) => m).sort((a, b) => Math.hypot(a.to.x - h.to.x, a.to.z - h.to.z) - Math.hypot(b.to.x - h.to.x, b.to.z - h.to.z))[0]; const at = m => ({ ...m, x: m.to.x, z: m.to.z, r: m.to.r }); return [at(h), at(f || h)]; };
+  function focus(a, b) { if (!film || now - touched < 6) return; const p = pair(); if (p) frame(p[0], a === b ? a : p[1], 1.4, a === b ? 1.3 : 0.9); }
+  function whole(dur = 1.4) { const p = pair(); if (p) frame(p[0], p[1], dur); else lookAt(new T.Vector3(), new T.Vector3(-14 * cell * 2, 12 * cell, 22 * cell), dur); }
+  function deck() { const p = pair(); if (!p) return; const h = p[0], s = Math.sin(h.r), c = Math.cos(h.r); lookAt(new T.Vector3(h.x + s * h.L * 0.1, deckOf(h) , h.z + c * h.L * 0.1), new T.Vector3(h.x - s * h.L * 1.15 + c * h.L * 0.75, h.L * 1.25, h.z - c * h.L * 1.15 - s * h.L * 0.75), 1.4); }
+
+  return {
+    step, placed, queue, whole, deck, height, filming: () => film, film(v) { film = v; localStorage.setItem('7ds-sea-film', v ? '1' : '0'); },
+    ready: () => ships.size > 0, shipAt: id => { const m = ships.get(id); return m && { x: m.x, z: m.z, r: m.r, moving: !!m.from }; }, // (also used by the browser tests)
+    rides: id => tokObjs.get(id)?.userData.ride?.ship || null, busy: () => flying.length > 0,
+    close() { dead = true; scene.remove(G); scene.fog = null; G.traverse(o => { o.geometry?.dispose?.(); o.material?.dispose?.(); }); },
+  };
+}
