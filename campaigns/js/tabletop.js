@@ -3,10 +3,11 @@
 // players see it live, move their own token, ping spots and get handouts the DM shows to everyone.
 // The server decides what each player can see (vtt_* tables and policies).
 import { filmDialog, filmIn, filmOn, filmOff } from './intro.js';
-import { sb, S, $, $$, esc, q, toast, fail, act, dialog, closeDialog, on, route, isGM, keptFile, uploadFile, hydrateFiles, fmt, confirmBox } from './core.js';
+import { sb, S, $, $$, esc, q, toast, fail, act, dialog, closeDialog, on, route, isGM, keptFile, siteFile, uploadFile, hydrateFiles, fmt, confirmBox } from './core.js';
 import { toolsPanel } from './tools.js';
 import { setChrome } from './main.js';
 import { bookSort } from './booksort.js';
+import { landPath } from './land3d.js';
 import { turnBar } from './turnbar.js';
 import { fightTable, tokenLabel } from './fight.js';
 import { diceBox } from './dicebox.js';
@@ -730,7 +731,7 @@ async function saveMove(t) {
 function ctx3d() {
   return {
     board: () => st.board,
-    mapUrl: () => st.mapUrl, printedGrid: () => printedGrid(st.board),
+    mapUrl: () => st.mapUrl, landUrl: () => { const p = landPath(st.board?.map_path); return p && siteFile(p); }, printedGrid: () => printedGrid(st.board),
     crop: () => viewCrop(),
     fogCanvas: () => st.board?.fog ? $('#vfog', st.m) : null,
     dmView,
