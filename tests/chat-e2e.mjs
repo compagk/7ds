@@ -110,6 +110,35 @@ await step('the message box keeps one size', async () => {
   await inside(); await g.setViewportSize({ width: 1360, height: 640 }); await inside(); await g.setViewportSize({ width: 1360, height: 860 });
   await g.screenshot({ path: `${SHOTS}/chat-emoji.png` });
 });
+await step('the DM gives a player a nickname, and only the DM sees it', async () => {
+  const char = 'c' + run; ok(await mara.sb.from('characters').insert({ id: char, owner: mara.id, name: 'Captain Brine', data: { name: 'Captain Brine', level: 3, people: 'Human' } }));
+  ok(await mara.sb.rpc('select_character', { p_campaign: cid, p_char: char }));
+  const chan = ok(await gm.sb.from('channels').select('id,key').eq('campaign_id', cid)).find(c => c.key !== 'dice' && c.key !== 'announcements').id;
+  ok(await mara.sb.from('messages').insert({ campaign_id: cid, channel_id: chan, body: 'Ahoy from Mara' }));
+  await g.goto('about:blank'); await at(g, 'chat/' + chan);
+  const name = g.locator(`.msg .who-n[data-nick="${mara.id}"]`).last(); await name.getByText('Captain Brine').waitFor(); assert.match(await name.textContent(), /Mara/);
+  await name.click(); await g.waitForSelector('#nkf'); assert.equal(await g.evaluate(() => document.activeElement.name), mara.id);
+  await g.keyboard.type('Kim <3'); await g.screenshot({ path: `${SHOTS}/nick-dialog.png` }); await g.click('#nkf button.primary');
+  await name.locator('.nick', { hasText: 'Kim <3' }).waitFor(); await g.screenshot({ path: `${SHOTS}/nick-channel.png` });
+  await at(g, 'messages/' + dm); await g.locator('.pane .head h3 .nick', { hasText: 'Kim <3' }).waitFor(); await g.locator('#dmlinks .nick', { hasText: 'Kim <3' }).first().waitFor();
+  await g.screenshot({ path: `${SHOTS}/nick-messages.png` });
+  await at(g, 'home'); await win(g, dm).locator('.cwin-name .nick', { hasText: 'Kim <3' }).waitFor();
+  if (!await g.locator('.cdock-tools').isVisible()) await g.click('#cdockbtn');
+  await g.locator('.cdock-item .nick', { hasText: 'Kim <3' }).first().waitFor();
+  ok(await mara.sb.from('messages').insert({ campaign_id: cid, channel_id: chan, body: 'Land ho' }));
+  await g.locator('.cpop .nick', { hasText: 'Kim <3' }).waitFor(); await g.screenshot({ path: `${SHOTS}/nick-dock.png` });
+  // the players' chats and the database keep it from them
+  await at(m, 'chat/' + chan); await m.getByText('Land ho').first().waitFor(); assert.equal(await m.getByText('Kim').count(), 0); assert.equal(await m.locator('.who-n,#nicks').count(), 0);
+  assert.equal(ok(await mara.sb.from('gm_notes').select('id').eq('campaign_id', cid)).length, 0);
+  // changed from the Chats list, seen at once; then cleared
+  await g.click('[data-dock=nicks]'); await g.fill(`#nkf input[name="${mara.id}"]`, 'Kimmy'); await g.fill(`#nkf input[name="${tobin.id}"]`, 'Toby'); await g.click('#nkf button.primary');
+  await win(g, dm).locator('.cwin-name .nick', { hasText: /Kimmy, Toby|Toby, Kimmy/ }).waitFor();
+  await g.reload(); await win(g, dm).locator('.cwin-name .nick', { hasText: 'Kimmy' }).waitFor();
+  if (!await g.locator('.cdock-tools').isVisible()) await g.click('#cdockbtn');
+  await g.click('[data-dock=nicks]'); for (const u of [mara, tobin]) await g.fill(`#nkf input[name="${u.id}"]`, ''); await g.click('#nkf button.primary');
+  await win(g, dm).locator('.cwin-name .nick').waitFor({ state: 'detached' });
+  assert.equal(ok(await gm.sb.from('gm_notes').select('id').eq('campaign_id', cid)).length, 1);
+});
 await browser.close();
 assert.deepEqual(errors, []);
 console.log('All good');

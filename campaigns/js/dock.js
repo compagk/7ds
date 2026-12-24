@@ -5,7 +5,8 @@
 // up for a few seconds; clicking one opens its window.
 // Everything is read through the same queries and live feed as the chat pages, so it shows
 // exactly what this person may read (private messages only to their members, GM-only rolls to the GM).
-import { sb, S, $, $$, esc, nameOf, fail, toast } from './core.js';
+import { sb, S, $, $$, esc, nameOf, isGM, fail, toast } from './core.js';
+import { nick, chatName, nickDialog, onNicks } from './nicks.js';
 
 const st = { page: '', wins: [], list: false, threads: [], drafts: {} };
 const phone = () => matchMedia('(max-width: 600px)').matches;
@@ -16,6 +17,10 @@ const wkey = w => w.kind + ':' + w.id;
 const save = () => localStorage.setItem(key(), JSON.stringify({ wins: st.wins, list: st.list }));
 const maxWins = () => phone() ? 3 : Math.max(1, Math.min(3, Math.floor((innerWidth - 300) / 370)));
 const title = w => w.kind === 'ch' ? '# ' + (S.channels.find(c => c.id === w.id)?.name || 'channel') : '✉️ ' + (st.threads.find(t => t.id === w.id)?.label || 'Private');
+const sub = t => t?.sub ? `<small class="nick">${esc(t.sub)}</small>` : '';
+// Who wrote a message, for pop-ups and alerts (the DM sees character names and their own nicknames).
+const by = m => { const p = S.party.find(x => x.user_id === m.author); return m.as_name || (p ? chatName(p) : nameOf(m.author)); };
+const byLine = m => by(m) + (nick(m.author) ? ` (${nick(m.author)})` : '');
 const badge = n => `<span class="cdock-n" ${n ? '' : 'hidden'}>${n > 99 ? '99+' : n || ''}</span>`;
 
 export function removeDock() { $('#cdock')?.remove(); $('#cpops')?.remove(); }
@@ -34,6 +39,7 @@ export async function mountDock(page) {
     document.body.append(el);
     try { const s = JSON.parse(localStorage.getItem(key())) || {}; st.wins = (s.wins || []).filter(w => w && (w.kind === 'ch' || w.kind === 'dm') && w.id); st.list = !!s.list; } catch { st.wins = []; st.list = false; }
     el.addEventListener('click', onClick);
+    onNicks(el, async () => { try { st.threads = await (await import('./chat.js')).dmThreads(); } catch { return; } render(); });
   }
   el.hidden = page === 'chat' || page === 'messages';
   st.wins = st.wins.filter(w => w.kind === 'dm' || S.channels.some(c => c.id === w.id));
@@ -52,6 +58,7 @@ function onClick(e) {
   else if (act === 'open') openWin(kind, id);
   else if (act === 'del') { const t = st.threads.find(x => x.id === id); import('./chat.js').then(c => c.deleteDm(id, t?.label)).then(ok => { if (ok) dropDm(id); }).catch(fail); }
   else if (act === 'people') import('./chat.js').then(c => c.dmPeople(id, renameDms)).catch(fail);
+  else if (act === 'nicks') nickDialog().catch(fail);
   else if (act === 'new') import('./chat.js').then(c => c.newDm(async t => { st.threads = await c.dmThreads(); openWin('dm', t); })).catch(fail);
   else if (act === 'min') { const w = st.wins.find(x => wkey(x) === kind + ':' + id); if (w) { w.min = !w.min; if (!w.min && phone()) fold(w); save(); render(); } }
   else if (act === 'close') { st.wins = st.wins.filter(x => wkey(x) !== kind + ':' + id); save(); render(); }
@@ -105,7 +112,7 @@ function render(fresh = false) {
     s.querySelector('.cwin-t').setAttribute('aria-expanded', open);
     s.setAttribute('aria-label', w.list ? 'Chats' : title(w));
     if (w.list) { if (open) drawList(s.querySelector('.cwin-body')); continue; }
-    s.querySelector('.cwin-name').textContent = title(w);
+    s.querySelector('.cwin-name').innerHTML = esc(title(w)) + (w.kind === 'dm' ? sub(st.threads.find(t => t.id === w.id)) : '');
     const pb = s.querySelector('.cwin-people');
     if (pb) { const mine = st.threads.find(t => t.id === w.id)?.created_by === S.user.id; pb.textContent = mine ? '+ 👥' : '👥'; pb.title = mine ? 'Add people to this chat' : 'People in this chat'; pb.setAttribute('aria-label', pb.title); }
     if (open && (fresh || !drawn)) { s.dataset.drawn = '1'; drawPane(w, s.querySelector('.cwin-body')); }
@@ -126,7 +133,7 @@ const listOrder = () => [...unreadFirst(S.channels, S.unread.channels), ...unrea
 function drawList(body) {
   const item = (kind, x, label) => `<button type="button" class="cdock-item" data-dock="open:${kind}:${x.id}"><span>${label}</span>${badge((kind === 'ch' ? S.unread.channels : S.unread.dms)?.[x.id])}</button>`;
   const ch = unreadFirst(S.channels, S.unread.channels).map(c => item('ch', c, '# ' + esc(c.name))).join('');
-  const dm = unreadFirst(st.threads, S.unread.dms).map(t => `<div class="cdock-dm">${item('dm', t, esc(t.label))}${S.dmDelete ? `<button type="button" class="cdock-del" data-dock="del:dm:${t.id}" title="Delete this conversation for me" aria-label="Delete ${esc(t.label)} for me">🗑</button>` : ''}</div>`).join('');
+  const dm = unreadFirst(st.threads, S.unread.dms).map(t => `<div class="cdock-dm">${item('dm', t, esc(t.label) + sub(t))}${S.dmDelete ? `<button type="button" class="cdock-del" data-dock="del:dm:${t.id}" title="Delete this conversation for me" aria-label="Delete ${esc(t.label)} for me">🗑</button>` : ''}</div>`).join('');
   const chNew = Object.values(S.unread.channels || {}).reduce((a, b) => a + b, 0);
   body.dataset.order = listOrder();
   body.innerHTML = `<div class="cdock-tools"><button type="button" class="small ghost" id="cdockset" aria-expanded="${st.setOpen ? 'true' : 'false'}" aria-controls="cdocksetbox" title="Chat settings">⚙️ Settings</button></div>
@@ -137,7 +144,7 @@ function drawList(body) {
       ${alertsHelp()}
     </div>
     <details class="cdock-chans" ${localStorage.getItem(CH_OPEN) === '0' ? '' : 'open'}><summary><h4>Channels</h4>${badge(chNew)}</summary>${ch}</details>
-    <h4>Private</h4>${dm || '<p class="note">No private conversations yet.</p>'}<button type="button" class="small primary" data-dock="new">✉️ New private message</button>`;
+    <h4>Private</h4>${dm || '<p class="note">No private conversations yet.</p>'}<button type="button" class="small primary" data-dock="new">✉️ New private message</button>${isGM() ? '<button type="button" class="small ghost" data-dock="nicks" title="Give players nicknames only you see">🏷 Nicknames</button>' : ''}`;
   $('.cdock-chans', body).addEventListener('toggle', e => localStorage.setItem(CH_OPEN, e.target.open ? '1' : '0'));
   const setBox = $('#cdocksetbox', body), setBtn = $('#cdockset', body);
   const showSet = on => { st.setOpen = on; setBox.hidden = !on; setBtn.setAttribute('aria-expanded', on ? 'true' : 'false'); if (on) setBox.querySelector('input')?.focus(); };
@@ -185,7 +192,7 @@ export function popMessage(m, { dm = false } = {}) {
   if (!box) { box = Object.assign(document.createElement('div'), { id: 'cpops', className: 'cpops' }); document.body.append(box); }
   const ch = !dm && S.channels.find(c => c.id === m.channel_id);
   const p = Object.assign(document.createElement('button'), { type: 'button', className: 'cpop' });
-  p.innerHTML = `<b>${dm ? '✉️ ' : ''}${esc(m.as_name || nameOf(m.author))}</b>${ch ? ` <span class="note">in #${esc(ch.name)}</span>` : dm ? ' <span class="note">private</span>' : ''}<span class="cpop-t">${esc(String(m.body || (m.attachment_path ? '📎 Attachment' : '')).slice(0, 140))}</span>`;
+  p.innerHTML = `<b>${dm ? '✉️ ' : ''}${esc(by(m))}</b>${nick(m.author) ? ` <small class="nick">${esc(nick(m.author))}</small>` : ''}${ch ? ` <span class="note">in #${esc(ch.name)}</span>` : dm ? ' <span class="note">private</span>' : ''}<span class="cpop-t">${esc(String(m.body || (m.attachment_path ? '📎 Attachment' : '')).slice(0, 140))}</span>`;
   p.onclick = () => { p.remove(); openDock(dm ? { thread: m.thread_id } : { channel: m.channel_id }); };
   box.append(p); while (box.children.length > 3) box.firstChild.remove();
   setTimeout(() => p.remove(), 7000);
@@ -273,7 +280,7 @@ async function desktopAlert(m, dm) {
   if (!alertsOn() || (document.visibilityState === 'visible' && document.hasFocus())) return;
   if (pushOn()) return; // (the push alert for this message is on its way and shows the same thing)
   const ch = !dm && S.channels.find(c => c.id === m.channel_id);
-  const who = m.as_name || nameOf(m.author), mention = !dm && (m.mentions || []).includes(S.user.id);
+  const who = byLine(m), mention = !dm && (m.mentions || []).includes(S.user.id);
   const title = dm ? `✉️ ${who} (private)` : mention ? `${who} mentioned you in #${ch?.name || 'chat'}` : `${who} in #${ch?.name || 'chat'}`;
   const id = dm ? m.thread_id : m.channel_id;
   const opts = { body: `${S.camp?.name ? S.camp.name + ': ' : ''}${String(m.body || '').slice(0, 160)}`, icon: new URL('../assets/art/compass.jpg', location.href).href,
@@ -308,7 +315,7 @@ function attention(m, dm) {
   blink.n++;
   if (blink.timer) return;
   blink.title = document.title; blink.icon = iconLink()?.href || '';
-  const dot = dotIcon(), who = m.as_name || nameOf(m.author);
+  const dot = dotIcon(), who = byLine(m);
   let on = false;
   blink.timer = setInterval(() => {
     on = !on;

@@ -5,6 +5,7 @@ import { hookSound, leaveSound } from './sound.js';
 import { soundButton } from './soundboard.js';
 import { mountDock, removeDock, dockBadge, popMessage, showing } from './dock.js';
 import * as dock from './dock.js';
+import { loadNicks, hookNicks } from './nicks.js';
 import { entryRoute, memberRoute, activityRoute, loadNodes, nodeFor } from './ways.js';
 import { reportDialog } from './bugs.js';
 import { openScreen, openAssistant, GM_ASSISTANT, hasAssistant } from './screenwin.js';
@@ -42,7 +43,7 @@ export async function load(cid, force) {
   if (!camp || !me) throw new Error('This campaign does not exist, or you are not a member of it.');
   if (me.status !== 'active') throw new Error('The Dungeon Master has not approved you yet.');
   S.camp = camp; S.me = me;
-  await Promise.all([loadParty(), loadChannels(), loadUnread(), loadAdmin()]);
+  await Promise.all([loadParty(), loadChannels(), loadUnread(), loadAdmin(), loadNicks().catch(e => console.warn('nicknames', e))]);
   if (!S.camps.length) S.camps = await q(sb.rpc('my_campaigns')).catch(() => []);
   loadedFor = cid;
   clearHandlers();
@@ -81,7 +82,7 @@ let unreadAt = 0;
 async function recount() {
   if (document.visibilityState !== 'visible' || !S.camp || Date.now() - unreadAt < 3000) return;
   unreadAt = Date.now(); const cid = S.camp.id;
-  await loadUnread(); if (S.camp?.id === cid && $('#nav')) refreshNav();
+  loadNicks().catch(() => {}); await loadUnread(); if (S.camp?.id === cid && $('#nav')) refreshNav();
 }
 document.addEventListener('visibilitychange', recount);
 addEventListener('focus', recount);
@@ -116,7 +117,7 @@ export async function open(cid, parts, view) {
   const page = parts[0] || 'home';
   if (S.camp?.id !== cid) leaveSound(); // (while it is still known who we were there)
   await load(cid);
-  clearHandlers(); hookGlobal(); hookSound(); soundButton();
+  clearHandlers(); hookGlobal(); hookNicks(); hookSound(); soundButton();
   currentPage = page;
   fillSwitcher(cid);
   const screen = page === 'screen' && isGM();
