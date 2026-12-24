@@ -1,11 +1,13 @@
 # Where the sounds come from
 
-Everything here is dedicated to the public domain by its maker (CC0 1.0, or "Public Domain" on SoundBible), so it may be
-played, changed and sold with the game, and no credit is required. The makers are named anyway, with thanks. Files were cut,
+What says "Made for 7 Deadly Seas" was made for this game, the theme song from instrument recordings listed in
+`tools/sounds/theme/compose.py`. Everything else is dedicated to the public domain by its maker (CC0 1.0, or "Public
+Domain" on SoundBible), so it may be played, changed and sold with the game, and no credit is required. The makers are named anyway, with thanks. Files were cut,
 mixed, looped and leveled by `tools/sounds/build.py`. Pages were checked on 2026-12-23.
 
 ## Music
 
+- ⭐ The Dawning Sea (theme song): Made for 7 Deadly Seas
 - Determined pursuit: [Emma_MA](https://opengameart.org/content/determined-pursuit-epic-orchestra-loop)
 - The great battle: [Emma_MA](https://opengameart.org/content/qazijamjam-orchestral-battle-theme)
 - The ancient legend: [vitalezzz](https://opengameart.org/content/the-ancient-legend)
