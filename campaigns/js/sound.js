@@ -55,11 +55,14 @@ function engine() {
   return ctx;
 }
 function ramp(g, to, sec = FADE) { const p = g.gain, t = ctx.currentTime; if (p.cancelAndHoldAtTime) p.cancelAndHoldAtTime(t); else { const v = p.value; p.cancelScheduledValues(t); p.setValueAtTime(v, t); } p.linearRampToValueAtTime(to, t + sec); }
+// While the intro film (intro.js) plays with its sound, the board is silent on this device; it carries on after.
+let film = false;
+export function hush4film(on) { if (film === !!on) return; film = !!on; levels(); }
 // Ears hear loudness roughly by the square of the slider.
 function levels() {
   if (!ctx) return;
   const set = (g, v) => ramp(g, v * v, .12);
-  set(bus.out, snd.own.mute ? 0 : snd.own.vol); set(bus.music, snd.lv.music); set(bus.scenes, snd.lv.scenes); set(bus.fx, snd.lv.fx);
+  set(bus.out, snd.own.mute || film ? 0 : snd.own.vol); set(bus.music, snd.lv.music); set(bus.scenes, snd.lv.scenes); set(bus.fx, snd.lv.fx);
 }
 
 // Browsers only allow sound after a press on the page. Called from one, this wakes the player up; the
@@ -150,12 +153,12 @@ export async function prepare() {
 const TURN = 150e3;
 const ends = m => snd.next || once(m); // else a piece starts over
 let timer = 0, beat = 0;
-const once = m => m.mood === 'endings'; // a victory or a lament is played once, then it is quiet
+const once = m => m.once || m.mood === 'endings'; // the theme song, a victory or a lament is played once, then it is quiet
 const again = () => { if (song?.deck) song.deck.el.loop = !ends(musicOf(song.id)); };
 function finished() {
   if (!hold.on || !dm) return; // (players wait for what the DM's browser says)
   const m = musicOf(snd.mix.music); if (!m) return;
-  const list = LIST.music.filter(x => x.mood === m.mood), next = !once(m) && snd.next ? list[(list.indexOf(m) + 1) % list.length].id : '';
+  const list = LIST.music.filter(x => x.mood === m.mood && !x.once), next = !once(m) && snd.next ? list[(list.indexOf(m) + 1) % list.length].id : '';
   if (next || once(m)) { snd.mix.music = next; settle(); }
 }
 function tick() {

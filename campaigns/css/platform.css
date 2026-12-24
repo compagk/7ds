@@ -847,3 +847,14 @@ a.xref:hover{border-bottom-style:solid}
 .seadir.folded>:not(.sd-head):not(.sd-story){display:none}.seadir.folded .sd-story p:not(.new){display:none}.seadir.quiet,.vtt.gm .seadir.quiet{width:auto;max-width:620px;background:rgba(13,37,52,.72);border-color:transparent}.seadir.quiet .sd-story p:not(.new){display:none}
 .vtt.atsea .fcard{display:none}
 @media(max-width:900px){.seadir,.vtt.gm .seadir{left:6px;right:6px;width:auto;transform:none;bottom:6px;max-height:58%;padding:6px 9px 8px}.vtt.gm .seadir{bottom:58px}.sd-cards{grid-template-columns:repeat(2,1fr)}.vtt.gm .v3d-ui{max-width:none}.seadir button{min-height:44px}.sd-story{font-size:14px}.sd-story p.new{font-size:15px}.sd-story p:not(.new),.sd-no{display:none}.sd-turn>.row.end{justify-content:flex-start}}
+
+/* The intro film (intro.js) */
+#film{width:100vw;height:100vh;height:100dvh;max-width:none;max-height:none;margin:0;padding:0;border:0;background:#000;overflow:hidden}
+#film::backdrop{background:#000}
+#film video{width:100%;height:100%;object-fit:contain;display:block}
+#film .film-b{position:absolute;right:max(14px,env(safe-area-inset-right));top:max(14px,env(safe-area-inset-top));display:flex;gap:8px;transition:opacity .4s}
+#film .film-b button{min-height:44px;background:#0b1726cc;color:#f6ecd3;border-color:#e9c26a88}
+#film .film-b button.primary{background:#e9c26a;color:#1a1206}
+#film.still{cursor:none}#film.still .film-b:not(:focus-within){opacity:0}#film.still .film-b button.primary{opacity:1}
+#film.still .film-b:has(.primary){opacity:1}
+body.filming{overflow:hidden}
