@@ -42,6 +42,7 @@ cd tests && npm install
 SB_KEY=<local publishable key> npm test                       # permissions with 2 DMs and 3 players
 SB_KEY=... NODE_PATH=$(npm root -g) node e2e.mjs                # browser walkthrough
 SB_KEY=... NODE_PATH=$(npm root -g) node play-e2e.mjs           # a fight at the tabletop, files kept on the device
+SB_KEY=... NODE_PATH=$(npm root -g) node guided-e2e.mjs         # the guided run: steps, pause, detours, fights sized for the party
 SB_KEY=... NODE_PATH=$(npm root -g) node screen-e2e.mjs         # the GM screen in its own window
 SB_KEY=... NODE_PATH=$(npm root -g) node homebrew-e2e.mjs       # homebrew, from the DM's page to a player's sheet
 SB_KEY=... NODE_PATH=$(npm root -g) node invites-e2e.mjs        # inviting players to a session
