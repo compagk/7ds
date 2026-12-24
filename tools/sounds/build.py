@@ -109,6 +109,7 @@ JO = oga('chasing-the-leviathan-adventure-world-music-album', 'jomusic')
 
 # ------------------------------------------------------------------ music: id, name, mood, original, credit, loop
 MUSIC = [
+    ('dawning-sea', '⭐ The Dawning Sea (theme song)', 'epic', 'theme/dawning-sea.wav', MADE, 0),       # made by theme/compose.py
     ('determined-pursuit', 'Determined pursuit', 'epic', 'opengameart-music-73/determined-pursuit-epic-orchestra-loop/*.wav', oga('determined-pursuit-epic-orchestra-loop', 'Emma_MA'), 1),
     ('great-battle', 'The great battle', 'epic', 'opengameart-music-78/qazijamjam-orchestral-battle-theme/*.wav', oga('qazijamjam-orchestral-battle-theme', 'Emma_MA'), 0),
     ('ancient-legend', 'The ancient legend', 'epic', 'opengameart-music-42/the-ancient-legend/the_ancient_legend_2.mp3', oga('the-ancient-legend', 'vitalezzz'), 0),
@@ -155,6 +156,7 @@ MUSIC = [
     ('lament', "Lament for a warrior's soul", 'endings', 'opengameart-music-69/fantasy-lament-for-a-warriors-soul/*REUPLOAD.mp3', oga('fantasy-lament-for-a-warriors-soul', 'RandomMind'), 0),
     ('fallen-hero', 'A hero has fallen', 'endings', 'opengameart-music-17/gladiators-lament-epic-tragic-music/*.mp3', oga('gladiators-lament-epic-tragic-music', 'Sorth'), 0),
 ]
+ONCE = {'dawning-sea'}      # played once when chosen, and never as 'the next piece'
 MOODS = [('epic', 'Epic'), ('sea', 'At sea'), ('town', 'Taverns & towns'), ('explore', 'Exploring'), ('battle', 'Battle'), ('dark', 'Dark & mysterious'), ('endings', 'Endings')]
 
 # ------------------------------------------------------------------ parts used by the scenes and effects below
@@ -453,7 +455,7 @@ def main():
         if want(i):
             x = load(src)
             if not loop: x = fade(trim(x, -60), .01, .4)
-            x = level(x, -18); write('m-' + i, x, loop, 6); lens['m-' + i] = round(len(x) / SR, 4); print('music', i, lens['m-' + i], flush=True)
+            x = level(x, -18); write('m-' + i, x, loop, 4 if i in ONCE else 6); lens['m-' + i] = round(len(x) / SR, 4); print('music', i, lens['m-' + i], flush=True)
     for i, ic, n, f, cr, lu in SCENES:
         if want(i): x = level(f(), lu); write('a-' + i, x, True, 6); lens['a-' + i] = round(len(x) / SR, 4); print('scene', i, lens['a-' + i], flush=True)
     for i, ic, n, g, vs, cr in EFFECTS:
@@ -462,7 +464,7 @@ def main():
             print('effect', i, flush=True)
     data = {
         'moods': [list(m) for m in MOODS], 'groups': [list(g) for g in GROUPS],
-        'music': [dict(id=i, name=n, mood=m, by=cr[0], url=cr[1], **({'loop': 1} if loop else {})) for i, n, m, s, cr, loop in MUSIC],
+        'music': [dict(id=i, name=n, mood=m, by=cr[0], url=cr[1], **({'loop': 1} if loop else {}), **({'once': 1} if i in ONCE else {})) for i, n, m, s, cr, loop in MUSIC],
         'scenes': [dict(id=i, icon=ic, name=n, by=[list(c) for c in cr]) for i, ic, n, f, cr, lu in SCENES],
         'effects': [dict(id=i, icon=ic, name=n, group=g, n=len(vs), by=[list(c) for c in cr]) for i, ic, n, g, vs, cr in EFFECTS],
         'mixes': [dict(id=i, icon=ic, name=n, music=m, scenes=s) for i, ic, n, m, s in MIXES],
@@ -473,7 +475,7 @@ def main():
     with open(os.path.join(ROOT, 'campaigns/js/soundlist.js'), 'w') as f:
         f.write('// Made by tools/sounds/build.py: change it there. Files: ../sounds/m-<music>.mp3, a-<scene>.mp3, e-<effect>-<version>.mp3.\n// len = seconds; for loops the period (see build.py).\nexport default /*data*/' + body + '/*data*/;\n')
     with open(os.path.join(OUT, 'CREDITS.md'), 'w') as f:
-        f.write('# Where the sounds come from\n\nEverything here is dedicated to the public domain by its maker (CC0 1.0, or "Public Domain" on SoundBible), so it may be\nplayed, changed and sold with the game, and no credit is required. The makers are named anyway, with thanks. Files were cut,\nmixed, looped and leveled by `tools/sounds/build.py`. Pages were checked on 2026-12-23.\n')
+        f.write('# Where the sounds come from\n\nWhat says "Made for 7 Deadly Seas" was made for this game, the theme song from instrument recordings listed in\n`tools/sounds/theme/compose.py`. Everything else is dedicated to the public domain by its maker (CC0 1.0, or "Public\nDomain" on SoundBible), so it may be played, changed and sold with the game, and no credit is required. The makers are named anyway, with thanks. Files were cut,\nmixed, looped and leveled by `tools/sounds/build.py`. Pages were checked on 2026-12-23.\n')
         for head, rows in (('Music', [(m['name'], [[m['by'], m['url']]]) for m in data['music']]), ('Scene sounds', [(s['name'], s['by']) for s in data['scenes']]), ('Effects', [(e['name'], e['by']) for e in data['effects']])):
             f.write(f'\n## {head}\n\n' + ''.join(f'- {n}: ' + ', '.join(f'[{w}]({u})' if u else w for w, u in by) + '\n' for n, by in rows))
 if __name__ == '__main__': main()
