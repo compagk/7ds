@@ -113,8 +113,11 @@ export const route = (...p) => '#/c/' + S.camp.id + '/' + p.filter(x => x != nul
 // Public art bucket URL and signed URLs for private files.
 export const artUrl = path => path?.startsWith('http') ? path : `${SB_URL}/storage/v1/object/public/art/${path}`;
 const signed = new Map();
+// 'site:<file>' is a picture that comes with the site itself, such as a painted ground.
+export const siteFile = path => /^site:[\w-]+\/[\w-]+\.(jpg|png)$/.test(path || '') ? new URL('../' + path.slice(5), import.meta.url).href : '';
 export async function fileUrl(path) {
   if (!path) return '';
+  if (path.startsWith('site:')) return siteFile(path);
   // 'giphy:<id>' is a GIF from GIPHY search, shown straight from GIPHY.
   if (path.startsWith('giphy:')) return /^giphy:[A-Za-z0-9]{1,64}$/.test(path) ? `https://media.giphy.com/media/${path.slice(6)}/giphy.gif` : '';
   const hit = signed.get(path);
@@ -164,7 +167,7 @@ export async function dropKeptFiles() {
 }
 // Fetches the links for many files at once, so a page full of pictures doesn't ask for them one by one.
 async function signMany(paths) {
-  const need = [...new Set(paths)].filter(p => p && !p.startsWith('giphy:') && !(signed.get(p)?.exp > Date.now()));
+  const need = [...new Set(paths)].filter(p => p && !/^(giphy|site):/.test(p) && !(signed.get(p)?.exp > Date.now()));
   await Promise.all(['library', 'files'].map(async bucket => {
     const lib = bucket === 'library', mine = need.filter(p => p.startsWith('lib:') === lib);
     if (mine.length < 2) return;
