@@ -18,15 +18,21 @@ export async function storyFights() {
   return out;
 }
 
-// → { html, wire(el, launch) }. launch is what the guide's own fight buttons use.
+// What starting one takes, in the order the launchers want it: name, options, and what to do once it is made.
+export const fightArgs = x => [x.e.name, { pcs: true, foes: foesFor(x.e), node: x.node, notes: x.e.text || '', rewards: x.e.rewards || {} }, () => setProgress({ id: x.node }, p => ['open', undefined].includes(p.status) ? { status: 'in_progress' } : {})];
+
+// → { html, wire(el, launch, run) }. launch is what the guide's own fight buttons use; run opens a fight on
+// the board made for it (content.encounters[].board.id), for the fights that have one.
 export function fightList(list, { open = false } = {}) {
   const levels = partyLevels();
   const li = (x, i) => { const f = foesFor(x.e), d = difficulty(f.flatMap(y => Array(y.count).fill(y)), levels);
-    return `<li data-name="${esc((x.e.name + ' ' + x.scene).toLowerCase())}"><div class="main"><div class="t">${esc(x.e.name)}${d ? ` <span class="tag">${d.label}</span>` : ''}</div><div class="note">${esc(x.scene)} · ${f.map(y => (y.count > 1 ? y.count + ' × ' : '') + esc(y.name)).join(', ')}</div></div><button class="small ${x.here ? 'primary' : ''}" data-story="${i}" aria-label="Start ${esc(x.e.name)}">Start</button></li>`; };
+    return `<li data-name="${esc((x.e.name + ' ' + x.scene).toLowerCase())}"><div class="main"><div class="t">${esc(x.e.name)}${d ? ` <span class="tag">${d.label}</span>` : ''}</div><div class="note">${esc(x.scene)} · ${f.map(y => (y.count > 1 ? y.count + ' × ' : '') + esc(y.name)).join(', ')}</div></div><button class="small ${x.here ? 'primary' : ''}" data-story="${i}" aria-label="Start ${esc(x.e.name)}">Start</button>${x.e.board?.id ? `<button class="small" data-onboard="${i}" title="Put its board on the table with the party on it, then start" aria-label="Run ${esc(x.e.name)} on its board">🗺 Run on its board</button>` : ''}</li>`; };
   const now = list.map((x, i) => x.here ? li(x, i) : '').join(''), rest = list.map((x, i) => x.here ? '' : li(x, i)).join('');
   return {
     html: list.length ? `${now ? `<h4 class="tool-h">In this scene</h4><ul class="list vtt-list">${now}</ul>` : ''}${rest ? `<details class="x" ${open ? 'open' : ''}><summary>All fights in the adventure (${list.filter(x => !x.here).length})</summary><ul class="list vtt-list">${rest}</ul></details>` : ''}` : '',
-    wire: (el, launch) => $$('[data-story]', el).forEach(b => act(b, () => { const x = list[+b.dataset.story];
-      return launch(x.e.name, { pcs: true, foes: foesFor(x.e), node: x.node, notes: x.e.text || '', rewards: x.e.rewards || {} }, () => setProgress({ id: x.node }, p => ['open', undefined].includes(p.status) ? { status: 'in_progress' } : {})); })),
+    wire: (el, launch, run) => {
+      $$('[data-story]', el).forEach(b => act(b, () => launch(...fightArgs(list[+b.dataset.story]))));
+      $$('[data-onboard]', el).forEach(b => act(b, () => run(list[+b.dataset.onboard])));
+    },
   };
 }
