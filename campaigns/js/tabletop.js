@@ -13,17 +13,18 @@ import { makeRoom } from './makeroom.js';
 import { openScreen, hasAssistant } from './screenwin.js';
 import { showMenu, closeMenu, place } from './menu.js';
 import { askItem } from './askgm.js';
+import { seaPlay } from './seaplay.js';
 
 const COLORS = { pc: '#2b6cb0', npc: '#2f855a', monster: '#9b2c2c', marker: '#b7791f' };
 let st = null; // page state
 // The DM's buttons along the left of the map. Each opens its list over the map; pressing it again closes it.
-const TABS = [['guide', '🧭', 'Guide'], ['scene', '📖', 'Scene'], ['party', '👥', 'Party'], ['enc', '⚔️', 'Fight'], ['boards', '🗺', 'Boards'], ['tokens', '♟', 'Tokens'], ['models', '🧊', 'Models'], ['handouts', '🖼', 'Handouts'], ['notes', '📝', 'Notes'], ['sound', '🔊', 'Sound']];
+const TABS = [['guide', '🧭', 'Guide'], ['scene', '📖', 'Scene'], ['party', '👥', 'Party'], ['enc', '⚔️', 'Fight'], ['sea', '⛵', 'Sea'], ['boards', '🗺', 'Boards'], ['tokens', '♟', 'Tokens'], ['models', '🧊', 'Models'], ['handouts', '🖼', 'Handouts'], ['notes', '📝', 'Notes'], ['sound', '🔊', 'Sound']];
 
 export async function tablePage(m) {
   const gm = isGM();
   setChrome({ nav: false, campName: S.camp.name, full: true, trail: [[S.camp.name, route('home')], ['The table', route('table')]] });
   m.classList.add('full');
-  if (st) { st.t3?.close(); st.t3 = null; st.ro?.disconnect(); } // drawn again without leaving: drop the old 3D view
+  if (st) { st.t3?.close(); st.t3 = null; st.sea?.close(); st.ro?.disconnect(); } // drawn again without leaving: drop the old 3D view
   st = { m, gm, boards: [], board: null, tokens: [], state: null, editId: null, tool: 'move', rt: null, mapUrl: '', lastSpot: null, zoom: 1, props: [], models: [], selProp: null, view3d: false, t3: null, cursors: new Map(), ...liveState() };
   m.innerHTML = `<div class="vtt ${gm ? 'gm' : 'player'}">
    <section class="vtt-stage" aria-label="Map">
@@ -73,6 +74,7 @@ export async function tablePage(m) {
   if (gm) $$('[data-tab]', m).forEach(a => a.onclick = () => (isOpen(a.dataset.tab) ? closeTab : openTab)(a.dataset.tab));
   else $$('[data-rt]', m).forEach(a => a.onclick = e => { e.preventDefault(); rtab(a.dataset.rt); });
   document.removeEventListener('click', openHere); document.addEventListener('click', openHere);
+  st.sea = seaPlay(seaTable(st));
   await reload();
   if (gm) {
     st.room = makeRoom(m, { docked: makeWay, changed: tabsLit });
@@ -87,7 +89,7 @@ export async function tablePage(m) {
   if (gm) import('./live.js').then(l => { const my = st; return l.sessionButton($('#vsession', m), s => { my.session = s; if (st === my) objectives(); }); }).catch(fail);
   connect().catch(fail);
   if (!gm) turnBar($('#vturn', m)).catch(fail);
-  if (localStorage.getItem('7ds-vtt-3d') === '1') toggle3d(true);
+  if (localStorage.getItem('7ds-vtt-3d') === '1' && !st.view3d) toggle3d(true);
   addEventListener('resize', layout);
   addEventListener('keydown', panKey); addEventListener('keyup', panKey); addEventListener('blur', panStop);
   // The map fits the space it has; buttons wrapping onto another row (or full screen) change that space.
@@ -103,9 +105,9 @@ export async function tablePage(m) {
 //   applied  the newest answer used per list, so an older one arriving late is dropped
 //   wrote    when this person last changed a row here: the server's echo waits until they are done with it
 const liveState = () => ({ rev: {}, applied: {}, asks: 0, wrote: new Map(), held: new Map(), heldT: 0, want: new Set(), wantT: 0, wantBoards: new Set(), boardSaves: 0, modelsLoaded: false, askedModels: new Set(), hiddenAt: 0 });
-const LISTS = ['state', 'boards', 'tokens', 'props'];
+const LISTS = ['state', 'boards', 'tokens', 'props', 'sea'];
 const bump = (part, my = st) => { my.rev[part] = (my.rev[part] || 0) + 1; };
-const tableSig = () => JSON.stringify([st.state, st.boards, st.board?.id, st.tokens, st.props]);
+const tableSig = () => JSON.stringify([st.state, st.boards, st.board?.id, st.tokens, st.props, !!st.sea?.state()]);
 
 // Loads the named lists (all by default; the models only the first time) and draws. quiet = draw
 // only if something turned out different. Resolves to whether anything was drawn.
@@ -129,7 +131,7 @@ async function reload(parts = LISTS, { quiet = false } = {}) {
   else st.editId = st.boards[0]?.id || null;
   const board = st.board = st.boards.find(b => b.id === st.editId) || null;
   if (board?.id !== my.pieces) { // another board: its pieces are always loaded, and answers about the old one no longer count
-    my.pieces = board?.id; st.tokens = []; st.props = []; my.applied.tokens = my.applied.props = 0; need.add('tokens').add('props');
+    my.pieces = board?.id; st.tokens = []; st.props = []; my.applied.tokens = my.applied.props = 0; need.add('tokens').add('props').add('sea');
   }
   const get = (part, ask) => need.has(part) ? ask() : null;
   const [tokens, props, models] = await Promise.all([
@@ -144,6 +146,7 @@ async function reload(parts = LISTS, { quiet = false } = {}) {
   if (props) use('props', props, x => { st.props = x; });
   if (st.selProp && !st.props.some(p => p.id === st.selProp)) st.selProp = null;
   await missingModels();
+  if (need.has('sea')) { await my.sea?.load(); if (st !== my || st.board?.id !== board?.id) return false; } // open water with ships on it?
   // The first time, this waits for the whole map. If the table was closed or moved to another board
   // meanwhile, a newer reload has taken over and this one stops here.
   const path = st?.board?.map_path, mapUrl = path ? await keptFile(path) : '';
@@ -220,13 +223,15 @@ const HOLD = 600;
 async function savePiece(part, id, row) {
   const my = st, mark = () => { my.wrote.set(id, Date.now()); bump(part, my); };
   mark();
-  try { return await q(sb.from('vtt_' + part).update(row).eq('id', id)); } finally { mark(); }
+  try { return await q(sb.from('vtt_' + part).update(row).eq('id', id)); }
+  finally { mark(); if (part === 'props' && ('x' in row || 'turn' in row) && my.sea?.isShip(id)) my.sea.dropped(id).catch(fail); } // whoever is aboard comes along
 }
 
 // Someone added or changed a token or a scenery piece: the change brings the whole row.
 function pieceIn(part, n) {
   bump(part);
   if (!n?.id) { later(part); return; }
+  if (st.sea?.stale(n)) return; // an echo of a move that a newer one has already replaced
   const wait = HOLD - (Date.now() - (st.wrote.get(n.id) || 0));
   if (wait > 0) { // this person just changed it here; the last word from the server counts once they are done
     const my = st; st.held.set(n.id, [part, n]); clearTimeout(st.heldT);
@@ -243,7 +248,7 @@ function pieceIn(part, n) {
     if (!diff.length) return;
     if (diff.every(k => k === 'x' || k === 'y')) { showPieces(part); return; } // a move: the side panel doesn't show places
   } else st[part] = [...list, n];
-  const my = st, done = () => { if (st !== my) return; showPieces(part); livePanel(part === 'props' ? 'models' : 'tokens'); };
+  const my = st, done = () => { if (st !== my) return; showPieces(part); livePanel(part === 'props' ? 'models' : 'tokens'); if (st.sea?.state()) { st.sea.draw(); livePanel('sea'); } };
   if (n.model_id) missingModels().then(done, fail); else done();
 }
 const showPieces = part => part === 'tokens' ? drawTokens() : st.t3?.update('pieces');
@@ -271,6 +276,7 @@ async function connect() {
     await sb.removeChannel(c).catch(() => {});
     if (sb.getChannels().includes(c)) { c.teardown?.(); sb.realtime?._remove?.(c); }
   }
+  const sea = await my.sea.probe().catch(() => false);
   if (st !== my) return; // the table was closed or opened again meanwhile
   // Changes made between loading the table and being connected (or while the connection was lost)
   // send no event, so everything but the models is compared once more after each connection.
@@ -281,6 +287,7 @@ async function connect() {
     .on('postgres_changes', { event: '*', schema: 'public', table: 'vtt_boards', filter: `campaign_id=eq.${cid}` }, p => { if (st !== my) return; bump('boards'); if (p.new?.id) later('', p.new.id); else later('all'); })
     .on('postgres_changes', { event: '*', schema: 'public', table: 'vtt_props', filter: `campaign_id=eq.${cid}` }, p => { if (st === my) pieceIn('props', p.new); })
     .on('postgres_changes', { event: '*', schema: 'public', table: 'vtt_tokens', filter: `campaign_id=eq.${cid}` }, p => { if (st === my) pieceIn('tokens', p.new); })
+    .on('broadcast', { event: 'sea' }, ({ payload }) => { if (st === my) my.sea?.moved(payload); })
     .on('broadcast', { event: 'sync' }, ({ payload }) => {
       if (st !== my) return;
       const parts = [].concat(payload?.parts || []).filter(x => LISTS.includes(x) || (x === 'models' && st.gm));
@@ -288,8 +295,9 @@ async function connect() {
     })
     .on('broadcast', { event: 'ping' }, ({ payload }) => showPing(payload))
     .on('broadcast', { event: 'cursor' }, ({ payload }) => cursorIn(payload))
-    .on('broadcast', { event: 'drag' }, ({ payload }) => { const tk = st.tokens.find(x => x.id === payload.id); if (tk && st.drag?.id !== tk.id) { tk.x = payload.x; tk.y = payload.y; drawTokens(); } })
-    .subscribe(status => { if (status === 'SUBSCRIBED') { clearTimeout(t); t = setTimeout(catchUp, 2000); } });
+    .on('broadcast', { event: 'drag' }, ({ payload }) => { const tk = st.tokens.find(x => x.id === payload.id); if (tk && st.drag?.id !== tk.id) { tk.x = payload.x; tk.y = payload.y; drawTokens(); } });
+  if (sea) st.rt.on('postgres_changes', { event: '*', schema: 'public', table: 'sea_boards', filter: `campaign_id=eq.${cid}` }, p => { if (st === my) my.sea?.rowIn(p); });
+  st.rt.subscribe(status => { if (status === 'SUBSCRIBED') { clearTimeout(t); t = setTimeout(catchUp, 2000); } });
   on('handouts', () => { livePanel('handouts'); });
   // Everyone at the table sees other people's rolls tumble too (only rolls they are allowed to see arrive).
   on('dice_rolls', p => { const r = p.new; if (p.eventType !== 'INSERT' || !r || r.roller === S.user.id) return;
@@ -300,7 +308,7 @@ async function connect() {
   // A phone or laptop that slept may have missed changes.
   const woke = () => { if (document.hidden) my.hiddenAt = Date.now(); else if (st === my && my.hiddenAt && Date.now() - my.hiddenAt > 20000) later('all'); };
   document.addEventListener('visibilitychange', woke);
-  const stop = () => { document.removeEventListener('visibilitychange', woke); clearTimeout(t); my.fight?.close(); my.room?.stop(); fullScreen(false); panStop(); removeEventListener('keydown', panKey); removeEventListener('keyup', panKey); removeEventListener('blur', panStop); st?.ro?.disconnect(); st?.t3?.close(); if (st) st.t3 = null; if (st?.rt) { sb.removeChannel(st.rt); st.rt = null; } removeEventListener('hashchange', stop); removeEventListener('resize', layout); };
+  const stop = () => { document.removeEventListener('visibilitychange', woke); clearTimeout(t); my.sea?.close(); my.fight?.close(); my.room?.stop(); fullScreen(false); panStop(); removeEventListener('keydown', panKey); removeEventListener('keyup', panKey); removeEventListener('blur', panStop); st?.ro?.disconnect(); st?.t3?.close(); if (st) st.t3 = null; if (st?.rt) { sb.removeChannel(st.rt); st.rt = null; } removeEventListener('hashchange', stop); removeEventListener('resize', layout); };
   addEventListener('hashchange', stop);
 }
 // Deleted rows, and rows a player can no longer see, send no change event, so the DM's browser tells
@@ -318,9 +326,9 @@ function drawTitle() {
 }
 function draw() {
   const b = st.board, board = $('#vboard', st.m);
-  drawTitle();
+  drawTitle(); seaView();
   if (!b) { st.t3?.update(); board.innerHTML = `<div class="empty" style="margin:40px">${st.gm ? 'Create a board from the 🗺 Boards list: pick one of the book\'s player maps, a handout or your own picture.' : 'Waiting for the Dungeon Master to put a map on the table.'}</div>`; board.style.width = ''; board.style.height = ''; return; }
-  board.innerHTML = `<div id="vin">${st.mapUrl ? `<img id="vmap" src="${esc(st.mapUrl)}" alt="${esc(b.name)}" draggable="false">` : '<div id="vmap" class="vtt-blank"></div>'}
+  board.innerHTML = `<div id="vin">${st.mapUrl ? `<img id="vmap" src="${esc(st.mapUrl)}" alt="${esc(b.name)}" draggable="false">` : `<div id="vmap" class="vtt-blank ${st.sea?.state() ? 'sea' : ''}"></div>`}
     <canvas id="vgrid" aria-hidden="true"></canvas><canvas id="vfog" aria-hidden="true"></canvas><div id="vtokens"></div><div id="vcropline" hidden><span>Players' view</span></div><div id="vsel" hidden></div><div id="vbcur" hidden></div></div>`;
   const img = $('#vmap', board);
   if (img.tagName === 'IMG' && !img.complete) img.onload = layout;
@@ -448,7 +456,7 @@ function drawFog() {
 function drawTokens() {
   const el = $('#vtokens', st.m); if (!el || !st.board) return;
   const { w, h } = mapSize(), s = cell();
-  el.innerHTML = st.tokens.filter(t => dmView() || !t.hidden).map(t => { const d = Math.max(18, t.size * s); const mine = t.member_user === S.user.id;
+  el.innerHTML = (st.sea?.flat(w, h) || '') + st.tokens.filter(t => dmView() || !t.hidden).map(t => { const d = Math.max(18, t.size * s); const mine = t.member_user === S.user.id;
     const glow = litColor(t);
     return `<button class="vtok ${t.hidden ? 'hid' : ''} ${mine ? 'mine' : ''} ${glow ? 'lit' : ''}" data-tok="${t.id}" style="${glow ? `--c:${glow};` : ''}left:${t.x * w - d / 2}px;top:${t.y * h - d / 2}px;width:${d}px;height:${d}px;background:${esc(t.color)};font-size:${Math.max(9, Math.min(16, d / 3))}px" title="${esc(t.label)}${t.hidden ? ' (hidden from players)' : ''}" aria-label="${esc(t.label)}">${esc(initials(t.label))}<span>${esc(t.label)}</span></button>`; }).join('');
   st.t3?.update('pieces');
@@ -710,6 +718,11 @@ function ctx3d() {
     tokens: () => st.board ? st.tokens.filter(t => dmView() || !t.hidden) : [],
     props: () => st.board ? st.props.filter(p => dmView() || !p.hidden) : [],
     models: () => st.models,
+    sea: () => st.sea?.state() || null,
+    covered: () => { // how much of the 3D view lies under the DM's list and the battle card
+      const v = $('#v3dwrap', st.m).getBoundingClientRect(), side = $('.vtt-side', st.m)?.getBoundingClientRect(), card = $('.seadir:not([hidden]):not(.quiet)', st.m)?.getBoundingClientRect(), wide = innerWidth > 900;
+      return { l: wide && side && side.left - v.left < 120 ? side.right - v.left : 0, b: card ? Math.max(0, v.bottom - card.top) : 0 };
+    },
     modelUrl: path => keptFile(path),
     initials,
     selectedProp: () => st.selProp,
@@ -728,6 +741,7 @@ function ctx3d() {
     selectProp(id) {
       st.selProp = id; st.t3?.update('pieces');
       if (!st.gm) return;
+      if (id && st.sea?.isShip(id)) { st.sea.select(id); if (isOpen('sea')) panel('sea'); else openTab('sea'); return; }
       if (id && !isOpen('models')) openTab('models'); else panel('models');
     },
     contextMenu: (x, y, target) => mapMenu(x, y, target),
@@ -759,8 +773,15 @@ function ctx3d() {
   };
 }
 
-async function toggle3d(on) {
-  st.view3d = on; localStorage.setItem('7ds-vtt-3d', on ? '1' : '0');
+// Ships sail in 3D, so a board at sea opens that way for everyone. What each person chose for other
+// boards is kept, and so is going back to the flat map here.
+function seaView() {
+  const sea = !!st.sea?.state(); if (sea === !!st.atSea) return; st.atSea = sea;
+  const want = sea || localStorage.getItem('7ds-vtt-3d') === '1';
+  if (want !== st.view3d) toggle3d(want, false).catch(fail);
+}
+async function toggle3d(on, keep = !st.atSea) {
+  st.view3d = on; if (keep) localStorage.setItem('7ds-vtt-3d', on ? '1' : '0');
   const m = st.m, btn = $('#v3d', m), wrap = $('#v3dwrap', m), sc = $('#vscroll', m);
   btn.setAttribute('aria-pressed', on); btn.classList.toggle('primary', on); btn.textContent = on ? '🗺 2D' : '🧊 3D';
   btn.title = on ? 'Back to the flat map' : 'Show the table in 3D';
@@ -803,6 +824,7 @@ function mapMenu(cx, cy, target) {
     const name = st.models.find(x => x.id === p.model_id)?.name || 'Scenery';
     items.push(pingHere({ x: p.x, y: p.y }));
     if (gm) {
+      items.push(...(st.sea?.menu(at, p.id) || []));
       const save = async row => { Object.assign(p, row); st.t3?.update('pieces'); await savePiece('props', p.id, row); if ('hidden' in row) sync('props'); panel('models'); };
       const to = p.link_board && st.boards.find(x => x.id === p.link_board);
       if (to) items.push({ label: `🚪 Go to ${to.name}`, run: () => goToBoard(to.id) });
@@ -830,6 +852,7 @@ function mapMenu(cx, cy, target) {
   if (!at) return;
   items.push(pingHere(at));
   if (gm) {
+    items.push(...(st.sea?.menu(at) || []));
     items.push({ label: '♟ Add a token here…', run: () => tokenDialog(null, { x: at.x, y: at.y }) });
     if (st.models.length) items.push({ label: '🧊 Place a model here…', keep: true, run: () => modelPicker(cx, cy, at) });
     if (st.board.fog) {
@@ -914,7 +937,7 @@ function linkPicker(cx, cy, p) {
   });
 }
 const modelShort = n => n.replace(/^.{1,40}? - (?=.)/, '');
-function refreshPanel() { if (st.gm) for (const t of ['boards', 'tokens', 'models', 'enc']) panel(t); }
+function refreshPanel() { if (st.gm) for (const t of ['boards', 'tokens', 'models', 'enc', 'sea']) panel(t); }
 
 // The DM's models, by folder, to place one where they right-clicked.
 function modelPicker(cx, cy, at) {
@@ -1154,6 +1177,7 @@ async function panel(tab) {
     if (tab === 'models') return modelsPanel(el);
     if (tab === 'party') return partyPanel(el);
     if (tab === 'enc') return encPanel(el);
+    if (tab === 'sea') return st.sea?.panel(el);
     if (tab === 'guide') {
       if ($('.vguide', el)) { st.guide?.redraw(); return; } // (it follows its own state; the board on the table may have changed)
       const my = st, box = Object.assign(document.createElement('div'), { className: 'vguide' }); el.replaceChildren(box);
@@ -1343,6 +1367,22 @@ function square() {
 }
 // A spot measured on a map as it was printed, on this board, which the DM may have turned.
 const turnSpot = ([x, y], rot) => { for (let r = rot || 0; r > 0; r -= 90) [x, y] = [1 - y, x]; return [x, y]; };
+
+// ------------------------------------------------------------------ ships at sea (seaplay.js)
+const seaTable = my => ({
+  gm: my.gm, m: my.m, dmView, savePiece, reload, sync, boards: () => my.boards, board: () => my.board, state: () => my.state, tokens: () => my.tokens, props: () => my.props, models: () => my.models, t3: () => my.t3,
+  party: () => S.party.filter(p => p.role === 'player' && p.status === 'active'),
+  draw: (pieces = false) => { if (st !== my) return; if (pieces) drawTokens(); else draw(); },
+  panel: () => { if (st === my) panel('sea'); },
+  live: () => { if (st === my) livePanel('sea'); },
+  makeRoom: () => { if (st === my && isOpen('sea') && (innerWidth <= 900 || !st.room.undocked('sea'))) closeTab('sea'); }, // the battle card has everything from here
+  send: (event, payload) => my.rt?.send({ type: 'broadcast', event, payload }),
+  // Opens a board for the DM, and puts it on the table for everyone if asked. The crew is already aboard, so nobody is carried over.
+  async show(id, live) {
+    if (live) await q(sb.from('vtt_state').upsert({ campaign_id: S.camp.id, board_id: id, updated_at: new Date().toISOString() }));
+    my.editId = id; my.selProp = null; my.gmWhole = false; await reload(); refreshPanel(); panel('sea'); if (live) toast('Players see the sea now.');
+  },
+});
 
 // ------------------------------------------------------------------ what the guided run does at the table
 // A map from the adventure: the DM's own board with that picture if there is one, else a new board, cropped

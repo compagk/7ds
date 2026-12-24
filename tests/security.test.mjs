@@ -540,3 +540,30 @@ test('bug reports: own ones only, and the answer is not the reporter\'s to write
   for (let i = 0; i < 20; i++) ok(await send('p2', { body: 'Report ' + i }));
   denied(await send('p2', { body: 'One too many' }));
 });
+
+test('ships at sea: players see the sea on the table, never the DM\'s numbers, and direct only their own sailor', async () => {
+  const board = ok(await U.gmA.sb.from('vtt_boards').insert({ campaign_id: A, name: 'At sea', grid: 200 }).select().single()), id = board.id;
+  const tok = async o => ok(await U.gmA.sb.from('vtt_tokens').insert({ board_id: id, campaign_id: A, x: 0.5, y: 0.5, size: 1, color: '#223344', hidden: false, ...o }).select().single()).id;
+  const mine = await tok({ label: 'Mine', kind: 'pc', member_user: U.p1.id }), other = await tok({ label: 'Other', kind: 'npc' });
+  ok(await U.gmA.sb.from('sea_boards').insert({ board_id: id, campaign_id: A, state: { ships: {} } })); ok(await U.gmA.sb.from('sea_secrets').insert({ board_id: id, campaign_id: A, state: { hull: 70 } }));
+  denied(await U.gmB.sb.from('sea_boards').insert({ board_id: id, campaign_id: B }));
+  const order = (who, key, o = {}) => U[who].sb.rpc('sea_order', { p_board: id, p_key: key, ...o }), act = { do: 'brace' };
+  // not on the table yet
+  assert.equal(ok(await U.p1.sb.from('sea_boards').select('*')).length, 0); denied(await order('p1', mine, { p_order: act }));
+  ok(await U.gmA.sb.from('vtt_state').upsert({ campaign_id: A, board_id: id }));
+  assert.equal(ok(await U.p1.sb.from('sea_boards').select('*')).length, 1); assert.equal(ok(await U.p1.sb.from('sea_secrets').select('*')).length, 0); assert.equal(ok(await U.p3.sb.from('sea_boards').select('*')).length, 0);
+  // the state is the DM's to write
+  assert.equal(ok(await U.p1.sb.from('sea_boards').update({ rev: 9 }).eq('board_id', id).select()).length, 0); denied(await U.p1.sb.rpc('sea_save', { p_board: id, p_rev: 0, p_state: {} })); denied(await U.gmB.sb.rpc('sea_save', { p_board: id, p_rev: 0, p_state: {} }));
+  // a player chooses for their own sailor (or the ship, when aboard), and only with real rolls of their own
+  denied(await order('p1', other, { p_order: act })); denied(await order('p2', mine, { p_order: act })); denied(await order('p3', mine, { p_order: act })); denied(await order('p2', 'ship', { p_order: act })); ok(await order('p1', 'ship', { p_order: act }));
+  const early = ok(await U.p1.sb.rpc('roll_dice', { p_campaign: A, p_expression: '1d20', p_label: '', p_visibility: 'public', p_whisper_to: [], p_as_name: '', p_mode: 'normal' })); await new Promise(r => setTimeout(r, 1200));
+  const o = ok(await order('p1', mine, { p_order: { do: 'fire', rolls: [{ total: 99 }], by: U.p2.id } })); assert.deepEqual(o.rolls, []); assert.equal(o.by, U.p1.id);
+  denied(await order('p1', mine, { p_roll: early.id })); denied(await order('p1', mine, { p_typed: 20 }));
+  const roll = ok(await U.p1.sb.rpc('roll_dice', { p_campaign: A, p_expression: '1d20+3', p_label: '', p_visibility: 'public', p_whisper_to: [], p_as_name: '', p_mode: 'normal' }));
+  const done = ok(await order('p1', mine, { p_roll: roll.id })); assert.equal(done.rolls[0].total, roll.total); assert.equal(done.rolls[0].nat, roll.total - 3);
+  denied(await order('p1', mine, { p_roll: roll.id })); denied(await order('p1', mine, { p_order: act })); denied(await order('p1', mine)); // no second try once the dice are down
+  // two windows of the DM's can't both play the same turn
+  assert.equal(ok(await U.gmA.sb.rpc('sea_save', { p_board: id, p_rev: 0, p_state: { ships: {} }, p_done: { [mine]: done.id } })), 1); assert.equal(ok(await U.gmA.sb.rpc('sea_save', { p_board: id, p_rev: 0, p_state: { ships: {} } })), -1);
+  const now = ok(await U.gmA.sb.from('sea_boards').select('orders').eq('board_id', id).single()); assert.deepEqual(Object.keys(now.orders), ['ship']);
+  ok(await U.gmA.sb.from('vtt_state').update({ board_id: null }).eq('campaign_id', A));
+});
