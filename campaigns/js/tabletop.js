@@ -30,7 +30,7 @@ export async function tablePage(m) {
   st = { m, gm, boards: [], board: null, tokens: [], state: null, editId: null, tool: 'move', rt: null, mapUrl: '', lastSpot: null, zoom: 1, props: [], models: [], selProp: null, view3d: false, t3: null, cursors: new Map(), ...liveState() };
   m.innerHTML = `<div class="vtt ${gm ? 'gm' : 'player'}">
    <section class="vtt-stage" aria-label="Map">
-     <div class="vtt-bar">${gm ? `<a class="btn small" href="${route('home')}" title="Leave the table">‹ <span class="lbl2">Leave table</span></a><button class="small" id="vsession" hidden></button>` : ''}<b id="vtitle">The table</b>${gm ? '<button class="small primary" id="vrun" hidden></button>' : ''}<span id="vlive"></span><span class="spacer"></span>
+     <div class="vtt-bar">${gm ? `<a class="btn small" href="${route('home')}" title="Leave the table">‹ <span class="lbl2">Leave table</span></a><button class="small" id="vsession" hidden></button>` : ''}<b id="vtitle">The table</b>${gm ? '<button class="small primary" id="vrun" hidden></button><button class="small" id="vput" hidden></button>' : ''}<span id="vlive"></span><span class="spacer"></span>
        ${gm ? `<div class="seg" role="group" aria-label="Tool"><button data-tool="move" class="on" title="Move tokens">✋ <span class="lbl">Move</span></button><button data-tool="reveal" title="Drag to reveal part of the map">☀ <span class="lbl">Reveal</span></button><button data-tool="cover" title="Drag to hide part of the map again">☁ <span class="lbl">Hide</span></button><button data-tool="ping" title="Click to point something out">📍 <span class="lbl">Ping</span></button><button data-tool="crop" title="Drag a box: players see only that part of the map">✂️ <span class="lbl">Crop view</span></button></div><span class="seg" id="vfogshape" hidden role="group" aria-label="Fog shape"><button data-shape="box" class="on" title="Drag a box">▭ <span class="lbl">Box</span></button><button data-shape="brush" title="Paint freely, like an eraser (Reveal) or a brush (Hide)">🖌 <span class="lbl">Brush</span></button><label class="vbsize" title="Brush size"><span class="sr">Brush size</span><input type="range" id="vbsize" min="1" max="20" value="4" aria-label="Brush size"></label></span>`
          : `<button class="small" data-tool="ping" title="Click the map to point something out">📍 Ping</button>${!gm ? `<a class="btn small" href="${route('home')}">‹ Leave</a>` : ''}`}
        ${gm ? '<button class="small" id="vrot" hidden title="Turn the map a quarter turn clockwise for everyone (fog, crop and tokens turn with it)">↻ <span class="lbl">Rotate</span></button><button class="small" id="vwhole" hidden title="Switch between the cropped part and the whole map">🗺 Whole map</button><button class="small" id="vprev" aria-pressed="false" title="See the map the way players see it">👁 <span class="lbl">Preview as players</span></button>' : ''}
@@ -77,6 +77,7 @@ export async function tablePage(m) {
   act($('#zin', m), () => { st.zoom = Math.min(4, st.zoom * 1.25); layout(); });
   act($('#zout', m), () => { st.zoom = Math.max(0.4, st.zoom / 1.25); layout(); });
   if (gm) act($('#vrun', m), () => runFight(fightOn(st.board?.id)));
+  if (gm) act($('#vput', m), () => st.board && (st.state.board_id === st.board.id ? takeOff() : goToBoard(st.board.id)));
   if (gm) $$('[data-tab]', m).forEach(a => a.onclick = () => (isOpen(a.dataset.tab) ? closeTab : openTab)(a.dataset.tab));
   else $$('[data-rt]', m).forEach(a => a.onclick = e => { e.preventDefault(); rtab(a.dataset.rt); });
   document.removeEventListener('click', openHere); document.addEventListener('click', openHere);
@@ -334,6 +335,11 @@ function drawTitle() {
   $('#vtitle', st.m).textContent = !b || (!dmView() && /^Encounters - /.test(b.name)) ? 'The table' : dmView() ? b.name : b.name.replace(/^Cities - /, '');
   const run = $('#vrun', st.m), x = b && fightOn(b.id);
   if (run) { run.hidden = !x || st.preview || !!st.fight?.running(); if (x) { run.textContent = '⚔️ Run this encounter'; run.title = x.e.name; } }
+  const put = $('#vput', st.m);
+  if (put) {
+    put.hidden = !b || st.preview; put.classList.toggle('primary', !onTable); put.textContent = onTable ? '⏏ Take off the table' : '🎲 Put on the table';
+    put.title = onTable ? 'Players go back to an empty table. The board stays in your list, just as it is.' : 'Show this board to your players. Until then only you can see it.';
+  }
   if (st.preview) $('#vlive', st.m).innerHTML = b && onTable ? '<span class="tag ok">👁 Preview: exactly what players see</span>' : '<span class="tag gm">👁 Preview: players see this only once you put it on the table</span>';
   else $('#vlive', st.m).innerHTML = st.gm ? (b ? (onTable ? '<span class="tag ok">On the table<span class="lbl">: players see this</span></span>' : '<span class="tag gm">Only you can see this board</span>') : '') : (b ? '<span class="tag ok">Live</span>' : '');
 }
@@ -760,7 +766,7 @@ function ctx3d() {
     contextMenu: (x, y, target) => mapMenu(x, y, target),
     // Linked scenery shows where it leads (DM only) and a double-click follows the link.
     linkLabel: p => (st.gm && !st.preview && p.link_board && st.boards.find(b => b.id === p.link_board)?.name) || '',
-    followLink(id) { const p = st.props.find(x => x.id === id); if (st.gm && !st.preview && p?.link_board) goToBoard(p.link_board).catch(fail); },
+    followLink(id) { const p = st.props.find(x => x.id === id); if (st.gm && !st.preview && p?.link_board) openBoard(p.link_board).catch(fail); },
     snapProp: (p, x, y) => snapProp(p, x, y),
     // Reveal and Hide work in 3D too: the same box or brush, painted where the pointer meets the table.
     fogTool: () => st.gm && !st.preview && st.board?.fog && (st.tool === 'reveal' || st.tool === 'cover') ? st.fogShape : null,
@@ -840,7 +846,7 @@ function mapMenu(cx, cy, target) {
       items.push(...(st.sea?.menu(at, p.id) || []));
       const save = async row => { Object.assign(p, row); st.t3?.update('pieces'); await savePiece('props', p.id, row); if ('hidden' in row) sync('props'); panel('models'); };
       const to = p.link_board && st.boards.find(x => x.id === p.link_board);
-      if (to) items.push({ label: `🚪 Go to ${to.name}`, run: () => goToBoard(to.id) });
+      if (to) items.push({ label: `🚪 Open ${to.name} (only you see it)`, run: () => openBoard(to.id) }, { label: `🎲 Put ${to.name} on the table`, run: () => goToBoard(to.id) });
       items.push({ label: to ? '🔗 Change the link…' : '🔗 Link to a board…', keep: true, run: () => linkPicker(cx, cy, p) });
       if (to) items.push({ label: '✖ Remove the link', run: () => save({ link_board: null }) });
       items.push('-', { label: '✏️ Edit size, turn and height…', run: () => ctx3d().selectProp(p.id) },
@@ -879,6 +885,16 @@ function mapMenu(cx, cy, target) {
   if (gm && hasAssistant()) items.push('-', askItem({ name: st.board.name, note: 'The map open on the tabletop.' }));
   showMenu(cx, cy, 'This spot', items);
 }
+// Opens a board for the DM alone. What players see only changes with 🎲 Put on the table and ⏏ Take off the table.
+async function openBoard(id) {
+  if (!st.boards.some(x => x.id === id)) return;
+  st.editId = id; st.selProp = null; st.gmWhole = false; await reload(); refreshPanel();
+  if (st.state.board_id !== id) toast('Only you see this board. Press 🎲 Put on the table when you want your players to see it.');
+}
+async function takeOff() {
+  await q(sb.from('vtt_state').upsert({ campaign_id: S.camp.id, board_id: null, updated_at: new Date().toISOString() }));
+  await reload(['state']); drawTitle(); refreshPanel(); toast('Off the table. Players see an empty table now.');
+}
 // The DM moves the table to another board: it goes on the table for everyone and opens here.
 // Before the table moves, the DM picks which tokens (and scenery) come along, so the party
 // doesn't have to be set up again. They arrive next to the way back (a piece on the new board
@@ -886,6 +902,14 @@ function mapMenu(cx, cy, target) {
 async function goToBoard(id, spot = null) {
   const b = st.boards.find(x => x.id === id); if (!b) return;
   const from = st.state.board_id && st.state.board_id !== id ? st.state.board_id : (st.board && st.board.id !== id ? st.board.id : null);
+  const live = () => q(sb.from('vtt_state').upsert({ campaign_id: S.camp.id, board_id: id, updated_at: new Date().toISOString() }));
+  const show = async () => { st.editId = id; st.selProp = null; st.gmWhole = false; await reload(); };
+  // A board made for a fight knows where the party starts, so there is nothing to ask.
+  const x = fightOn(id), my = st;
+  if (x) {
+    await live(); await show(); if (st !== my || st.board?.id !== id) return;
+    await addParty(x.e.board.start ? turnSpot(x.e.board.start, b.rotation) : null, from); refreshPanel(); toast(`Now on the table: ${b.name}`); return;
+  }
   const [toks, props] = from ? await Promise.all([
     q(sb.from('vtt_tokens').select('*').eq('board_id', from).order('created_at')),
     q(sb.from('vtt_props').select('*').eq('board_id', from).order('created_at'))]) : [[], []];
@@ -894,8 +918,7 @@ async function goToBoard(id, spot = null) {
     const pick = await carryDialog(b, toks, props); if (!pick) return;
     if (pick.tokens.length || pick.props.length) await carry(from, b, pick, spot);
   }
-  await q(sb.from('vtt_state').upsert({ campaign_id: S.camp.id, board_id: id, updated_at: new Date().toISOString() }));
-  st.editId = id; st.selProp = null; st.gmWhole = false; await reload(); refreshPanel();
+  await live(); await show(); refreshPanel();
   toast(`Now on the table: ${b.name}`);
 }
 function carryDialog(to, toks, props) {
@@ -946,7 +969,7 @@ function linkPicker(cx, cy, p) {
   wireFolders(m, $('input', m)); place(m, cx, cy); ($('input', m) || $('[data-lb]', m))?.focus();
   $$('[data-lb]', m).forEach(btn => btn.onclick = async () => {
     closeMenu();
-    try { p.link_board = btn.dataset.lb; st.t3?.update('pieces'); await savePiece('props', p.id, { link_board: p.link_board }); panel('models'); toast('Linked. Right-click it (or double-click it in 3D) to go there.'); }
+    try { p.link_board = btn.dataset.lb; st.t3?.update('pieces'); await savePiece('props', p.id, { link_board: p.link_board }); panel('models'); toast('Linked. Right-click it (or double-click it in 3D) to open that board.'); }
     catch (x) { fail(x); reload(); }
   });
 }
@@ -1266,8 +1289,8 @@ function boardsPanel(el) {
     ${st.boards.length > 8 ? '<input type="search" id="bfind" placeholder="Find a board…" aria-label="Find a board" style="margin-top:6px">' : ''}
     ${folderList('boards', st.boards, boardFolder, b => `<li class="${b.id === st.editId ? 'sel' : ''}" data-name="${esc(b.name.toLowerCase())}"><a href="#" class="main" data-b="${b.id}">${fightOn(b.id) ? '⚔️ ' : ''}${esc(b.name)}${b.id === onTable ? ' <span class="tag ok">on the table</span>' : ''}</a></li>`, { empty: 'No boards yet.', open: b => b.id === st.editId || b.id === onTable })}
     ${st.board ? `<div class="card" style="padding:10px"><h3 style="margin-top:0">${esc(st.board.name)}</h3>
-      ${fightOn(st.board.id) ? `<button class="primary" id="brun" style="width:100%;margin-bottom:6px" ${st.fight?.running() ? 'disabled title="A fight is already running"' : ''}>⚔️ Run this encounter</button><p class="note" style="margin:0 0 6px">Puts this board on the table with the party in place, then starts the fight. The foes wait here, hidden until you show them.</p>` : ''}
-      ${st.board.id === onTable ? '<button class="small" id="offt" style="width:100%">Take off the table</button>' : '<button class="small ' + (fightOn(st.board.id) ? '' : 'primary') + '" id="ont" style="width:100%">🎲 Put on the table</button>'}
+      ${fightOn(st.board.id) ? `<button class="primary" id="brun" style="width:100%;margin-bottom:6px" ${st.fight?.running() ? 'disabled title="A fight is already running"' : ''}>⚔️ Run this encounter</button><p class="note" style="margin:0 0 6px">Starts the fight with the foes already standing here, hidden until you show them. Players see the board once you put it on the table, and the party arrives in its starting place.</p>` : ''}
+      ${st.board.id === onTable ? '<button class="small" id="offt" style="width:100%">Take off the table</button>' : '<button class="small primary" id="ont" style="width:100%">🎲 Put on the table</button>'}
       <label class="fld"><span>Grid squares across (0 = no grid)</span><input type="number" id="bgrid" min="0" max="200" value="${st.board.grid}">${printedGrid(st.board) ? '<small class="note">This map has its own squares printed, so the table draws none on top.</small>' : ''}</label>
       <label class="check"><input type="checkbox" id="bfog" ${st.board.fog ? 'checked' : ''}> Fog of war (players see only revealed areas)</label>
       <div class="row"><button class="small" id="fogall">Reveal all</button><button class="small" id="fognone">Hide all</button></div>
@@ -1282,7 +1305,7 @@ function boardsPanel(el) {
   const b = st.board;
   act($('#brun', el), () => runFight(fightOn(b.id)));
   act($('#ont', el), () => goToBoard(b.id));
-  act($('#offt', el), async () => { await q(sb.from('vtt_state').upsert({ campaign_id: S.camp.id, board_id: null, updated_at: new Date().toISOString() })); await reload(['state']); boardsPanel(el); });
+  act($('#offt', el), takeOff);
   // Scenery sizes and heights are counted in squares, so a new grid would grow or shrink every
   // piece and lift or sink it. Rescale them so they stay exactly where they are on the map.
   $('#bgrid', el).onchange = async e => {
@@ -1407,7 +1430,8 @@ const seaTable = my => ({
 
 // ------------------------------------------------------------------ boards made for a fight in the adventure
 // A fight names its own board in the adventure (encounters[].board.id). That board stands ready with its
-// scenery and its foes, hidden, so one tap can put it on the table, bring the party and start the fight.
+// scenery and its foes, hidden. Running it opens the board for the DM and starts the fight; players see the
+// board when it is put on the table, which also brings the party to its starting place.
 async function loadFights() { const my = st, list = await storyFights(); if (st !== my) return; my.fights = list; drawTitle(); livePanel('boards'); }
 const fightOn = id => st.fights?.find(x => x.e.board?.id === id && st.boards.some(b => b.id === id)) || null;
 async function runFight(x) {
@@ -1416,11 +1440,8 @@ async function runFight(x) {
   if (st !== my) return;
   if (!my.fight) throw new Error('The table is still loading. Try again in a moment.');
   if (my.fight.running()) { toast('A fight is already running. End it first.', { err: true }); return; }
-  const id = x.e.board.id, from = my.state.board_id;
-  if (from !== id) await q(sb.from('vtt_state').upsert({ campaign_id: S.camp.id, board_id: id, updated_at: new Date().toISOString() }));
-  my.editId = id; my.selProp = null; my.gmWhole = false; await reload(); if (st !== my || my.board?.id !== id) return;
-  await addParty(x.e.board.start ? turnSpot(x.e.board.start, my.board.rotation) : null, from); if (st !== my) return;
-  refreshPanel(); my.fight.launch(...fightArgs(x));
+  await openBoard(x.e.board.id); if (st !== my || my.board?.id !== x.e.board.id) return;
+  my.fight.launch(...fightArgs(x));
 }
 // Foes set out on a fight's own board that no creature in the fight has taken: how many there are follows the size of the party.
 function setOut(enc, used) {
@@ -1554,8 +1575,8 @@ function modelsPanel(el) {
       <label class="check"><input type="checkbox" id="pgrid" ${sel.grid !== false ? 'checked' : ''}> ▦ Grid on its top (when the board has a grid)</label>
       ${'fog_mode' in sel ? `<label class="check"><input type="checkbox" id="pfog" ${sel.fog_mode === 'shape' ? 'checked' : ''}> ☁ Players see its shape under fog (otherwise each part stays invisible until you reveal it)</label>` : ''}
       ${st.board.grid ? `<label class="check"><input type="checkbox" id="psnap" ${sel.snap ? 'checked' : ''} ${sel.locked ? 'disabled' : ''}> 🧲 Snap to grid (lines up with the squares when moved)</label>` : ''}
-      <label class="fld"><span>🔗 Leads to (double-click it in 3D, or right-click, to go there)</span><select id="plink"><option value="">Nowhere</option>${st.boards.filter(b => b.id !== sel.board_id).map(b => `<option value="${b.id}" ${b.id === sel.link_board ? 'selected' : ''}>${esc(b.name)}</option>`).join('')}</select></label>
-      ${sel.link_board && st.boards.some(b => b.id === sel.link_board) ? '<button class="small" id="pgo" style="width:100%">🚪 Go there now</button>' : ''}
+      <label class="fld"><span>🔗 Leads to (double-click it in 3D, or right-click, to open that board)</span><select id="plink"><option value="">Nowhere</option>${st.boards.filter(b => b.id !== sel.board_id).map(b => `<option value="${b.id}" ${b.id === sel.link_board ? 'selected' : ''}>${esc(b.name)}</option>`).join('')}</select></label>
+      ${sel.link_board && st.boards.some(b => b.id === sel.link_board) ? '<button class="small" id="pgo" style="width:100%">🚪 Open that board (only you see it)</button>' : ''}
       <label class="check"><input type="checkbox" id="phid" ${sel.hidden ? 'checked' : ''}> Hidden from players</label>
       <button class="small danger" id="pdel" style="width:100%" ${sel.locked ? 'disabled' : ''}>Remove from the board</button></div>` : ''}
     <p class="note">${st.view3d ? 'Drag scenery in the 3D view to move it. Click it to pick it.' : 'Turn on 🧊 3D (above the map) to see and drag scenery and models.'}</p>` : '<p class="muted">Pick a board to place scenery.</p>'}`;
@@ -1605,7 +1626,7 @@ function modelsPanel(el) {
   $('#pgrid', el).onchange = e => save({ grid: e.target.checked });
   const pf = $('#pfog', el); if (pf) pf.onchange = e => save({ fog_mode: e.target.checked ? 'shape' : 'hide' });
   $('#plink', el).onchange = e => save({ link_board: e.target.value || null }, true);
-  act($('#pgo', el), () => goToBoard(sel.link_board));
+  act($('#pgo', el), () => openBoard(sel.link_board));
   act($('#pdel', el), async () => { await q(sb.from('vtt_props').delete().eq('id', sel.id)); sync('props'); st.selProp = null; await reload(['props']); modelsPanel(el); });
 }
 
