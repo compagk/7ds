@@ -3,6 +3,8 @@ import { sb, S, $, $$, esc, q, toast, fail, act, dialog, closeDialog, route, fmt
 import { chips, entriesFor, namedIn } from './ways.js';
 import { enhanceBook } from './library.js';
 import { createEncounter } from './combat.js';
+import { foesFor } from './fightmodel.js';
+import { stepsText, stepsFrom } from './guided.js';
 import { rewardDialog, loadSheets } from './party.js';
 import { handoutDialog, codexDialog, loadBookCodex, loadBookHandouts } from './records.js';
 
@@ -11,7 +13,7 @@ const ICON = { open: '○', in_progress: '◐', completed: '●', skipped: '⤼'
 const LABEL = { adventure: 'Adventure', chapter: 'Chapter', location: 'Location', scene: 'Scene' };
 
 let cache = null;
-async function loadTree() {
+export async function loadTree() {
   const [nodes, prog] = await Promise.all([
     q(sb.from('adventure_nodes').select('id,parent_id,kind,title,sort').eq('campaign_id', S.camp.id).order('sort')),
     q(sb.from('scene_progress').select('*').eq('campaign_id', S.camp.id))
@@ -20,8 +22,9 @@ async function loadTree() {
   return cache;
 }
 const kids = id => cache.nodes.filter(n => n.parent_id === id).sort((a, b) => a.sort - b.sort);
-const pathOf = id => { const out = []; let n = cache.nodes.find(x => x.id === id); while (n) { out.unshift(n); n = cache.nodes.find(x => x.id === n.parent_id); } return out; };
-const scenesInOrder = () => { const out = []; const walk = p => kids(p).forEach(n => { if (n.kind === 'scene') out.push(n); walk(n.id); }); walk(null); return out; };
+export const pathOf = id => { const out = []; let n = cache.nodes.find(x => x.id === id); while (n) { out.unshift(n); n = cache.nodes.find(x => x.id === n.parent_id); } return out; };
+export const scenesInOrder = () => { const out = []; const walk = p => kids(p).forEach(n => { if (n.kind === 'scene') out.push(n); walk(n.id); }); walk(null); return out; };
+export const statusOf = id => cache.prog.get(id)?.status;
 function rollup(id) {
   const n = cache.nodes.find(x => x.id === id);
   if (n.kind === 'scene') return cache.prog.get(id)?.status || 'open';
@@ -50,7 +53,7 @@ export async function guidePage(m, id) {
   const entries = await q(sb.from('codex').select('id,kind,name').eq('campaign_id', S.camp.id).order('sort'));
   const bookmarks = cache.nodes.filter(n => cache.prog.get(n.id)?.bookmarked);
   m.innerHTML = `<div class="pagehead"><div><h1>Adventure guide</h1><p>${pathOf(id).slice(0, -1).map(n => `<a href="${route('adventure', n.id)}">${esc(n.title)}</a>`).join(' › ') || 'Choose a scene'}</p></div>
-   <div class="row">${S.camp.current_node && S.camp.current_node !== id ? `<a class="btn" href="${route('adventure', S.camp.current_node)}">⏯ Resume where you left off</a>` : ''}<button id="addroot">➕ Add adventure</button><button id="importb">📥 Load a published adventure</button></div></div>
+   <div class="row">${scenesInOrder().length ? `<a class="btn primary" href="${route('guided')}">🧭 Guided run</a>` : ''}${S.camp.current_node && S.camp.current_node !== id ? `<a class="btn" href="${route('adventure', S.camp.current_node)}">⏯ Resume where you left off</a>` : ''}<button id="addroot">➕ Add adventure</button><button id="importb">📥 Load a published adventure</button></div></div>
    <div class="guide"><nav class="tree" aria-label="Adventure contents">${bookmarks.length ? `<p class="note" style="margin:4px 8px">Bookmarks</p><ul>${bookmarks.map(b => `<li><a href="${route('adventure', b.id)}">🔖 ${esc(b.title)}</a></li>`).join('')}</ul><hr style="border:0;border-top:1px solid var(--line)">` : ''}${treeHtml(id)}</nav>
    <div>${waysHtml(node, entries)}<div id="node">${await nodeHtml(node)}</div></div></div>`;
   wireNode(m, node);
@@ -139,7 +142,7 @@ async function nodeHtml(n) {
    ${sec('People here', list(c.npcs, x => `<details class="x"><summary>${esc(x.name)}${x.tag ? ` <span class="note">${esc(x.tag)}</span>` : ''}</summary><div class="prose">${fmt(x.text || '')}${x.stat ? `<div class="statblock prose" style="margin-top:6px">${esc(x.stat)}</div>` : ''}</div></details>`), '🧑')}
    ${sec('Important dialogue', c.dialogue ? `<div class="prose">${fmt(c.dialogue)}</div>` : '', '💬')}
    ${sec('Skill checks', list(c.checks, x => `<div style="margin:6px 0"><span class="check">${esc(x.dc ? 'DC ' + x.dc : '')} ${esc(x.skill || '')}</span> ${fmt(x.text || '')}</div>`), '🎲')}
-   ${sec('Encounters', list(c.encounters, (x, k) => `<details class="x" open><summary>⚔️ ${esc(x.name)}</summary><div>${x.text ? `<div class="prose">${fmt(x.text)}</div>` : ''}${list(x.foes, f => `<div class="statblock" style="margin:6px 0"><h4>${esc(f.name)}${f.count > 1 ? ' ×' + f.count : ''}</h4><div class="note">AC ${esc(f.ac ?? '–')} · HP ${esc(f.hp ?? '–')}${f.cr != null ? ' · CR ' + esc(f.cr) : ''}</div>${f.text ? `<div class="prose">${esc(f.text)}</div>` : ''}</div>`)}
+   ${sec('Encounters', list(c.encounters, (x, k) => `<details class="x" open><summary>⚔️ ${esc(x.name)}</summary><div>${x.text ? `<div class="prose">${fmt(x.text)}</div>` : ''}${list(foesFor(x), f => `<div class="statblock" style="margin:6px 0"><h4>${esc(f.name)}${f.count > 1 ? ' ×' + f.count : ''}</h4><div class="note">AC ${esc(f.ac ?? '–')} · HP ${esc(f.hp ?? '–')}${f.cr != null ? ' · CR ' + esc(f.cr) : ''}</div>${f.text ? `<div class="prose">${esc(f.text)}</div>` : ''}</div>`)}
       <button class="primary small" data-launch="${(c.encounters || []).indexOf(x)}">⚔️ Launch encounter</button></div></details>`), '')}
    ${sec('What might the players do?', list(c.decisions, (x, k) => `<div class="tip"><b>${esc(x.option)}</b>${x.outcome ? `<div class="prose">${fmt(x.outcome)}</div>` : ''}${x.next ? `<a class="btn small" href="${route('adventure', x.next)}">Go to ${esc(cache.nodes.find(z => z.id === x.next)?.title || 'scene')} ›</a>` : ''}<button class="small" data-choose="${(c.decisions || []).indexOf(x)}">✔ They chose this</button></div>`), '🔀')}
    ${sec('Treasure and rewards', (c.treasure || []).length ? `<ul>${c.treasure.map(t => `<li>${esc(t.qty > 1 ? t.qty + ' × ' : '')}${esc(t.item)}${t.value ? ` <span class="note">(${esc(t.value)})</span>` : ''}</li>`).join('')}</ul><button class="small primary" id="award">🎁 Award to the party</button>` : '', '💰')}
@@ -159,16 +162,17 @@ async function nodeHtml(n) {
   <div class="row" style="justify-content:space-between">${prev ? `<a class="btn" href="${route('adventure', prev.id)}">‹ ${esc(prev.title)}</a>` : '<span></span>'}${next ? `<a class="btn primary" href="${route('adventure', next.id)}">${esc(next.title)} ›</a>` : ''}</div>`;
 }
 
-async function setProgress(n, patch) {
+// patch can be a function of what is saved so far.
+export async function setProgress(n, patch) {
   const cur = cache.prog.get(n.id) || { campaign_id: S.camp.id, node_id: n.id, status: 'open', decisions: [], outcome: '', discoveries: '', bookmarked: false };
-  const row = { ...cur, ...patch, campaign_id: S.camp.id, node_id: n.id }; delete row.updated_at;
+  const row = { ...cur, ...(typeof patch === 'function' ? patch(cur) : patch), campaign_id: S.camp.id, node_id: n.id }; delete row.updated_at;
   const saved = await q(sb.from('scene_progress').upsert(row).select().single());
   cache.prog.set(n.id, saved); return saved;
 }
 
 // What the buttons that start a fight do in the guide: make it and open its page.
 // The tabletop passes its own, which starts the fight without leaving the map.
-async function openFight(name, opts, made) { const enc = await createEncounter(name, opts); await made?.(); location.hash = route('encounters', enc.id); }
+export async function openFight(name, opts, made) { const enc = await createEncounter(name, opts); await made?.(); location.hash = route('encounters', enc.id); }
 
 function wireNode(m, n, go = id => { location.hash = route('adventure', id); }, rerender = () => guidePage(m, n.id), launch = openFight) {
   const c = n.content || {};
@@ -181,7 +185,7 @@ function wireNode(m, n, go = id => { location.hash = route('adventure', id); }, 
   $$('[data-pdf]', m).forEach(b => act(b, async () => openBookPage(b.dataset.doc || 'adventure-book', +b.dataset.pdf)));
   $$('[data-launch]', m).forEach(b => act(b, async () => {
     const e = c.encounters[+b.dataset.launch];
-    await launch(e.name, { pcs: true, foes: e.foes || [], node: n.id, notes: e.text || '', rewards: e.rewards || {} }, () => setProgress(n, { status: 'in_progress' }));
+    await launch(e.name, { pcs: true, foes: foesFor(e), node: n.id, notes: e.text || '', rewards: e.rewards || {} }, () => setProgress(n, { status: 'in_progress' }));
   }));
   $$('[data-choose]', m).forEach(b => act(b, async () => {
     const x = c.decisions[+b.dataset.choose]; const p = cache.prog.get(n.id) || {};
@@ -240,7 +244,8 @@ function nodeDialog(n, kind, done, parent) {
    <label class="fld"><span>People, one per line: "Name: who they are"</span><textarea name="npcs" rows="3">${esc(pairs(c.npcs, x => `${x.name}: ${(x.text || '').replace(/\n/g, ' ')}`))}</textarea></label>
    <label class="fld"><span>Important dialogue</span><textarea name="dialogue" rows="3">${esc(c.dialogue || '')}</textarea></label>
    <label class="fld"><span>Possible decisions, one per line: "What they do => what happens"</span><textarea name="decisions" rows="3">${esc(pairs(c.decisions, x => `${x.option} => ${x.outcome || ''}`))}</textarea></label>
-   <label class="fld"><span>Encounter (optional): creatures one per line "2 x Name / AC 13 / HP 22 / CR 1"</span><input name="encname" placeholder="Encounter name" value="${esc(c.encounters?.[0]?.name || '')}"><textarea name="foes" rows="3" style="margin-top:6px">${esc(pairs(c.encounters?.[0]?.foes, f => `${f.count || 1} x ${f.name} / AC ${f.ac ?? ''} / HP ${f.hp ?? ''}${f.cr != null ? ' / CR ' + f.cr : ''}`))}</textarea></label>
+   <label class="fld"><span>Encounter (optional): creatures one per line "2 x Name / AC 13 / HP 22 / CR 1"</span><input name="encname" placeholder="Encounter name" value="${esc(c.encounters?.[0]?.name || '')}"><textarea name="foes" rows="3" style="margin-top:6px">${esc(pairs(c.encounters?.[0]?.foes, f => `${f.count ?? 1} x ${f.name} / AC ${f.ac ?? ''} / HP ${f.hp ?? ''}${f.cr != null ? ' / CR ' + f.cr : ''}`))}</textarea></label>
+   <label class="fld"><span>Guided steps (separate them with a blank line; the first line is the step's title). Left empty, they are made from the rest of the scene.</span><textarea name="steps" rows="5">${esc(stepsText(c.run))}</textarea></label>
    <label class="fld"><span>Treasure, one per line ("2 x Pearl (5 Crowns each)")</span><textarea name="treasure" rows="2">${esc(pairs(c.treasure, t => `${t.qty > 1 ? t.qty + ' x ' : ''}${t.item}${t.value ? ` (${t.value})` : ''}`))}</textarea></label>
    <label class="fld"><span>Rules that come up</span><textarea name="rules" rows="2">${esc(c.rules || '')}</textarea></label>
    <label class="fld"><span>🔒 Secrets and background</span><textarea name="secrets" rows="3">${esc(c.secrets || '')}</textarea></label>
@@ -261,7 +266,11 @@ function nodeDialog(n, kind, done, parent) {
           treasure: ln(v.treasure).map(l => { const m = l.match(/^(?:(\d+)\s*[x×]\s*)?(.*?)(?:\s*\(([^)]*)\))?$/i); return { qty: +m[1] || 1, item: m[2].trim(), value: m[3] || '' }; }),
         });
         const foes = ln(v.foes).map(l => { const parts = l.split('/').map(x => x.trim()); const m = parts[0].match(/^(?:(\d+)\s*[x×]\s*)?(.*)$/i); const g = k => parts.find(p => p.toUpperCase().startsWith(k))?.slice(k.length).trim();
-          const old = (c.encounters?.[0]?.foes || []).find(x => x.name === m[2].trim()); return { ...(old || {}), count: +m[1] || 1, name: m[2].trim(), ac: g('AC') ? +g('AC') : old?.ac ?? null, hp: g('HP') ? +g('HP') : old?.hp ?? null, cr: g('CR') ?? old?.cr ?? null }; });
+          const old = (c.encounters?.[0]?.foes || []).find(x => x.name === m[2].trim()); const foe = { ...(old || {}), count: m[1] ? +m[1] : 1, name: m[2].trim(), ac: g('AC') ? +g('AC') : old?.ac ?? null, hp: g('HP') ? +g('HP') : old?.hp ?? null, cr: g('CR') ?? old?.cr ?? null };
+          if (old?.size && (foe.hp !== old.hp || foe.count !== (old.count ?? 1))) delete foe.size; // (the DM's own numbers hold for any party)
+          return foe; });
+        const steps = v.steps.replace(/\r/g, '').trim();
+        if (steps !== stepsText(c.run).trim()) { if (steps) content.run = { ...(c.run || {}), steps: stepsFrom(steps, c.run?.steps) }; else delete content.run; }
         const rest = (c.encounters || []).slice(1);
         content.encounters = foes.length || v.encname ? [{ ...(c.encounters?.[0] || {}), name: v.encname || n?.title || 'Encounter', foes }, ...rest] : rest;
         const file = f.map?.files?.[0];
@@ -285,7 +294,7 @@ export async function scenePanel(el, id, { launch } = {}) {
   id = id || cache.nodes[0].id;
   const node = await q(sb.from('adventure_nodes').select('*').eq('id', id).single());
   el.innerHTML = `${seq.length ? '' : `<p class="note">This adventure has no scenes yet. <a href="${route('adventure', id)}" target="_blank" rel="noopener">Add some in the Adventure Guide</a>.</p>`}<div class="row"><select id="scenepick" aria-label="Jump to scene" style="flex:1">${seq.map(s => `<option value="${s.id}" ${s.id === id ? 'selected' : ''}>${ICON[cache.prog.get(s.id)?.status || 'open']} ${esc(pathOf(s.id).slice(1, -1).map(x => x.title).join(' › '))} › ${esc(s.title)}</option>`).join('')}</select><a class="btn small" href="${route('adventure', id)}" target="_blank" rel="noopener">Open full</a></div><div id="node">${await nodeHtml(node)}</div>`;
-  const go = nid => { S.camp.current_node = nid; tell('scene', nid); sb.from('campaigns').update({ current_node: nid }).eq('id', S.camp.id).then(() => {}); return scenePanel(el, nid, { launch }).then(() => el.scrollIntoView({ block: 'nearest' }), fail); };
+  const go = nid => { S.camp.current_node = nid; tell('scene', nid); dispatchEvent(new CustomEvent('7ds-scene', { detail: nid })); sb.from('campaigns').update({ current_node: nid }).eq('id', S.camp.id).then(() => {}); return scenePanel(el, nid, { launch }).then(() => el.scrollIntoView({ block: 'nearest' }), fail); };
   wireNode(el, node, go, () => scenePanel(el, id, { launch }).catch(fail), launch);
   $('#scenepick', el).onchange = e => go(e.target.value);
   $$('a[href*="/adventure/"]', el).forEach(a => { if (a.target === '_blank') return; a.onclick = e => { e.preventDefault(); go(a.getAttribute('href').split('/').pop()); }; });

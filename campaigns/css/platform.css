@@ -320,7 +320,7 @@ details.x>div{padding:0 12px 12px}
 .vtt>aside,.vtt>section{background:var(--paper);border:1px solid var(--line);border-radius:12px;min-height:0}
 /* the DM's open list lies over the map, beside its buttons (makeroom.js keeps it clear of the chat bar) */
 .vtt-side{position:absolute;left:74px;top:8px;bottom:10px;width:320px;z-index:5;display:flex;flex-direction:column;padding:10px;background:var(--paper);border:1px solid var(--line);border-radius:12px;box-shadow:0 8px 30px rgba(0,0,0,.45)}
-.vtt-side[data-list=scene]{width:clamp(340px,31vw,460px)}
+.vtt-side[data-list=scene],.vtt-side[data-list=guide]{width:clamp(340px,31vw,460px)}
 .vtt-side>.vtt-body{flex:1 1 auto;min-height:0;overflow:auto}
 /* windows the DM can drag by the title; .up = no room below, so it opens upward from the title */
 .vtt-side.up,.fcard.up,.vdice.up{flex-direction:column-reverse}
@@ -514,7 +514,7 @@ body.vtt-app .vtt{height:100vh}
   .vtt.gm .vtt-stage{height:calc(100dvh - 12px)}
   .fstrip{gap:6px;padding:4px 6px}.fs-round{order:0}.fstrip [data-foes]{font-size:13px}
   .fcard,.fcard.folded{bottom:60px}
-  .vtt.gm .vtt-side[data-list=scene]{height:72dvh}
+  .vtt.gm .vtt-side[data-list=scene],.vtt.gm .vtt-side[data-list=guide]{height:72dvh}
   #vhome{display:none}
   /* an open list lies over the round Chats button; an open chat lies over the list */
   body:not(:has(.cwin:not(.min))) .vtt.gm.panel-open .vtt-stage{z-index:58}
@@ -783,3 +783,26 @@ a.xref:hover{border-bottom-style:solid}
 #sndpop.gm{width:min(400px,calc(100vw - 16px));max-height:min(760px,calc(100dvh - 130px))}#sndpop h2{margin:0;font-size:18px}#sndpop>.row{margin-bottom:8px;flex:none;flex-wrap:nowrap;align-items:flex-start}#sndpop .s-in{overflow:auto;min-height:0}#sndpop .s-share{margin:8px 0}
 @media(max-width:900px){.s-chip,.s-x,.snd .small{min-height:44px}#sndpop{right:8px}}
 @media(prefers-reduced-motion:reduce){.s-chip.hit,#snd.playing span{animation:none}}
+
+/* the guided run (guided.js), as a page and as a window at the tabletop */
+.gr-page{max-width:820px}
+.grun{display:flex;flex-direction:column;gap:12px}
+.grun header h2{margin:0 0 4px}.grun header p{margin:0 0 4px}.gr-goal{font-weight:500}
+.gr-bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between;background:var(--brassbg);border:1px solid var(--brass);border-radius:10px;padding:8px 12px}
+.gr-steps{list-style:none;display:flex;flex-wrap:wrap;gap:6px;margin:0;padding:0}
+.gr-steps button{width:34px;min-height:34px;padding:0;border-radius:50%;font-weight:700;font-size:14px}
+.gr-steps .on{background:var(--sea);color:#f6ecd3;border-color:var(--gold)}.gr-steps .done{color:var(--green)}
+.gr-step h3{margin:0 0 8px;font-size:19px}.gr-do{overflow-wrap:anywhere}
+.gr-tools{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}.gr-tools button{text-align:left}
+.gr-ch,.gr-fight{border:1px solid var(--line);background:var(--paper2);border-radius:10px;padding:10px 12px;margin-top:12px}
+.gr-fight{display:flex;flex-direction:column;gap:8px;align-items:flex-start}.gr-fight details{width:100%}.gr-fight summary{cursor:pointer;color:var(--blue)}
+.gr-count{display:flex;align-items:center;gap:8px;margin-top:8px}.gr-count>span:first-child{min-width:78px}.gr-count button{min-width:38px;padding:0}
+.gr-dots{flex:1;display:flex;flex-wrap:wrap;gap:5px}.gr-dots i{width:16px;height:16px;border-radius:50%;border:2px solid var(--green)}.gr-dots i.f{border-color:var(--red)}.gr-dots i.on{background:var(--green)}.gr-dots i.f.on{background:var(--red)}
+.gr-end{font-weight:700;margin:8px 0 0}.gr-ch .note{margin:6px 0 0}
+.gr-next,.gr-off{border-top:1px solid var(--line);padding-top:10px}.gr-next h3,.gr-off h3{margin:0 0 8px}
+.gr-ways{display:flex;flex-direction:column;gap:6px;margin-top:8px}.gr-ways button{justify-content:space-between;text-align:left}.gr-ways small{display:block;font-size:13px;opacity:.85}
+.gr-nudge{background:light-dark(#dde9ef,#123042);border-left:5px solid var(--blue);border-radius:0 10px 10px 0;padding:8px 12px}.gr-nudge p{margin:2px 0 0;font-style:italic}
+.gr-pause{text-align:center;padding:12px 4px}.gr-pause .fld{text-align:left}
+.gr-foot{display:flex;flex-wrap:wrap;gap:8px;position:sticky;bottom:0;background:var(--paper);border-top:1px solid var(--line);padding:10px 0 4px;z-index:1}
+.gr-foot .primary{flex:1;min-width:150px}
+.linkish{background:none;border:0;padding:0;min-height:0;color:var(--blue);text-decoration:underline}

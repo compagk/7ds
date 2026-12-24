@@ -11,9 +11,22 @@ export const isDown = c => c.defeated || (c.hp != null && c.hp <= 0);
 
 // The GM's notes on a homebrew creature come along; a fight's stat blocks are for the GM only.
 const foeText = f => [f.text, f.secret && 'GM notes: ' + f.secret].filter(Boolean).join('\n\n');
+// A fight's creatures for the party at the table. A creature may carry changes for other party sizes
+// (size: { 3: { hp, count, text }, 5: … }): 3 counts for three or fewer, the highest for that many or more.
+// Until players have characters it is set for four.
+const sailors = () => activePlayers().filter(p => p.char_id);
+export const partyLevels = () => sailors().map(p => +p.level || 1);
+export function foesFor(e, n = sailors().length || 4) {
+  return (e?.foes || []).map(({ size, ...f }) => {
+    const k = Object.keys(size || {}).map(Number).sort((a, b) => a - b), at = n < 4 ? k.find(x => x < 4 && x >= n) : k.findLast(x => x > 4 && x <= n);
+    return { ...f, count: f.count ?? 1, ...(at ? size[at] : {}), ...(e.board?.path ? { board: e.board.path } : {}) };
+  }).filter(f => f.count > 0);
+}
+// Where a creature starts on its map, for the tabletop: kept with its stat block, which players never get.
+const startOf = (f, i) => f.at?.length || f.squares || f.model ? { place: { path: f.board || null, at: f.at?.[i] || f.at?.[f.at.length - 1] || null, squares: f.squares || 1, model: f.model || '' } } : {};
 export function foeRow(eid, f, n) {
   return { encounter_id: eid, campaign_id: S.camp.id, name: f.name + (n ? ' ' + n : ''), public_name: f.public_name ? f.public_name + (n ? ' ' + n : '') : null, kind: f.kind || 'monster', init_bonus: +f.init || 0, hp: +f.hp || null, hp_max: +f.hp || null, temp: 0,
-    ac: +f.ac || null, conditions: [], hidden: !!f.hidden, statblock: { cr: f.cr ?? null, text: foeText(f), abilities: f.abilities || [], source: f.source || '' }, uses: {}, notes: '', sort: 0, initiative: null, defeated: false, member_user: null };
+    ac: +f.ac || null, conditions: [], hidden: !!f.hidden, statblock: { cr: f.cr ?? null, text: foeText(f), abilities: f.abilities || [], source: f.source || '', ...startOf(f, Math.max(0, n - 1)) }, uses: {}, notes: '', sort: 0, initiative: null, defeated: false, member_user: null };
 }
 export function pcRow(eid, user, d) {
   return { encounter_id: eid, campaign_id: S.camp.id, name: d.name, kind: 'pc', member_user: user, init_bonus: initBonus(d), hp: hp(d), hp_max: hpMax(d), temp: +d.temp || 0, ac: ac(d), conditions: d.conditions || [], hidden: false, statblock: {}, uses: {}, notes: '', sort: 0, public_name: null, initiative: null, defeated: false };

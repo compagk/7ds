@@ -1,6 +1,8 @@
 // Encounter manager (Dungeon Master). Players follow along through the public mirror (party.js combatView).
 import { sb, S, $, $$, esc, q, toast, fail, act, dialog, closeDialog, on, route, CONDITIONS, ago } from './core.js';
 import { loadSheets, rewardDialog } from './party.js';
+import { storyFights, fightList } from './storyfights.js';
+import { openFight } from './adventure.js';
 import { fightModel, foeRow, pcRow, activePlayers, hasRewards, isDown } from './fightmodel.js';
 
 // GM Reference Manual p.15–16 (2014 SRD encounter math): XP by CR, thresholds by level, group multipliers.
@@ -21,11 +23,13 @@ export function difficulty(foes, levels) {
 
 export async function encountersPage(m, id) {
   if (id) return tracker(m, id);
-  const list = await q(sb.from('encounters').select('*').eq('campaign_id', S.camp.id).order('created_at', { ascending: false }));
+  const [list, story] = await Promise.all([q(sb.from('encounters').select('*').eq('campaign_id', S.camp.id).order('created_at', { ascending: false })), storyFights()]);
+  const fromStory = fightList(story, { open: true });
   const g = st => list.filter(e => e.status === st);
   const row = e => `<li><div class="main"><div class="t"><a href="${route('encounters', e.id)}">${esc(e.name)}</a> ${e.status === 'active' ? `<span class="tag ok">Round ${e.round}</span>` : ''}${e.difficulty ? ` <span class="tag">${esc(e.difficulty)}</span>` : ''}</div><div class="note">${e.status === 'ended' ? 'Ended ' + esc(ago(e.ended_at)) + (e.outcome ? ' · ' + esc(e.outcome.slice(0, 100)) : '') : 'Created ' + esc(ago(e.created_at))}</div></div><a class="btn small ${e.status === 'active' ? 'primary' : ''}" href="${route('encounters', e.id)}">${e.status === 'prepared' ? 'Open' : e.status === 'active' ? 'Resume' : 'Review'}</a></li>`;
   m.innerHTML = `<div class="pagehead"><div><h1>Encounters</h1><p>Prepare fights ahead of time, launch them from the Adventure Guide, or build one on the spot.</p></div><button class="primary" id="ne">⚔️ New encounter</button></div>
-   ${[['Running now', 'active'], ['Prepared', 'prepared'], ['Finished', 'ended']].map(([l, st]) => `<section class="card"><h2>${l}</h2>${g(st).length ? `<ul class="list">${g(st).map(row).join('')}</ul>` : '<p class="muted">None.</p>'}</section>`).join('')}`;
+   ${[['Running now', 'active'], ['Prepared', 'prepared'], ['From the adventure', ''], ['Finished', 'ended']].map(([l, st]) => !st ? (fromStory.html ? `<section class="card" id="storyf"><h2>${l}</h2><p class="note">Ready to run: stat blocks, numbers for the size of your party, and where everyone starts on the map. Start one here, from its scene, or from Fight at the table.</p>${fromStory.html}</section>` : '') : `<section class="card"><h2>${l}</h2>${g(st).length ? `<ul class="list">${g(st).map(row).join('')}</ul>` : '<p class="muted">None.</p>'}</section>`).join('')}`;
+  fromStory.wire(m, openFight);
   act($('#ne', m), async () => {
     const d = dialog(`<form id="nef"><h2>New encounter</h2><label class="fld"><span>Name</span><input name="name" maxlength="160" required placeholder="Reef ambush"></label><label class="check"><input type="checkbox" name="pcs" checked> Add the party's characters</label><div class="row end"><button type="button" onclick="this.closest('dialog').close()">Cancel</button><button class="primary">Create</button></div></form>`);
     $('#nef', d).onsubmit = async e => { e.preventDefault(); try { const enc = await createEncounter(e.target.name.value.trim(), { pcs: e.target.pcs.checked }); closeDialog(); location.hash = route('encounters', enc.id); } catch (x) { fail(x); } };

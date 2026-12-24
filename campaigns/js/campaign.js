@@ -19,7 +19,7 @@ const NAV_PLAYER = [
   ['Reference', [['library', '📖', 'Reference library']]]
 ];
 const NAV_GM = [
-  ['Command deck', [['home', '🧭', 'Overview'], ['table', '⚓', 'Run the game'], ['party', '👥', 'Party overview'], ['adventure', '🗺', 'Adventure guide'], ['encounters', '⚔️', 'Encounters'], ['screen', '🖥', 'GM screen ↗']]],
+  ['Command deck', [['home', '🧭', 'Overview'], ['table', '⚓', 'Run the game'], ['party', '👥', 'Party overview'], ['guided', '🧭', 'Guided run'], ['adventure', '🗺', 'Adventure guide'], ['encounters', '⚔️', 'Encounters'], ['screen', '🖥', 'GM screen ↗']]],
   ['The world', [['quests', '📜', 'Quests'], ['codex', '🏝', 'NPCs, factions & places'], ['homebrew', '🧪', 'Homebrew'], ['notes', '🔒', 'GM notes'], ['journal', '📓', 'Campaign journal'], ['handouts', '🖼', 'Handouts & maps']]],
   ['Sessions', [['sessions', '📅', 'Sessions & recaps']]],
   ['At the table', [['dice', '🎲', 'Dice roller'], ['chat', '💬', 'Campaign chat'], ['messages', '✉️', 'Private messages']]],
@@ -128,7 +128,7 @@ export async function open(cid, parts, view) {
   if (screen) removeDock(); else mountDock(page);
   const m = view;
   if (!full) m.innerHTML = '<div class="loading">Loading…</div>';
-  const gmOnly = ['live', 'screen', 'adventure', 'encounters', 'codex', 'homebrew', 'notes', 'sessions', 'crew', 'settings'];
+  const gmOnly = ['live', 'screen', 'adventure', 'guided', 'encounters', 'codex', 'homebrew', 'notes', 'sessions', 'crew', 'settings'];
   if (gmOnly.includes(page) && !isGM()) { m.innerHTML = `<div class="empty"><p>That page is for the Dungeon Master.</p><a class="btn" href="${route('home')}">Go to the overview</a></div>`; return; }
   const sub = parts.slice(1);
   switch (page) {
@@ -149,6 +149,7 @@ export async function open(cid, parts, view) {
     case 'calendar': case 'sessions': return (await import('./records.js')).sessionsPage(m, sub[0]);
     case 'encounters': return (await import('./combat.js')).encountersPage(m, sub[0]);
     case 'adventure': return (await import('./adventure.js')).guidePage(m, sub[0]);
+    case 'guided': return (await import('./guided.js')).guidedPage(m);
     case 'live': return (await import('./live.js')).livePage(m, sub[0]);
     case 'screen': return (await import('./gmscreen.js')).screenPage(m);
     case 'table': return (await import('./tabletop.js')).tablePage(m);
@@ -169,7 +170,7 @@ function nextSteps({ gm, sessions, nodes, players, waiting, rsvp }) {
     if (!players.length) out.push(['crew', '🗝', 'Invite your players', 'Make a link and send it to them']);
     const at = nodes.find(n => n.id === S.camp.current_node);
     if (!nodes.length) out.push(['adventure', '📥', 'Load or write an adventure', 'Scenes, quests, people and maps come with a published one']);
-    else out.push([['adventure', at?.id], '⏯', at ? 'Pick up the adventure' : 'Open the adventure', at ? at.title : 'Start at the first scene']);
+    else out.push(['guided', '🧭', at ? 'Carry on with the guided run' : 'Start the guided run', at ? at.title : 'The adventure one step at a time'], [['adventure', at?.id], '⏯', at ? 'Pick up the adventure' : 'Open the adventure', at ? at.title : 'Start at the first scene']);
     if (waiting) out.push([['journal', 'review'], '📓', `${waiting} journal ${waiting === 1 ? 'entry' : 'entries'} to approve`, 'Players see them once you do']);
     if (!live && !next) out.push(['sessions', '📅', 'Schedule the next session', '']);
   } else if (next && !rsvp.some(r => r.session_id === next.id)) out.push([['calendar', next.id], '📅', 'Say if you can come', `${next.title || 'Next session'} · ${when(next.starts_at)}`]);
