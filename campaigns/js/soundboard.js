@@ -37,7 +37,7 @@ function saveMix() {
 
 function credits() {
   const by = x => (Array.isArray(x.by) ? x.by : [[x.by, x.url]]).map(([n, u]) => u ? `<a href="${esc(u)}" target="_blank" rel="noopener">${esc(n)}</a>` : esc(n)).join(', ');
-  dialog(`<h2>Who made the sounds</h2><p>Everyone here gave their work to the public domain (CC0), so it may be played, changed and sold with the game. Thank you!</p>${[['Music', LIST.music], ['Scene sounds', LIST.scenes], ['Effects', LIST.effects]].map(([h, l]) => `<h3>${h}</h3><ul class="list">${l.map(x => `<li><span><b>${esc(x.name)}</b>: ${by(x)}</span></li>`).join('')}</ul>`).join('')}<div class="row end"><button type="button" onclick="this.closest('dialog').close()">Close</button></div>`, { wide: true });
+  dialog(`<h2>Who made the sounds</h2><p>What says "Made for 7 Deadly Seas" was made for this game, the theme song among it. Everyone else gave their work to the public domain (CC0), so all of it may be played, changed and sold with the game. Thank you!</p>${[['Music', LIST.music], ['Scene sounds', LIST.scenes], ['Effects', LIST.effects]].map(([h, l]) => `<h3>${h}</h3><ul class="list">${l.map(x => `<li><span><b>${esc(x.name)}</b>: ${by(x)}</span></li>`).join('')}</ul>`).join('')}<div class="row end"><button type="button" onclick="this.closest('dialog').close()">Close</button></div>`, { wide: true });
 }
 
 const nowText = m => [musicOf(m.music) && '♪ ' + musicOf(m.music).name, ...Object.keys(m.scenes || {}).map(k => sceneOf(k)?.name)].filter(Boolean).join(' · ');
@@ -56,7 +56,7 @@ export function soundboard(el) {
     ${fold('scenes', '🌊 Scene sounds', `<p class="note">Several can play at once.</p><div class="s-chips">${LIST.scenes.map(s => `<span class="s-scene">${chip('scene', s)}${slide(`data-level="${s.id}" hidden`, s.name + ' volume', .8)}</span>`).join('')}</div>`)}
     ${fold('music', '🎵 Music', `<div class="seg s-moods" role="group" aria-label="Kind of music">${LIST.moods.map(([k, l]) => `<button type="button" data-mood="${k}">${esc(l)}</button>`).join('')}</div>${LIST.moods.map(([k]) => `<div class="s-chips" data-list="${k}">${LIST.music.filter(m => m.mood === k).map(m => chip('music', m, '♪')).join('')}</div>`).join('')}<label class="s-next"><input type="checkbox" data-next> Carry on with the next piece when one ends</label>`)}
     <p class="muted" data-none hidden>No sound has that name.</p>
-    <p class="note">All of it is in the public domain. <button type="button" class="small ghost" data-credits>Who made it</button></p>`;
+    <p class="note">Made for this game or in the public domain. <button type="button" class="small ghost" data-credits>Who made it</button></p>`;
   el.replaceChildren(box);
 
   const setMood = k => { localStorage.setItem(MOOD, k); for (const b of $$('[data-mood]', box)) { const on = b.dataset.mood === k; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); } for (const l of $$('[data-list]', box)) l.hidden = l.dataset.list !== k; };
