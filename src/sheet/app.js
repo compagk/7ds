@@ -329,11 +329,19 @@ function roster(){return `<section class="welcome roster" style="background-imag
  <button class="rcard new" data-act="new"><span><b>+ New sailor</b><small>Guided builder, about ten minutes</small></span></button></div>`;}
 function stepInstall(){window.claude?.use?.('desktop')?.then?.(async dk=>{try{const st=await dk?.install?.state?.();const box=$('#inst');if(!box)return;if(st==='available'){box.innerHTML='<button class="primary" id="binst">Install as an app</button>';$('#binst').onclick=()=>dk.install.request();}else if(st==='installed'&&dk.install.open){box.innerHTML='<button id="binst">Open the app</button>';$('#binst').onclick=()=>dk.install.open();}}catch(e){}}).catch(()=>{});}
 
-function tabStory(c){const s=c.story,a=c.ambition;const q=(k,l,ph='')=>fld(l,area('story.'+k,s[k],ph));
+// The handbook's two story worksheets, in its own order and words. The builder and the Story tab both draw from these lists.
+const DREAMS=[['dream1','First Dream','Something you can act on soon'],['dream2','Greater Ambition','A goal for the voyage'],['dream3','Legendary Dream','Something that feels far out of reach'],['matters','A person or place that matters to me','Who or where would bring you home?'],['changed','What changed during this voyage?','Leave this until you have sailed a while']];
+const HORIZON=[['leaving','Why am I leaving?',''],['behind','Who or what am I leaving behind?',''],['cooperate','Why will I cooperate with this crew?',''],['promise','A promise, keepsake or unfinished obligation',''],['custom','A custom from home that matters to me','']];
+const PEOPLEQ={Human:'Who taught you a skill that changed your life?',Elf:'What change in the world has someone in your family witnessed?',Dwarf:'Which place or person taught you to endure hardship?',Orc:'What promise would you refuse to abandon?',Goblin:'What space did you make your own?',Halfling:'What tradition makes somewhere feel like home?',Giantkin:'What ordinary object had to be made differently for you?',Beastkin:'What is one surprising thing about your lineage that people misunderstand?',Tidekin:'What do you notice about a harbor that surface dwellers usually miss?',Drakekin:'Which family story do you believe, and why?',Hornborn:'What rumor about your ancestry do you wish people would stop repeating?',Skykin:'What view of the world would you most like to share?'};
+const storyQs=(c,list)=>list.map(([k,l,ph])=>fld(l,area('story.'+k,c.story[k],ph))).join('');
+const horizonQs=c=>storyQs(c,PEOPLEQ[c.people]?[...HORIZON,['peopleQ',PEOPLEQ[c.people],'']]:HORIZON);
+// The first four boxes of Before the Horizon are already answered elsewhere on the sheet, so they are shown filled in.
+const horizonWho=c=>`<dl class="who">${[['Character name / player',[c.name,c.player]],['People and natural gift / origin',[c.people,c.people&&people(c).gift+(c.giftChoice?` (${c.giftChoice})`:''),c.origin]],['Home island / occupation',[c.home,c.occupation]],['Three Unbound disciplines and their abilities',[c.disciplines.map(d=>`${d.name} (${d.ability})`).join(', ')]]].map(([l,v])=>`<div><dt>${l}</dt><dd>${esc(v.filter(Boolean).join(' / ')||'—')}</dd></div>`).join('')}</dl>`;
+function tabStory(c){const a=c.ambition;
  return `<div class="grid2"><section class="card"><h2>Dreams worth chasing</h2>
- ${q('dream1','First Dream')}${q('dream2','Greater Ambition')}${q('dream3','Legendary Dream')}${q('matters','A person or place that matters to me')}${q('changed','What changed during this voyage?')}</section>
+ ${storyQs(c,DREAMS)}</section>
  <section class="card"><h2>Before the horizon</h2>
- ${q('leaving','Why am I leaving?')}${q('behind','Who or what am I leaving behind?')}${q('cooperate','Why will I cooperate with this crew?')}${q('promise','A promise, keepsake or unfinished obligation')}${q('custom','A custom from home that matters to me')}</section></div>
+ ${horizonWho(c)}${horizonQs(c)}</section></div>
  <section class="card"><h2>Personal ambition project <small>pages 78–79</small></h2>
  <div class="fields">${fld('Current goal',inp('ambition.goal',a.goal))}${fld('Mentor',inp('ambition.mentor',a.mentor))}${fld('Materials',inp('ambition.materials',a.materials))}${fld('Target progress',sel('ambition.target',a.target,[2,4,6,8],{num:1}))}</div>
  <div class="prog"><span class="lbl">Progress</span>${pips(+a.progress||0,+a.target||4,'prog')}</div>
@@ -758,13 +766,11 @@ function bEquip(d){const b=d._b;const K=KITS.find(k=>k.k===b.kit);
  ${K?`<h3>${K.k}: choose your weapon</h3><div class="chips">${K.picks[0].map(p=>`<button class="chip ${b.kpick===p?'on':''}" data-bpick="${esc(p)}">${esc(p)}</button>`).join('')}</div>`:''}
  <p class="note">Heavy armor takes a later learning choice. There are no separate weapon mastery bonuses; weapons use the properties on page 55.</p>${mara('Mara takes the Deckhand kit with a longsword and packs carpenter’s tools. With her shield in one hand and sword in the other, she’ll have to free a hand to grab a rope.')}`;}
 
-const storyQ=(d,k,l,ph)=>fld(l,`<textarea data-k="story.${k}" id="f-story_${k}" rows="2" placeholder="${esc(ph)}">${esc(d.story[k])}</textarea>`);
-function bSea(d){const q=(k,l,ph)=>storyQ(d,k,l,ph);
- return `${bh(1,10,'Why go to sea?','Start with someone you care about. Give your sailor a name, a home and a trade. Who would come looking if you didn’t return? Tell another player why you want their sailor beside you.')}
+function bSea(d){return `${bh(1,10,'Why go to sea?','Start with someone you care about. Give your sailor a name, a home and a trade. Who would come looking if you didn’t return? Tell another player why you want their sailor beside you.')}
  ${mara('Mara Tideward can still mend a net in the dark. The family who taught her has lost two boats this season. She’s taken a berth on a larger ship to find out why.')}
  <div class="fields">${fld('Character name',inp('name',d.name,{ph:'What do people call you?'}))}${fld('Player',inp('player',d.player))}${fld('Trade',inp('occupation',d.occupation,{ph:'Net mender, cook, cartographer…'}))}${fld('Crew role',sel('crewRole',d.crewRole,[['','Decide later'],...ROLES]))}</div>
  <h3 class="bsec">Dreams worth chasing</h3><p class="note">Any of these can change after a meaningful turning point. Mara wants to find a missing boat, keep her family safe and become a blade master.</p>
- <div class="fields3">${q('dream1','First Dream','Something you can act on soon')}${q('dream2','Greater Ambition','A goal for the voyage')}${q('dream3','Legendary Dream','Something that feels far out of reach')}</div>
+ <div class="fields3">${storyQs(d,DREAMS)}</div>
  ${bHome(d)}${bPeople(d)}`;}
 function assemble(d){const c=JSON.parse(JSON.stringify(d));const b=c._b;delete c._b;
  c.abilities=finalScores(d);c.level=3;{const ch=[b.tool1,b.tool2].filter(Boolean);if(c.people==='Human'&&c.giftChoice&&!isSkill(c.giftChoice))ch.push(c.giftChoice);c.tools=ch.filter(x=>!LANGLIST.includes(x)).join('; ');c.languages=['Common',...ch.filter(x=>LANGLIST.includes(x))].join('; ');}
@@ -793,8 +799,8 @@ function bReview(d){const c=assemble(d);const p=people(c);const ok=STEPS.slice(0
  <p><b>Gear:</b> ${esc(c.weapons.map(w=>w.name).join(', ')||'—')}; ${esc(ARMOR[c.armor][0])}${c.shield?', shield':''}; 50 Crowns.</p>
  ${c.story.dream1?`<p><b>First Dream:</b> ${esc(c.story.dream1)}</p>`:''}</div></div>
  <h3 class="bsec">Before the Horizon</h3>
- <div class="grid2 tight"><div>${storyQ(d,'leaving','Why am I leaving?','')}${storyQ(d,'behind','Who or what am I leaving behind?','')}</div><div>${storyQ(d,'cooperate','Why will I cooperate with this crew?','')}${storyQ(d,'promise','A promise, keepsake or unfinished obligation','')}</div></div>
- <p class="note">${esc(people(d).n||'Your people')} question: ${esc({Human:'Who taught you a skill that changed your life?',Elf:'What change in the world has someone in your family witnessed?',Dwarf:'Which place or person taught you to endure hardship?',Orc:'What promise would you refuse to abandon?',Goblin:'What space did you make your own?',Halfling:'What tradition makes somewhere feel like home?',Giantkin:'What ordinary object had to be made differently for you?',Beastkin:'What is one surprising thing about your lineage that people misunderstand?',Tidekin:'What do you notice about a harbor that surface dwellers usually miss?',Drakekin:'Which family story do you believe, and why?',Hornborn:'What rumor about your ancestry do you wish people would stop repeating?',Skykin:'What view of the world would you most like to share?'}[d.people]||'')}</p>
+ <p class="note">All of these are optional. The first four come from the choices you’ve made; go back a step to change one.${PEOPLEQ[d.people]?'':' Your people have a question of their own, which appears here once you choose them.'}</p>
+ ${horizonWho(c)}<div class="qgrid">${horizonQs(d)}</div>
  ${mara('With Constitution +2, Mara starts with 12 HP and adds 8 twice, so she writes 28 for both current and maximum HP. Scale mail (14 + 2 Dexterity) and a shield give her AC 18. Her save DC is 8 + 2 + 3, or 13.')}
  <button class="primary huge" data-bfinish ${ok.some(x=>!x[1])?'disabled':''}>${d._b.editId?'Save changes to '+esc(c.name):'Create '+esc(c.name)}</button>`;}
 

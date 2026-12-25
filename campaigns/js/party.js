@@ -95,8 +95,8 @@ async function gmParty(m, focus, quiet) {
 
 function storyBits(d) {
   const s = d.story || {};
-  const bits = [['First Dream', s.dream1], ['Second Dream', s.dream2], ['Why leaving', s.leaving], ['Left behind', s.behind], ['Why cooperate', s.cooperate], ['Promise or keepsake', s.promise], ['Backstory', s.backstory]].filter(x => x[1]);
-  return (bits.length ? bits.map(([k, v]) => `<p><b>${k}:</b> ${esc(v)}</p>`).join('') : '') + (d.notes ? `<p><b>Player notes:</b></p><p class="prose">${esc(d.notes)}</p>` : '') || '<p class="muted">Nothing written yet.</p>';
+  const bits = [['First Dream', s.dream1], ['Greater Ambition', s.dream2], ['Legendary Dream', s.dream3], ['Person or place that matters', s.matters], ['Changed during the voyage', s.changed], ['Why leaving', s.leaving], ['Left behind', s.behind], ['Why cooperate', s.cooperate], ['Promise or keepsake', s.promise], ['Custom from home', s.custom], [`Question for their people${d.people ? ` (${d.people})` : ''}`, s.peopleQ], ['Backstory', s.backstory]].filter(x => x[1]);
+  return (bits.length ? bits.map(([k, v]) => `<p><b>${esc(k)}:</b> ${esc(v)}</p>`).join('') : '') + (d.notes ? `<p><b>Player notes:</b></p><p class="prose">${esc(d.notes)}</p>` : '') || '<p class="muted">Nothing written yet.</p>';
 }
 
 export async function loadSheets(players) {
