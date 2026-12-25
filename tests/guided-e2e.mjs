@@ -123,10 +123,11 @@ await step('Back goes from a scene to the one before it, all the way to the firs
 });
 await step('any page can be opened, paused or not, without marking anything done', async () => {
   const done = async () => JSON.stringify(ok(await gm.sb.from('scene_progress').select('node_id,status').eq('campaign_id', cid).order('node_id'))), was = await done();
-  await G.click('[data-pause]'); await G.waitForSelector('.gr-pause'); await G.click('.gr-foot [data-mode=pages]'); await G.screenshot({ path: `${SHOTS}/guided-pages.png`, fullPage: true });
-  await G.click('.gr-ways [data-step="2"]'); await at(G, 'Thugs step out'); assert.equal(await G.locator('.gr-pause').count(), 1); await G.click('[data-resume]'); await G.waitForSelector('.gr-pause', { state: 'detached' });
-  await G.click('.gr-foot [data-mode=pages]'); await G.click('[data-turn]:has-text("The warehouse")'); await scene(G, 'The warehouse');
-  await G.click('.gr-foot [data-mode=pages]'); await G.selectOption('#grpick', three); await G.click('[data-jump]'); await scene(G, 'The ship'); assert.equal(await G.locator('.gr-bar [data-return]').count(), 0);
+  await G.click('[data-pause]'); await G.waitForSelector('.gr-pause'); await G.waitForFunction(() => document.querySelectorAll('#grpages option').length > 5);
+  assert.deepEqual(await G.locator('#grpages optgroup').evaluateAll(a => a.map(x => [x.label, x.children.length])), [['Act one › The pier', 3], ['Act one › The warehouse', 2], ['Act one › The ship', 1]]); assert.equal(await G.locator('#grpages option:has-text("⚓")').count(), 0);
+  await G.selectOption('#grpages', one + ':2'); await at(G, 'Thugs step out'); assert.equal(await G.locator('.gr-pause').count(), 1); await G.click('[data-resume]'); await G.waitForSelector('.gr-pause', { state: 'detached' });
+  await G.selectOption('#grpages', two + ':0'); await scene(G, 'The warehouse');
+  await G.selectOption('#grpages', three + ':0'); await scene(G, 'The ship'); assert.equal(await G.locator('.gr-bar [data-return]').count(), 0);
   await G.click('[data-prev]'); await scene(G, 'The warehouse'); await G.click('[data-prev]'); await at(G, 'Thugs step out'); assert.equal(await done(), was);
 });
 const shut = async p => { await p.waitForTimeout(500); pages.splice(pages.indexOf(p), 1); await p.close(); };
@@ -153,6 +154,10 @@ await step('with a session running, either End session keeps the page and opens 
   await H.click('.grun [data-next]'); await at(H, 'Win the crowd'); await H.click('.grun [data-next]'); await at(H, 'Thugs step out');
   await H.screenshot({ path: `${SHOTS}/guided-table-end.png` }); await H.click('[data-tab=party]'); await H.click('#vsession'); await H.waitForSelector('#esf'); await H.click('#esf button.primary'); await H.waitForSelector('#esf', { state: 'hidden' });
   assert.equal((await state()).saved.at.step, 2); assert.equal(ok(await gm.sb.from('campaign_sessions').select('status').eq('id', s.id).single()).status, 'ended'); await shut(H);
+  // Every page where a session was ended has its anchor in the list, and the newest says that the guide opens there.
+  H = await fresh(); await at(H, 'Thugs step out'); await H.waitForFunction(() => document.querySelectorAll('#grpages option').length > 5);
+  const names = await H.locator('#grpages option').allTextContents(); assert.deepEqual(names.slice(0, 3), ['⚓ 1. Open on the pier', '⚓ 2. Win the crowd', '⚓ 3. Thugs step out (opens here)']); assert(!names.slice(3).some(n => /⚓|opens here/.test(n)));
+  await H.screenshot({ path: `${SHOTS}/guided-list.png` }); await shut(H);
   // A reload at the table goes back there too, and ending from the bar then does not lose the page they had got to.
   ok(await gm.sb.from('campaign_sessions').update({ status: 'live' }).eq('id', s.id));
   const guide = async () => { await H.waitForSelector('#vmap'); await H.waitForTimeout(1500); if (!await H.locator('.vguide').count()) await H.click('[data-tab=guide]'); };
