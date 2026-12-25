@@ -87,11 +87,11 @@ await step('a token dragged onto solid scenery climbs it, and another person see
 });
 await step('the graphics box: a speed test, and choices that stay on this device', async () => {
   await show(two); await M.waitForTimeout(1500); await drawn(M, 1); const shot = async () => { await M.evaluate(() => document.querySelector('#v3dwrap').__t3.update()); await M.waitForTimeout(500); return stats(M); }, cam = () => M.evaluate(() => document.querySelector('#v3dwrap').__t3.camPos()), before = await shot(), at = await cam();
-  await M.click('[data-v3=gfx]'); await M.click('[data-g=test]'); await M.waitForSelector('[data-g=out] table', { timeout: 60000 }); assert.equal(await M.locator('[data-g=out] tr').count(), 4); assert.deepEqual(await cam(), at, 'the view is back where it was');
-  await M.uncheck('[data-g=room]'); const bare = await shot(); assert.ok(bare.triangles < before.triangles - 10000, `${bare.triangles} of ${before.triangles}`); assert.ok(await M.locator('[data-v3=room]').isHidden());
-  await M.check('[name=v3dq][value=light]'); const light = await shot(); assert.ok(light.triangles < bare.triangles, 'no shadows');
-  await M.reload(); await M.waitForFunction(() => document.querySelector('#v3dwrap')?.__t3?.stats().models === 1); await M.click('[data-v3=gfx]'); assert.ok(!await M.isChecked('[data-g=room]')); assert.ok(await M.isChecked('[name=v3dq][value=light]')); assert.ok((await shot()).triangles <= light.triangles);
-  await M.check('[data-g=room]'); await M.check('[name=v3dq][value=auto]'); await M.waitForTimeout(1500); assert.ok((await shot()).triangles > bare.triangles); assert.ok(await M.locator('[data-v3=room]').isVisible());
+  await M.click('[data-v3=gfx]'); await M.click('[data-g=test]'); await M.waitForSelector('[data-g=out] table', { timeout: 60000 }); assert.equal(await M.locator('[data-g=out] tr').count(), 3); assert.deepEqual(await cam(), at, 'the view is back where it was');
+  assert.equal(await M.locator('[data-v3=room], [data-g=room]').count(), 0, 'the game room is gone'); assert.ok(before.triangles > 8000, 'the table is there');
+  await M.check('[name=v3dq][value=light]'); const light = await shot(); assert.ok(light.triangles < before.triangles, 'no shadows');
+  await M.reload(); await M.waitForFunction(() => document.querySelector('#v3dwrap')?.__t3?.stats().models === 1); await M.click('[data-v3=gfx]'); assert.ok(await M.isChecked('[name=v3dq][value=light]')); assert.ok((await shot()).triangles <= light.triangles);
+  await M.check('[name=v3dq][value=auto]'); await M.waitForTimeout(1500); assert.ok((await shot()).triangles > light.triangles);
   await M.check('[data-g=show]'); await M.click('[data-v3=gfx]'); await M.keyboard.down('e'); await M.waitForTimeout(2500); await M.keyboard.up('e'); assert.match(await M.innerText('.v3d-meter'), /pictures a second/);
 });
 await step('keys: W moves, Q and E turn, Z and X go up and down, and the view comes to rest', async () => {
