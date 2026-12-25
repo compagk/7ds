@@ -24,6 +24,7 @@ add('refs-book', 'Refs Book', 'gm', [
   ['tea', 1, 'Tea', [2], pg(2, '<p>Hot.</p>')], ['cake', 2, 'Cake', [3, 4], pg(3, '<p>Round.</p>' + '<p>More.</p>'.repeat(60)) + pg(4, '<p id="x">Square, see page 2.</p>')]]);
 const user = async (name) => { const sb = createClient(CFG.url, CFG.key, { auth: { persistSession: false } }), email = `${name}-${run}@example.com`; const u = ok(await sb.auth.signUp({ email, password: PASS, options: { data: { display_name: name } } })).user; return { sb, email, id: u.id }; };
 const dm = await user('refdm'), pl = await user('refpl');
+execFileSync('psql', [DB, '-qc', `insert into public.library_access (user_id) values ('${dm.id}') on conflict do nothing`]); // (this DM may use the books)
 const cid = ok(await dm.sb.rpc('create_campaign', { p_name: 'Refs test', p_description: '', p_settings: { starting_level: 3, max_level: 20, allow_import: true, godshards: true } }));
 execFileSync('psql', [DB, '-q', '-v', 'ON_ERROR_STOP=1'], { input: `insert into public.campaign_members (campaign_id, user_id, role, status) values ('${cid}', '${pl.id}', 'player', 'active') on conflict do nothing;` });
 const hand = ok(await dm.sb.from('handouts').insert([{ campaign_id: cid, kind: 'text', title: 'Recipe for Quince Jam', body: 'Boil it. Player Handbook, page 8 explains.', audience: 'party' }, { campaign_id: cid, kind: 'text', title: 'Secret Pantry Letter', body: 'Hidden.', audience: 'gm' }]).select());
@@ -60,13 +61,17 @@ await step('a player gets links only to what they may open, in quests and in cha
   await P.click('.msg a.xref'); await P.waitForSelector('#refdlg .book');
 });
 await step('links in a PDF page work in the reader, and Back returns', async () => {
-  const R = P = await D.context().newPage(); await R.goto(`${BASE}/reader/?file=../handbook.pdf#page=6`); await R.waitForSelector('.page[data-n="6"] a', { timeout: 15000 });
+  const mk = await browser.newPage(); await mk.setContent(Array.from({ length: 12 }, (_, i) => `<div style="height:900px;break-after:page"><h1 id="p${i + 1}">Page ${i + 1}</h1><a href="#p${(i + 4) % 12 + 1}">Go on</a></div>`).join('')); const pdf = await mk.pdf({ format: 'A4' }); await mk.close();
+  execFileSync('psql', [DB, '-qc', `insert into public.platform_admins (user_id) values ('${dm.id}') on conflict do nothing`]);
+  ok(await dm.sb.storage.from('library').upload('player-handbook/player-handbook.pdf', pdf, { upsert: true, contentType: 'application/pdf' })); ok(await dm.sb.rpc('admin_set_pdf', { p_doc: 'player-handbook', p_path: 'player-handbook/player-handbook.pdf' }));
+  execFileSync('psql', [DB, '-qc', `delete from public.platform_admins where user_id = '${dm.id}'`]);
+  const R = P = await D.context().newPage(); await R.goto(`${BASE}/reader/?doc=player-handbook#page=6`); await R.waitForSelector('.page[data-n="6"] a', { timeout: 15000 });
   const a = R.locator('.page[data-n="6"] a').first(), to = +(await a.getAttribute('href')).match(/\d+$/)[0]; await a.click(); await R.waitForFunction(n => Math.abs(window.__reader.current() - n) < 1, to);
   await R.goBack(); await R.waitForFunction(() => window.__reader.current() === 6);
 });
 await step('page numbers on the character sheet open the handbook', async () => {
   const B = P = await (await browser.newContext({ viewport: { width: 1200, height: 900 } })).newPage(); B.on('pageerror', e => errors.push(e.message));
   await B.goto(BASE + '/builder/'); await B.waitForTimeout(800); await B.evaluate(() => { const d = document.createElement('p'); d.id = 't'; d.textContent = 'See page 27, PH55 and page 12-foot.'; document.body.append(d); });
-  await B.waitForSelector('#t a'); assert.deepEqual(await texts(B, '#t a'), ['page 27', 'PH55']); assert.match(await B.getAttribute('#t a', 'href'), /handbook\.pdf.*#page=28$/);
+  await B.waitForSelector('#t a'); assert.deepEqual(await texts(B, '#t a'), ['page 27', 'PH55']); assert.match(await B.getAttribute('#t a', 'href'), /reader\/\?doc=player-handbook#page=28$/);
 });
 assert.deepEqual(errors, []); console.log('All reference checks passed.'); await browser.close();

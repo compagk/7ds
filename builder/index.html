@@ -272,7 +272,7 @@ Resources:`;for(let t of c){if(!t||typeof t!=`string`)throw Error(`@supabase/aut
 </script>
 </head><body>
 <header id="bar"><div class="brand"><svg viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="14" fill="none" stroke="currentColor" stroke-width="2"/><path d="M16 3 L19 16 L16 29 L13 16Z" fill="currentColor"/><path d="M3 16 L16 13 L29 16 L16 19Z" fill="currentColor" opacity=".6"/></svg><span>Plot &amp; Party</span></div>
-<button id="bhome">My sailors</button><a id="bcamp" class="barlink" href="../campaigns/" hidden>⚓ Campaigns</a><button id="bacct" hidden>Sign in</button><button id="bbook" hidden title="Open the Player Handbook (PDF) in a new tab">📖 Handbook</button><select id="picker" aria-label="Choose character"></select><button id="bnew">New</button><button id="bdup">Copy</button><button id="bexp">Back up / share</button><button id="bimp">Import</button><button id="bprint">Print</button><button id="bdel">Delete</button></header>
+<button id="bhome">My sailors</button><a id="bcamp" class="barlink" href="../campaigns/" hidden>⚓ Campaigns</a><button id="bacct" hidden>Sign in</button><button id="bbook" hidden title="Open the Player Handbook in a window of its own">📖 Handbook</button><select id="picker" aria-label="Choose character"></select><button id="bnew">New</button><button id="bdup">Copy</button><button id="bexp">Back up / share</button><button id="bimp">Import</button><button id="bprint">Print</button><button id="bdel">Delete</button></header>
 <main id="app"><p>Loading your character sheet…</p></main>
 <aside><h2>Dice log</h2><ul id="log"></ul></aside>
 <div id="toast" role="status" aria-live="polite"></div>
@@ -1276,12 +1276,14 @@ let liveCh=null;function cloudLive(){if(!cloud.sb||!cloud.user)return;if(liveCh)
  liveCh=cloud.sb.channel('own-chars').on('postgres_changes',{event:'UPDATE',schema:'public',table:'characters',filter:'owner=eq.'+cloud.user.id},p=>{const id=p.new?.id;if(!id||!p.new.data)return;if(hsh(cjson(p.new.data))===cloud.synced[id])return;clearTimeout(cloudLive.t);cloudLive.t=setTimeout(()=>{if(!cloud.busy)cpull(false);},300);}).subscribe();}
 document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&cloud.user&&!cloud.busy&&cloud.state!=='saving')cpull(false);});
 addEventListener('online',()=>{if(cloud.user)cpush();});
-// The Player Handbook in the site's reader, at a printed page (the file has the cover before page 0).
-const bookUrl=p=>'../reader/?file='+encodeURIComponent('../handbook.pdf')+'&title='+encodeURIComponent('Player Handbook')+(p?'#page='+(p+1):'');
-document.addEventListener('click',e=>{if(e.target.closest('#bbook'))window.open(bookUrl(),'_blank');});
+// The Player Handbook in the site's reading window, at a printed page (the file has the cover before page 0).
+// It opens for signed-in players of a campaign whose owner holds the books.
+const bookUrl=p=>'../reader/?doc=player-handbook'+(new URLSearchParams(location.search).get('campaign')?'&c='+encodeURIComponent(new URLSearchParams(location.search).get('campaign')):'')+(p?'#page='+(p+1):'');
+const bookWin=u=>{const w=Math.min(860,screen.availWidth),h=Math.round(screen.availHeight*.92),x=window.open(u,'7ds-read-handbook',`popup,width=${w},height=${h},left=${(screen.availLeft||0)+screen.availWidth-w},top=${screen.availTop||0}`);if(x)x.focus();else window.open(u,'_blank');};
+document.addEventListener('click',e=>{if(e.target.closest('#bbook'))return bookWin(bookUrl());const a=e.target.closest('a.pgref');if(a&&!e.ctrlKey&&!e.metaKey&&!e.shiftKey){e.preventDefault();bookWin(a.href);}});
 // Every "page 27" or "PH55" on the sheet opens the handbook there, and so do the page numbers in
 // lists (data-pg). Words inside buttons and fields stay as they are.
-(()=>{if(!window.supabase)return; // only the hosted site has the handbook file
+(()=>{if(!window.supabase)return; // only the hosted site has the reading window
  const RE=/\b(?:Player Handbook[\s,(]{1,2})?(?:pages?|p\.)\s*(\d{1,3})(?:[–-]\d{1,3})?(?![\w-])|\bPH(\d{1,3})(?:[–-]\d{1,3})?(?![\w-])/gi,LAST=122;
  const link=(t,p)=>{const a=document.createElement('a');a.className='pgref';a.href=bookUrl(+p);a.target='_blank';a.rel='noopener';a.title='Open the Player Handbook at page '+p;a.textContent=t;return a;};
  const mark=root=>{if(!root.isConnected||(root.nodeType===1?root:root.parentElement)?.closest('a,button,input,textarea,select,script,style,svg,label'))return;

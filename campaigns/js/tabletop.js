@@ -17,6 +17,7 @@ import { showMenu, closeMenu, place } from './menu.js';
 import { askItem } from './askgm.js';
 import { seaPlay } from './seaplay.js';
 import { storyFights, fightArgs } from './storyfights.js';
+import { readHref, readLink } from './popout.js';
 
 const isSlim = path => /\.slim\.glb$/.test(path || ''), slimPath = path => path.replace(/\.glb$/, '.slim.glb'); // (a model already made lighter, slim.js)
 const PARTY_START = 'Party start'; // (boardmake.js puts this marker down)
@@ -1149,8 +1150,8 @@ async function showHandout(id, crop = null) {
   const img = h.file_path && !/\.pdf$/i.test(h.file_path);
   v.innerHTML = `<div class="vtt-vhead"><b>${esc(h.title)}</b>${crop ? ' <span class="tag">part</span>' : ''}<span class="spacer"></span>
       ${st.gm && img ? `<button class="small" id="vvrot" title="Turn the picture a quarter turn clockwise (for everyone)">↻ Rotate</button><button class="small" id="vvcrop" title="Drag a box to show players just that part">✂️ Crop</button>${crop ? '<button class="small" id="vvwhole">Show the whole page</button>' : ''}` : ''}
-      <button class="small" id="vvclose" aria-label="Close the handout">✕ Close</button></div>
-    <div class="vtt-vbody">${h.file_path ? (img ? `<div class="vcrop"><div class="vrot"><img data-file="${esc(h.file_path)}" alt="${esc(h.title)}" draggable="false"></div><div id="vcbox" hidden></div></div>` : `<a class="btn" data-file="${esc(h.file_path)}" target="_blank" rel="noopener">Open the PDF</a>`) : ''}${h.body && !crop ? `<div class="prose">${fmt(h.body)}</div>` : ''}</div>`;
+      ${readLink({ handout: h.id })}<button class="small" id="vvclose" aria-label="Close the handout">✕ Close</button></div>
+    <div class="vtt-vbody">${h.file_path ? (img ? `<div class="vcrop"><div class="vrot"><img data-file="${esc(h.file_path)}" alt="${esc(h.title)}" draggable="false"></div><div id="vcbox" hidden></div></div>` : `<a class="btn" data-read href="${esc(readHref({ handout: h.id }))}">📄 Open the PDF</a>`) : ''}${h.body && !crop ? `<div class="prose">${fmt(h.body)}</div>` : ''}</div>`;
   v.hidden = false; st.viewId = id;
   $('#vvclose', v).onclick = closeView;
   hydrateFiles(v);
@@ -1235,7 +1236,8 @@ async function sheetPane() {
 async function handList() {
   const el = $('[data-pane=hand]', st.m);
   const rows = bookSort(await q(sb.from('handouts').select('id,title,body,file_path').eq('campaign_id', S.camp.id).order('revealed_at', { ascending: false })));
-  el.innerHTML = rows.length ? `<ul class="list vtt-list">${rows.map(h => `<li><a href="#" class="main" data-open="${h.id}">${esc(h.title)}</a></li>`).join('')}</ul>` : '<p class="muted">Nothing has been shared yet.</p>';
+  el.innerHTML = rows.length ? `<ul class="list vtt-list">${rows.map(h => `<li><a href="#" class="main" data-open="${h.id}">${esc(h.title)}</a>${readLink({ handout: h.id }, '🗗')}</li>`).join('')}</ul>` : '<p class="muted">Nothing has been shared yet.</p>';
+  import('./library.js').then(l => l.loadDocs()).then(docs => el.insertAdjacentHTML('afterbegin', docs.filter(d => d.pdf_path && d.audience === 'player').map(d => `<p>${readLink({ doc: d.doc }, '📖 ' + esc(d.title), 'btn')}</p>`).join('')), () => {});
   $$('[data-open]', el).forEach(a => a.onclick = e => { e.preventDefault(); showHandout(a.dataset.open); });
 }
 

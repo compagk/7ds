@@ -2,12 +2,13 @@
 // Each card shows something from the campaign or the books. Cards are for reading: hit points, turns
 // and scene progress are changed at the table and show here at once. (Notes can be written in.)
 // The layout and how it is saved are in screenwin.js; where cards go on the page is in screengrid.js.
-import { sb, S, $, $$, esc, q, toast, fail, act, dialog, closeDialog, confirmBox, on, route, fmt, clean, uid, sg, keptFile, fileUrl, uploadFile, tell } from './core.js';
+import { sb, S, $, $$, esc, q, toast, fail, act, dialog, closeDialog, confirmBox, on, route, fmt, clean, uid, sg, keptFile, uploadFile, tell } from './core.js';
 import { screenStore, cardKey, pageAt, addCard, addPage, inScreenWindow, hasAssistant, openAssistant } from './screenwin.js';
 import { COLS, arrange, settle, group, placeAt, linkTo, takeOut, resizeTo, swap, nextTo } from './screengrid.js';
 import { loadDocs, loadToc, enhanceBook, dropTitle, QUICK } from './library.js';
 import { walkBar, reveal } from './walk.js';
 import { landAt } from './refs.js';
+import { readHref } from './popout.js';
 import { sceneView } from './adventure.js';
 import { prompterCard } from './prompter.js';
 import { loadSheets } from './party.js';
@@ -477,10 +478,10 @@ async function codexCard(el, ctx) {
 async function handCard(el, ctx) {
   const r = await q(sb.from('handouts').select('*').eq('id', ctx.card.ref).maybeSingle()); if (!r) return gone(el, 'handout');
   ctx.title(r.title);
-  const pdf = /\.pdf$/i.test(r.file_path || ''), url = r.file_path ? await (pdf ? fileUrl : keptFile)(r.file_path) : '';
+  const pdf = /\.pdf$/i.test(r.file_path || ''), url = !r.file_path ? '' : pdf ? readHref({ handout: r.id, embed: true }) : await keptFile(r.file_path);
   if (!ctx.alive()) return;
   el.innerHTML = !r.file_path ? `<div class="prose">${fmt(r.body)}</div>` : !url ? '<p class="muted">The file is not available.</p>'
-    : pdf ? `<iframe class="gs-pdf" src="${esc(url)}" title="${esc(r.title)}"></iframe>` : `<a href="${esc(url)}" target="_blank" rel="noopener" title="Open full size"><img class="gs-img" src="${esc(url)}" alt="${esc(r.title)}"></a>`;
+    : pdf ? `<iframe class="gs-pdf" src="${esc(url)}" title="${esc(r.title)}"></iframe>` : `<a data-read href="${esc(readHref({ handout: r.id }))}" title="Open in a window of its own"><img class="gs-img" src="${esc(url)}" alt="${esc(r.title)}"></a>`;
 }
 
 async function noteCard(el, ctx) {

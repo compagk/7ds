@@ -27,6 +27,7 @@ execFileSync('psql', [DB, '-qc', `insert into public.library_docs (doc, title, a
   ('adventure-book', 't-shoal', 9002, 'Shoal', 903, '{903}', '<h2>Shoal</h2><h4>Read the chart</h4><p>Nothing to say.</p>', ''),
   ('adventure-book', 't-lagoon', 9003, 'Lagoon', 902, '{902}', '<h2>Lagoon</h2><blockquote class="readaloud">The lagoon glows.</blockquote><p>Wait.</p><blockquote class="readaloud">Something hums.</blockquote>', '') on conflict do nothing;`]);
 const gm = await account('Keeper'), mara = await account('Mara');
+execFileSync('psql', [DB, '-qc', `insert into public.library_access (user_id) values ('${gm.id}') on conflict do nothing`]); // (this DM may use the books)
 const cid = ok(await gm.sb.rpc('create_campaign', { p_name: 'Screen test', p_description: '', p_settings: { starting_level: 3, max_level: 20, allow_import: true, godshards: true } }));
 const inv = ok(await gm.sb.from('campaign_invites').insert({ campaign_id: cid, label: '' }).select().single());
 ok(await mara.sb.rpc('join_campaign', { p_code: inv.code }));
