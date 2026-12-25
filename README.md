@@ -16,3 +16,5 @@ The builder is a single file. Weapons and gear come from the D&D System Referenc
 The soundboard plays only public domain (CC0) music and sounds. Who made them is listed in `campaigns/sounds/CREDITS.md`; `tools/sounds/build.py` makes the files.
 
 `campaigns/index.html` lists the scripts of each page so the browser fetches them all at once. After changing which script imports which, run `python3 tools/preload.py`.
+
+Whole adventures can be uploaded and saved as one file (`campaigns/js/advpack.js`). What such a file holds is described at the top of `campaigns/js/advmodel.js`; how a written document is read is in `campaigns/js/advdoc.js`.

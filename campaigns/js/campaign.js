@@ -172,7 +172,7 @@ export async function open(cid, parts, view) {
     case 'handouts': return (await import('./records.js')).handoutsPage(m, sub[0]);
     case 'calendar': case 'sessions': return (await import('./records.js')).sessionsPage(m, sub[0]);
     case 'encounters': return (await import('./combat.js')).encountersPage(m, sub[0]);
-    case 'adventure': return (await import('./adventure.js')).guidePage(m, sub[0]);
+    case 'adventure': if (sub[0] === 'upload' || sub[0] === 'save') return (await import('./advpack.js')).page(m, sub[0], sub[1]); return (await import('./adventure.js')).guidePage(m, sub[0]);
     case 'guided': return (await import('./guided.js')).guidedPage(m);
     case 'live': return (await import('./live.js')).livePage(m, sub[0]);
     case 'screen': return (await import('./gmscreen.js')).screenPage(m);

@@ -56,7 +56,7 @@ export async function guidePage(m, id) {
   const entries = await named;
   const bookmarks = cache.nodes.filter(n => cache.prog.get(n.id)?.bookmarked);
   m.innerHTML = `<div class="pagehead"><div><h1>Adventure guide</h1><p>${pathOf(id).slice(0, -1).map(n => `<a href="${route('adventure', n.id)}">${esc(n.title)}</a>`).join(' › ') || 'Choose a scene'}</p></div>
-   <div class="row">${scenesInOrder().length ? `<a class="btn primary" href="${route('guided')}">🧭 Guided run</a>` : ''}${S.camp.current_node && S.camp.current_node !== id ? `<a class="btn" href="${route('adventure', S.camp.current_node)}">⏯ Resume where you left off</a>` : ''}<button id="addroot">➕ Add adventure</button><button id="importb">📥 Load a published adventure</button></div></div>
+   <div class="row">${scenesInOrder().length ? `<a class="btn primary" href="${route('guided')}">🧭 Guided run</a>` : ''}${S.camp.current_node && S.camp.current_node !== id ? `<a class="btn" href="${route('adventure', S.camp.current_node)}">⏯ Resume where you left off</a>` : ''}<button id="addroot">➕ Add adventure</button><button id="importb">📥 Load a published adventure</button><a class="btn" href="${route('adventure', 'upload')}">📦 Upload an adventure</a><a class="btn" href="${route('adventure', 'save', pathOf(id)[0]?.id)}">⬇ Save as a file</a></div></div>
    <div class="guide"><nav class="tree" aria-label="Adventure contents">${bookmarks.length ? `<p class="note" style="margin:4px 8px">Bookmarks</p><ul>${bookmarks.map(b => `<li><a href="${route('adventure', b.id)}">🔖 ${esc(b.title)}</a></li>`).join('')}</ul><hr style="border:0;border-top:1px solid var(--line)">` : ''}${treeHtml(id)}</nav>
    <div>${waysHtml(node, entries)}<div id="node">${await nodeHtml(node)}</div></div></div>`;
   wireNode(m, node);
@@ -74,6 +74,7 @@ function waysHtml(node, entries) {
 function emptyGuide(m) {
   m.innerHTML = `<div class="pagehead"><div><h1>Adventure guide</h1><p>Run an adventure scene by scene: read-aloud text, checks, encounters, decisions and treasure, with your progress saved as you go.</p></div></div>
    <div class="cards"><section class="card"><h2>📥 Load a published adventure</h2><p>Bring in <b>The Dawning Sea</b> (or <b>The Last Lantern</b>) from the official Adventure Book, already split into chapters, locations and scenes.</p><button class="primary" id="importb">Choose an adventure</button></section>
+   <section class="card"><h2>📦 Upload an adventure</h2><p>Bring in a whole adventure at once, from a file another GM gave you or from your own Word document, PDF, pictures and maps.</p><a class="btn primary" href="${route('adventure', 'upload')}">Upload an adventure</a></section>
    <section class="card"><h2>✒️ Write your own</h2><p>Build an adventure of your own with the same structure. Everything stays private to Dungeon Masters.</p><button id="addroot">Start an adventure</button></section></div>`;
   act($('#importb', m), () => importDialog(m));
   act($('#addroot', m), () => nodeDialog(null, 'adventure', () => guidePage(m)));

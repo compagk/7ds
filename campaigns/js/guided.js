@@ -16,10 +16,12 @@ import { cutDialog, clock } from './intro.js';
 // ---------------------------------------------------------------- the steps of a scene
 export function runOf(c, title = '') {
   if (c.run?.steps?.length) return { off: [], next: [], ...c.run };
-  const steps = [], add = (title, text, more = {}) => { if (text || more.read || more.fight) steps.push({ title, do: text || '', ...more }); };
+  const steps = [], add = (title, text, more = {}) => { if (text || more.read || more.fight || more.show) steps.push({ title, do: text || '', ...more }); };
   const lines = (a, f) => (a || []).map(f).filter(Boolean).join('\n');
-  if (spokenOf(c).length) add('Set the scene', c.objectives || '', { read: true });
-  else add('Set the scene', c.objectives || c.summary);
+  // Pictures that came with an uploaded adventure are handouts too, and its maps can go on the table.
+  const pics = (c.maps || []).filter(x => x.handout && x.file_path), map = pics.find(x => x.grid != null), more = { ...(pics.length ? { show: pics.map(x => x.label) } : {}), ...(map ? { board: { name: map.label, path: map.file_path, grid: map.grid } } : {}) };
+  if (spokenOf(c).length) add('Set the scene', c.objectives || '', { read: true, ...more });
+  else add('Set the scene', c.objectives || c.summary, more);
   add('Have this ready', c.prep);
   add('People here', lines(c.npcs, x => `${x.name}: ${String(x.text || '').replace(/\s+/g, ' ').slice(0, 220)}`));
   add('What they may try', lines(c.checks, x => x.text && /\bDC\b/.test(x.text) ? x.text : `${x.dc ? `DC ${x.dc} ` : ''}${x.skill || ''}${x.text ? ': ' + x.text : ''}`));
@@ -47,6 +49,7 @@ export function stepsFrom(text, old = []) {
 //   seen    the cutscenes the players have been shown
 //   trail   the scenes played before this one, for ‹ Back: [{ at, back }], the newest last
 //   saved   the page where they last pressed End session: { at, back, trail, paused, when }
+//   ends    every page where they pressed it: "node:step" -> when
 const who = () => ({ campaign_id: S.camp.id, subject_type: 'member', subject_id: 'guided-run' });
 const fresh = node => ({ at: { node, step: 0 }, back: [], paused: null, marks: {}, trail: [] });
 const good = v => v && v.at && (v.at.node || v.at.title != null) && Array.isArray(v.back) ? { paused: null, marks: {}, trail: [], ...v } : null;
@@ -77,7 +80,7 @@ async function sitting() {
 // The page being played becomes the one the guide opens on next time. Also called when the session is ended
 // from the table's bar, maybe without a guide open in this window.
 let panel = null; // the guide drawn in this window, if any
-const ending = v => ({ ...v, saved: { at: v.at, back: v.back, trail: v.trail, paused: v.paused, when: new Date().toISOString() } });
+const ending = v => ({ ...v, ends: v.at.node ? { ...v.ends, [v.at.node + ':' + (v.at.step || 0)]: new Date().toISOString() } : v.ends, saved: { at: v.at, back: v.back, trail: v.trail, paused: v.paused, when: new Date().toISOString() } });
 export async function keepPlace() {
   if (panel?.alive()) return panel.keep();
   if (!await sitting()) return; // nobody has moved in the guide since it was last kept
@@ -91,7 +94,7 @@ const text = t => esc(t).replace(/\n/g, '<br>');
 // Draws the guided run into el. launch starts a fight without leaving; table does things on the map
 // (see the tabletop); without it, maps open the tabletop and handouts are shown there.
 export async function guidedPanel(el, { launch = openFight, table = null } = {}) {
-  let st = null, row = null, nodes = [], pages = [], node = null, run = null, hand = new Map(), mode = '', drift = null, saving = 0, seq = 0, encOpen = false, left = null;
+  let st = null, row = null, nodes = [], pages = [], node = null, run = null, hand = new Map(), mode = '', drift = null, saving = 0, seq = 0, encOpen = false, left = null, steps = new Map();
   const alive = () => el.isConnected && !!S.camp;
   // A long scene can be two with one title: say which part.
   const title = id => {
@@ -148,7 +151,7 @@ export async function guidedPanel(el, { launch = openFight, table = null } = {})
   const before = () => { const t = [...st.trail]; while (t.length) { const x = t.pop(); if (!x.at.node || nodes.some(n => n.id === x.at.node)) return { ...x, trail: t }; } const id = beside(-1); return id ? { at: { node: id, step: LAST }, back: [], trail: [] } : null; };
   const turnTo = async to => { playing(to.at.node); drift = null; await change(to); };
   const pageBack = () => { if (st.at.node && st.at.step > 0) return change({ at: { ...st.at, step: st.at.step - 1 } }); const to = before(); if (to) return turnTo(to); };
-  const jump = id => turnTo({ at: { node: id, step: 0 }, back: [], trail: trailed() });
+  const jump = (id, k) => id === st.at.node ? change({ at: { ...st.at, step: k } }) : turnTo({ at: { node: id, step: k }, back: [], trail: trailed() });
 
   // The page they are on is where the guide opens next time.
   async function keep() { st = ending(st); left = null; draw(); const done = save(); writeNow?.(); await done; }
@@ -197,25 +200,34 @@ export async function guidedPanel(el, { launch = openFight, table = null } = {})
     const end = c.fail && f >= c.fail ? 'Too many failures.' : s >= c.need ? (c.fail ? 'They did it.' : 'That is all of them.') : '';
     return `<div class="gr-ch"><b>${esc(c.name)}</b>${c.dc ? ` <span class="check">DC ${esc(c.dc)}</span>` : ''}${c.fail ? line('s', 'Successes', s, c.need) + line('f', 'Failures', f, c.fail) : line('s', 'So far', s, c.need)}${end ? `<p class="gr-end" role="status">${end}</p>` : ''}${c.note ? `<p class="note">${esc(c.note)}</p>` : ''}</div>`;
   };
-  const scenePick = go => `<div class="row"><select id="grpick" aria-label="Another scene" style="flex:1">${scenesInOrder().map(s => `<option value="${s.id}" ${s.id === st.at.node ? 'selected' : ''}>${esc(pathOf(s.id).slice(-2, -1).map(x => x.title).join(''))} › ${esc(title(s.id))}</option>`).join('')}</select><button class="small ${go === 'data-jump' ? 'primary' : ''}" ${go}>Go there</button></div>`;
+  const scenePick = () => `<div class="row"><select id="grpick" aria-label="Another scene" style="flex:1">${scenesInOrder().map(s => `<option value="${s.id}" ${s.id === st.at.node ? 'selected' : ''}>${esc(pathOf(s.id).slice(-2, -1).map(x => x.title).join(''))} › ${esc(title(s.id))}</option>`).join('')}</select><button class="small" data-pickgo>Go there</button></div>`;
 
   const offHtml = () => `<section class="gr-off" aria-label="Off the path"><h3>↪ They went off track</h3>
     <p class="note">Your place is kept. Wherever you go from here, one button brings you back to this step.</p>
     ${run && st.at.node && run.back ? `<div class="gr-nudge"><b>To bring them back</b><p>${text(run.back)}</p></div>` : ''}
     ${run && st.at.node && run.off.length ? `<h4>If they…</h4>${run.off.map((o, i) => { const id = idFor(o); return `<details class="x"><summary>${esc(o.if)}</summary><div><p>${text(o.do)}</p><div class="row">${id ? `<button class="small primary" data-offgo="${i}">Go to ${esc(title(id))}</button>` : ''}<button class="small" data-happened="${i}">✔ Note that this happened</button></div></div></details>`; }).join('')}` : ''}
-    <h4>Somewhere else in the adventure</h4>${scenePick('data-pickgo')}
+    <h4>Somewhere else in the adventure</h4>${scenePick()}
     <h4>Somewhere of your own</h4><form class="row" id="grfree"><input name="t" maxlength="120" required placeholder="The smuggler’s cousin’s boat" aria-label="Name this detour" style="flex:1"><button class="small">Start the detour</button></form>
     <div class="row end"><button class="small" data-mode="">Close</button></div></section>`;
 
-  // Any page of the adventure, for looking ahead or putting the guide where the players really are.
-  const pagesHtml = () => {
-    const ways = [[beside(-1), '‹ ', ''], [beside(1), '', ' ›']].filter(w => w[0]);
-    return `<section class="gr-off" aria-label="All pages"><h3>☰ Go to any page</h3>
-      ${st.at.node ? `<h4>In this scene</h4><div class="gr-ways">${run.steps.map((x, k) => `<button class="small" data-step="${k}" ${k === st.at.step ? 'disabled' : ''}><span>${k + 1}. ${esc(x.title)}</span></button>`).join('')}</div>` : ''}
-      <h4>Another scene</h4>${ways.length ? `<div class="row gr-beside">${ways.map(([id, a, b]) => `<button class="small" data-turn="${id}">${a}${esc(title(id))}${b}</button>`).join('')}</div>` : ''}${scenePick('data-jump')}
-      <p class="note">Looking around marks nothing as done, and ‹ Back brings you back here.</p>
-      <div class="row end"><button class="small" data-mode="">Close</button></div></section>`;
+  // Every page of the adventure in one list, for looking ahead or putting the guide where the players really
+  // are. An anchor marks the pages where a session was ended; the guide opens on the newest of them.
+  const pageOptions = () => {
+    const last = st.saved?.at, ended = (id, k) => st.ends?.[id + ':' + k] || same(last, { node: id, step: k });
+    return (st.at.node ? '' : `<option value="" selected disabled>${esc(st.at.title || 'A detour')}</option>`) + scenesInOrder().map(s => {
+      const list = (s.id === node?.id && run ? run.steps.map(x => x.title) : steps.get(s.id)) || ['First page'];
+      return `<optgroup label="${esc([...pathOf(s.id).slice(-2, -1).map(x => x.title), title(s.id)].join(' › '))}">${list.map((t, k) => `<option value="${s.id}:${k}" ${s.id === st.at.node && k === st.at.step ? 'selected' : ''}>${ended(s.id, k) ? '⚓ ' : ''}${k + 1}. ${esc(t)}${same(last, { node: s.id, step: k }) ? ' (opens here)' : ''}</option>`).join('')}</optgroup>`;
+    }).join('');
   };
+  const pagesHtml = () => `<label class="gr-pages"><span>Go to page</span><select id="grpages">${pageOptions()}</select><small class="note">⚓ marks the pages where you ended a session.</small></label>`;
+  // The names of the pages come after the guide is on screen; scenes without steps of their own need all their text.
+  async function loadPages() {
+    const from = () => sb.from('adventure_nodes'), got = await q(from().select('id,steps:content->run->steps').eq('campaign_id', S.camp.id).eq('kind', 'scene'));
+    for (const n of got) if (n.steps?.length) steps.set(n.id, n.steps.map(x => x.title));
+    const bare = got.filter(n => !n.steps?.length).map(n => n.id);
+    for (let i = 0; i < bare.length; i += 50) for (const n of await q(from().select('id,title,content').in('id', bare.slice(i, i + 50)))) steps.set(n.id, runOf(n.content || {}, n.title).steps.map(x => x.title));
+    const list = alive() && $('#grpages', el); if (list) list.innerHTML = pageOptions();
+  }
 
   const nextHtml = () => {
     const seen = new Set(), ways = run.next.map(x => ({ ...x, id: idFor(x) })).filter(x => x.id && x.id !== st.at.node && !seen.has(x.id) && seen.add(x.id));
@@ -233,8 +245,9 @@ export async function guidedPanel(el, { launch = openFight, table = null } = {})
     const reads = !s?.read ? [] : s.read === true ? spokenOf(c) : [s.read];
     const own = !!fight && !!s.board?.id && s.board.id === fight.board?.id && boardState(fight) !== 'gone'; // (the encounter's own buttons open it)
     const board = s?.board && (table ? table.isOn(s.board) : false);
-    const panelHtml = mode === 'off' ? offHtml() : mode === 'pages' ? pagesHtml() : '';
+    const panelHtml = mode === 'off' ? offHtml() : '';
     el.innerHTML = `<div class="grun ${st.paused ? 'paused' : ''}" data-at="${esc(at)}">
+      ${pagesHtml()}
       ${from ? `<div class="gr-bar"><span>↪ Detour from <b>${esc(place(from))}</b>${from.node ? `, step ${(from.step || 0) + 1}` : ''}</span><button class="small primary" data-return>↩ Return</button></div>` : ''}
       ${drift ? `<div class="gr-bar"><span>You opened <b>${esc(title(drift))}</b>.</span><span class="row"><button class="small" data-follow>Go there as a detour</button><button class="small" data-stay>Stay here</button></span></div>` : ''}
       ${left ? `<div class="gr-bar"><span>Opened where you last ended a session. You had gone on to <b>${esc(place(left.at))}</b>${left.at.node ? `, step ${(left.at.step || 0) + 1}` : ''}.</span><button class="small" data-goon>Go there</button></div>`
@@ -264,7 +277,7 @@ export async function guidedPanel(el, { launch = openFight, table = null } = {})
         ${rest.length ? `<details class="x"><summary>Other fights in this scene (${rest.length})</summary><div>${rest.map(fightBox).join('')}</div></details>` : ''}
         <p class="note"><button type="button" class="linkish" data-full>Open everything in this scene</button></p>`}
       <footer class="gr-foot"><button data-prev ${i || before() ? '' : 'disabled title="This is the first page"'}>‹ Back</button>${!free && i < steps.length - 1 ? `<button class="primary" data-next>Next: ${esc(steps[i + 1].title)} ›</button>` : '<span class="spacer"></span>'}
-        <div class="gr-more"><button class="small" data-mode="pages" aria-expanded="${mode === 'pages'}">☰ All pages</button><button class="small" data-mode="off" aria-expanded="${mode === 'off'}" title="They went off track">↪ Off track</button>${st.paused ? '' : '<button class="small" data-pause>⏸ Pause</button>'}<button class="small" data-end title="Keep this page as the one the guide opens on next time">⚓ End session</button></div></footer></div>`;
+        <div class="gr-more"><button class="small" data-mode="off" aria-expanded="${mode === 'off'}" title="They went off track">↪ Off track</button>${st.paused ? '' : '<button class="small" data-pause>⏸ Pause</button>'}<button class="small" data-end title="Keep this page as the one the guide opens on next time">⚓ End session</button></div></footer></div>`;
     wire({ i, s, steps, free });
     if (was !== at) { const top = mode ? $('.gr-off', el) : null, box = el.closest('.vtt-body'); if (top) top.scrollIntoView({ block: 'nearest' }); else if (box) box.scrollTop = 0; }
   }
@@ -273,14 +286,14 @@ export async function guidedPanel(el, { launch = openFight, table = null } = {})
     const c = node?.content || {}, step = k => change({ at: { ...st.at, step: k } });
     const all = (sel, fn) => $$(sel, el).forEach(b => act(b, () => fn(b)));
     all('[data-step]', b => step(+b.dataset.step)); all('[data-prev]', pageBack); all('[data-next]', async () => { await step(i + 1); await begin(node.id); });
-    all('[data-turn]', b => jump(b.dataset.turn)); all('[data-end]', endHere); all('[data-goon]', async () => { const to = left; playing(to.at.node); await change(to); });
+    $('#grpages', el).onchange = e => { const [id, k] = e.target.value.split(':'); jump(id, +k).catch(fail); };
+    all('[data-end]', endHere); all('[data-goon]', async () => { const to = left; playing(to.at.node); await change(to); });
     all('[data-mode]', async b => { mode = mode === b.dataset.mode ? '' : b.dataset.mode; draw(); });
     all('[data-go]', b => goTo(b.dataset.go)); all('[data-return]', goBack);
     all('[data-pause]', () => change({ paused: { note: '', since: new Date().toISOString() } })); all('[data-resume]', () => change({ paused: null }));
     all('[data-follow]', () => goTo(drift, { detour: true }));
     all('[data-stay]', async () => { drift = null; playing(st.at.node); draw(); });
     all('[data-pickgo]', () => { const id = $('#grpick', el).value; if (id === st.at.node) { toast('You are already there.'); return; } return goTo(id, { detour: true }); });
-    all('[data-jump]', () => { const id = $('#grpick', el).value; if (id === st.at.node) { toast('You are already there.'); return; } return jump(id); });
     all('[data-offgo]', b => goTo(idFor(run.off[+b.dataset.offgo]), { detour: true }));
     all('[data-happened]', async b => { await setProgress({ id: node.id }, d => ({ decisions: [...(d.decisions || []), { text: run.off[+b.dataset.happened].if, at: new Date().toISOString() }] })); b.textContent = '✔ Noted'; });
     all('[data-mark]', async b => {
@@ -328,7 +341,7 @@ export async function guidedPanel(el, { launch = openFight, table = null } = {})
   if (!going) reopen();
   // Ended from the table's bar before moving on from the page it opened on: the place they had got to stays too.
   panel = { alive, keep: () => left ? null : keep() };
-  await show();
+  await show(); loadPages().catch(e => console.warn(e)); // (without them the list still opens every scene)
   const moved = id => { if (!alive() || !order.some(n => n.id === id)) return; drift = id && st.at.node && id !== st.at.node ? id : null; draw(); };
   const stop = on('win:guide', v => { if (!alive()) return stop(); if (!good(v)) return; const typing = el.contains(document.activeElement) && document.activeElement.matches('textarea,input'); st = good(v); left = null; drift = null; if (!typing) show().catch(fail); });
   const stopScene = on('win:scene', id => alive() ? setTimeout(() => moved(id), 150) : stopScene());
