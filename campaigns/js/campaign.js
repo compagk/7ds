@@ -5,7 +5,7 @@ import { hookSound, leaveSound } from './sound.js';
 import { soundButton } from './soundboard.js';
 import { mountDock, removeDock, dockBadge, popMessage, showing } from './dock.js';
 import * as dock from './dock.js';
-import { loadNicks, hookNicks } from './nicks.js';
+import { loadNicks, readNicks, hookNicks } from './nicks.js';
 import { entryRoute, memberRoute, activityRoute, loadNodes, nodeFor } from './ways.js';
 import { reportDialog } from './bugs.js';
 import { openScreen, openAssistant, GM_ASSISTANT, hasAssistant } from './screenwin.js';
@@ -34,24 +34,41 @@ function trailTo(page) {
 }
 const SHEET_TABS = { character: 'play', progression: 'learn', powers: 'tech', inventory: 'gear' };
 
+// All a campaign needs, asked for at once: one wait for the server instead of one after the other.
+let asked = null;
+const noUnread = () => ({ channels: {}, dms: {}, mentions: 0 });
+function ask(cid) {
+  const a = { cid, user: S.user.id, at: Date.now(),
+    camp: q(sb.from('campaigns').select('*').eq('id', cid).maybeSingle()),
+    me: q(sb.from('campaign_members').select('*').eq('campaign_id', cid).eq('user_id', S.user.id).maybeSingle()),
+    party: q(sb.rpc('party', { p_campaign: cid })), channels: q(sb.from('channels').select('*').eq('campaign_id', cid).order('sort')),
+    unread: q(sb.rpc('unread', { p_campaign: cid })).catch(() => null), admin: loadAdmin(), nicks: readNicks(cid) };
+  for (const p of Object.values(a)) p?.catch?.(() => {}); // (whoever is not a member hears so from load)
+  return a;
+}
+// The page is opening straight into a campaign: ask before the rest of the site is ready.
+export const warm = (cid, page) => { asked = ask(cid); code(page || 'home'); };
+let campsAsk = null;
+const myCampaigns = () => campsAsk ||= q(sb.rpc('my_campaigns')).then(x => { S.camps = x; }, () => {}).finally(() => { campsAsk = null; });
+
 export async function load(cid, force) {
   if (!force && loadedFor === cid && S.camp?.id === cid) return;
-  const [camp, me] = await Promise.all([
-    q(sb.from('campaigns').select('*').eq('id', cid).maybeSingle()),
-    q(sb.from('campaign_members').select('*').eq('campaign_id', cid).eq('user_id', S.user.id).maybeSingle())
-  ]);
+  const a = asked?.cid === cid && asked.user === S.user.id && Date.now() - asked.at < 15000 ? asked : ask(cid); asked = null;
+  const [camp, me] = await Promise.all([a.camp, a.me]);
   if (!camp || !me) throw new Error('This campaign does not exist, or you are not a member of it.');
   if (me.status !== 'active') throw new Error('The Dungeon Master has not approved you yet.');
   S.camp = camp; S.me = me;
-  await Promise.all([loadParty(), loadChannels(), loadUnread(), loadAdmin(), loadNicks().catch(e => console.warn('nicknames', e))]);
-  if (!S.camps.length) S.camps = await q(sb.rpc('my_campaigns')).catch(() => []);
+  const [party, channels, unread] = await Promise.all([a.party, a.channels, a.unread, a.admin, loadNicks(a.nicks).catch(e => console.warn('nicknames', e))]);
+  setParty(party); S.channels = channels; S.unread = unread || noUnread();
+  if (!S.camps.length) a.camps = myCampaigns().then(() => { if (S.camp?.id === cid) fillSwitcher(cid); }); // (only the list in the header waits for it)
   loadedFor = cid;
   clearHandlers();
   connectRealtime(cid);
 }
 let adminFor = null;
 async function loadAdmin() { if (adminFor === S.user.id) return; S.admin = !!(await q(sb.rpc('is_admin')).catch(() => false)); adminFor = S.user.id; }
-export async function loadParty() { S.party = await q(sb.rpc('party', { p_campaign: S.camp.id })); S.me = { ...S.me, ...(S.party.find(p => p.user_id === S.user.id) || {}) }; }
+export async function loadParty() { setParty(await q(sb.rpc('party', { p_campaign: S.camp.id }))); }
+function setParty(rows) { S.party = rows; S.me = { ...S.me, ...(S.party.find(p => p.user_id === S.user.id) || {}) }; }
 export async function loadChannels() { S.channels = await q(sb.from('channels').select('*').eq('campaign_id', S.camp.id).order('sort')); }
 export async function loadUnread() { S.unread = await q(sb.rpc('unread', { p_campaign: S.camp.id })).catch(() => S.unread) || { channels: {}, dms: {}, mentions: 0 }; }
 
@@ -113,10 +130,15 @@ function hookGlobal() {
 }
 let currentPage = 'home';
 
+// The script of each page, fetched while the campaign's data is on its way.
+const CODE = { chat: () => import('./chat.js'), messages: () => import('./chat.js'), dice: () => import('./dice.js'), quests: () => import('./records.js'), codex: () => import('./records.js'), notes: () => import('./records.js'),
+  journal: () => import('./records.js'), handouts: () => import('./records.js'), calendar: () => import('./records.js'), sessions: () => import('./records.js'), homebrew: () => import('./homebrew.js'), encounters: () => import('./combat.js'),
+  adventure: () => import('./adventure.js'), guided: () => import('./guided.js'), live: () => import('./live.js'), screen: () => import('./gmscreen.js'), table: () => import('./tabletop.js'), library: () => import('./library.js') };
+const code = page => CODE[page]?.().catch(() => {}); // (if it fails, the page itself says so)
 export async function open(cid, parts, view) {
   const page = parts[0] || 'home';
   if (S.camp?.id !== cid) leaveSound(); // (while it is still known who we were there)
-  await load(cid);
+  code(page); await load(cid);
   clearHandlers(); hookGlobal(); hookNicks(); hookSound(); soundButton();
   currentPage = page;
   fillSwitcher(cid);
@@ -247,6 +269,7 @@ export function bridgeSheet() {
 }
 
 async function choosePage(m) {
+  if (!S.camps.length) await myCampaigns();
   const mine = await q(sb.from('characters').select('id,name,data,updated_at').eq('owner', S.user.id).order('updated_at', { ascending: false }));
   const elsewhere = new Set(S.camps.filter(c => c.id !== S.camp.id && c.character).map(c => c.character.id));
   const st = S.camp.settings || {};

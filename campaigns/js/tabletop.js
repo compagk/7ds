@@ -85,6 +85,7 @@ export async function tablePage(m) {
   else $$('[data-rt]', m).forEach(a => a.onclick = e => { e.preventDefault(); rtab(a.dataset.rt); });
   document.removeEventListener('click', openHere); document.addEventListener('click', openHere);
   st.sea = seaPlay(seaTable(st));
+  if (localStorage.getItem('7ds-vtt-3d') === '1') { import('./table3d.js').catch(() => {}); import('../../vendor/three-3d.js').catch(() => {}); } // the 3D view follows the lists: fetch it meanwhile
   await reload();
   if (gm) {
     st.room = makeRoom(m, { docked: makeWay, changed: tabsLit });
@@ -133,6 +134,10 @@ async function reload(parts = LISTS, { quiet = false } = {}) {
   const cid = S.camp.id, my = st, n = ++my.asks, need = new Set(parts), rev = { ...my.rev }, before = quiet && tableSig();
   if (my.gm && !my.modelsLoaded) need.add('models');
   const use = (part, rows, set) => { if (n < (my.applied[part] || 0)) return; my.applied[part] = n; set(rows); if ((my.rev[part] || 0) !== (rev[part] || 0)) later(part); };
+  // The DM's boards and models don't depend on what is on the table, so they are asked for right away.
+  const allBoards = my.gm && need.has('boards') ? q(sb.from('vtt_boards').select('*').eq('campaign_id', cid).order('sort').order('created_at')) : null;
+  const allModels = my.gm && need.has('models') ? q(sb.from('vtt_models').select('*').eq('campaign_id', cid).order('name')).catch(() => null) : null;
+  allBoards?.catch(() => {}); // (a failure shows below, where it is used)
   if (need.has('state')) {
     const row = (await q(sb.from('vtt_state').select('*').eq('campaign_id', cid).maybeSingle())) || { campaign_id: cid, board_id: null, spotlight: null };
     if (st !== my) return false;
@@ -140,7 +145,7 @@ async function reload(parts = LISTS, { quiet = false } = {}) {
   }
   if (need.has('boards')) {
     const table = st.state.board_id;
-    const rows = st.gm ? bookSort(await q(sb.from('vtt_boards').select('*').eq('campaign_id', cid).order('sort').order('created_at')))
+    const rows = st.gm ? bookSort(await allBoards)
       : table ? await q(sb.from('vtt_boards').select('*').eq('id', table)) : [];
     if (st !== my) return false;
     use('boards', rows, x => { st.boards = x; });
@@ -152,11 +157,12 @@ async function reload(parts = LISTS, { quiet = false } = {}) {
     my.pieces = board?.id; st.tokens = []; st.props = []; my.applied.tokens = my.applied.props = 0; need.add('tokens').add('props').add('sea');
   }
   const get = (part, ask) => need.has(part) ? ask() : null;
+  if (board?.map_path) keptFile(board.map_path).catch(() => {}); // the map comes along with the pieces
   const [tokens, props, models] = await Promise.all([
     get('tokens', () => board ? q(sb.from('vtt_tokens').select('*').eq('board_id', board.id).order('created_at')) : []),
     // 3D: scenery on this board. The DM has the whole model list; players get only what is in play.
     get('props', () => board ? q(sb.from('vtt_props').select('*').eq('board_id', board.id).order('created_at')).catch(() => null) : []),
-    get('models', () => st.gm ? q(sb.from('vtt_models').select('*').eq('campaign_id', cid).order('name')).catch(() => null) : null)]);
+    allModels]);
   if (st !== my) return false;
   if (models) { st.models = models; my.modelsLoaded = true; }
   if (st.board?.id !== board?.id) return false; // moved to another board meanwhile: a newer reload has it
