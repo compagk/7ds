@@ -76,6 +76,12 @@ export async function drawMini(el) {
   act($('#lreward', el), () => rewardDialog(players.filter(p => sheets.get(p.user_id))));
 }
 
+// For the guided run's own End session: true if a session was running, and its recap is now open.
+export async function endRunning() {
+  const [s] = await q(sb.from('campaign_sessions').select('*').eq('campaign_id', S.camp.id).eq('status', 'live').order('started_at', { ascending: false, nullsFirst: false }).limit(1));
+  if (s) await endSession(s); return !!s;
+}
+
 async function endSession(s, done) {
   // Draft a recap from what was recorded in the Adventure Guide during this session.
   const since = s.started_at || new Date(Date.now() - 6 * 3600e3).toISOString();
@@ -88,7 +94,7 @@ async function endSession(s, done) {
   const lines = [];
   for (const p of prog) { if (p.status === 'completed' || p.outcome || (p.decisions || []).length) lines.push(`• ${title(p.node_id)}${p.outcome ? ': ' + p.outcome : ''}${(p.decisions || []).filter(d => d.at >= since).map(d => '\n   – ' + d.text).join('')}`); }
   for (const e of encs) if (e.status === 'ended') lines.push(`• Fought: ${e.name}${e.outcome ? ' (' + e.outcome + ')' : ''}`);
-  const d = dialog(`<form id="esf"><h2>End the session</h2><p>Your place in the adventure is already saved. Write a recap for the players; it goes to the Session recaps channel and the calendar when you publish it.</p>
+  const d = dialog(`<form id="esf"><h2>End the session</h2><p>The page you are on in the guided run is kept for next time. Write a recap for the players; it goes to the Session recaps channel and the calendar when you publish it.</p>
     <label class="fld"><span>Recap</span><textarea name="recap" rows="10">${esc(s.recap || lines.join('\n'))}</textarea></label>
     <label class="check"><input type="checkbox" name="pub" checked> Publish the recap to players now</label>
     <label class="check"><input type="checkbox" name="next"> Schedule the next session</label>
@@ -98,6 +104,7 @@ async function endSession(s, done) {
     try {
       await q(sb.from('campaign_sessions').update({ status: 'ended', ended_at: new Date().toISOString(), recap: v.recap }).eq('id', s.id));
       if (v.pub && v.recap.trim()) await q(sb.rpc('publish_recap', { p_session: s.id }));
+      await (await import('./guided.js')).keepPlace().catch(fail);
       closeDialog(); toast('Session saved. Fair winds!'); done?.();
       if (v.next) setTimeout(() => sessionDialog(null, [s], () => {}), 300);
     } catch (x) { fail(x); }
