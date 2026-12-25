@@ -1,10 +1,12 @@
 // Reads the text out of a Word document, a PDF or a text file, in the browser. Nothing is uploaded.
+// For an adventure (advpack.js), pics(target) keeps a Word document's pictures: a line { pic } stands
+// where each one was, and quoted or boxed paragraphs are marked { quote }.
 import { linesOf, tableLines } from './brewsort.js';
 
-export async function readDocument(file) {
+export async function readDocument(file, pics = null) {
   if (file.size > 100 * 1024 * 1024) throw new Error('Documents can be up to 100 MB.');
   const n = file.name.toLowerCase();
-  if (n.endsWith('.docx')) return docx(new Uint8Array(await file.arrayBuffer()));
+  if (n.endsWith('.docx')) return docx(new Uint8Array(await file.arrayBuffer()), pics);
   if (n.endsWith('.pdf')) return pdf(await file.arrayBuffer());
   if (/\.(txt|md|markdown|text)$/.test(n) || file.type.startsWith('text/plain')) return linesOf(await file.text());
   throw new Error(/\.(doc|odt|rtf|pages)$/.test(n) ? 'Save this document as .docx or .pdf first, then choose that file.' : 'Choose a Word document (.docx), a PDF, or a text file.');
@@ -30,16 +32,19 @@ async function unzip(bytes, name) {
   }
   throw bad();
 }
-async function docx(bytes) {
+async function docx(bytes, pics) {
   const xml = new DOMParser().parseFromString(await unzip(bytes, 'word/document.xml'), 'application/xml');
   const kids = (el, tag) => [...el.children].filter(c => c.localName === tag), val = el => [...(el?.attributes || [])].find(a => a.localName === 'val')?.value;
   const text = p => { let t = ''; const walk = n => { for (const c of n.children) { if (c.localName === 't') t += c.textContent; else if (c.localName === 'tab') t += ' '; else if (c.localName === 'br' || c.localName === 'cr') t += '\n'; else if (c.localName === 'noBreakHyphen') t += '-'; else if (!['pPr', 'rPr', 'del', 'Fallback', 'txbxContent'].includes(c.localName)) walk(c); } }; walk(p); return t.replace(/\u00a0/g, ' '); };
   const out = [];
+  const rels = pics ? new Map([...new DOMParser().parseFromString(await unzip(bytes, 'word/_rels/document.xml.rels').catch(() => '<x/>'), 'application/xml').getElementsByTagName('*')].filter(r => r.localName === 'Relationship').map(r => [r.getAttribute('Id'), r.getAttribute('Target')])) : null;
   const para = p => {
+    if (pics) for (const b of p.getElementsByTagName('*')) if (b.localName === 'blip') { const f = pics(rels.get([...b.attributes].find(a => a.localName === 'embed')?.value) || ''); if (f) out.push({ t: [...p.getElementsByTagName('*')].find(x => x.localName === 'docPr')?.getAttribute('descr') || '', h: 0, pic: f }); }
     const t = text(p).trim(), pr = kids(p, 'pPr')[0], style = val(pr && kids(pr, 'pStyle')[0]) || '', lvl = /^heading\s*(\d)/i.exec(style), outline = val(pr && kids(pr, 'outlineLvl')[0]);
     if (!t) { out.push({ t: '', h: 0 }); return; }
     const h = /^title$/i.test(style) ? 1 : lvl ? +lvl[1] + 1 : outline != null && +outline < 9 ? +outline + 2 : 0;
     if (h) { out.push({ t: '', h: 0 }, { t: t.replace(/\s*\n\s*/g, ' '), h }); return; }
+    if (pics && /quote|read.?aloud|box/i.test(style)) { out.push({ t: t.replace(/\s*\n\s*/g, ' '), h: 0, quote: true }); return; }
     const runs = [...p.getElementsByTagName('*')].filter(r => r.localName === 'r' && text(r).trim()), bold = runs.length && t.length < 80 && !t.includes('\n') && runs.every(r => { const b = kids(r, 'rPr')[0] && kids(kids(r, 'rPr')[0], 'b')[0]; return b && !/^(0|false)$/.test(val(b) || ''); });
     const list = pr && kids(pr, 'numPr').length ? '• ' : '';
     if (bold) out.push({ t, h: 0, soft: true });

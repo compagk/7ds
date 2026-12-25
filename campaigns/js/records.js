@@ -329,7 +329,13 @@ export function handoutDialog(h, done, preset = {}) {
       closeDialog(); toast('Handout saved.'); done?.(saved);
     } catch (x) { fail(x); b.disabled = false; b.textContent = 'Save'; }
   };
-  act($('#hdel', d), async () => { if (!await confirmBox('Delete this handout?', 'Delete', true)) return; await q(sb.from('handouts').delete().eq('id', h.id)); if (h.file_path && !h.file_path.startsWith('lib:')) await sb.storage.from('files').remove([h.file_path]); closeDialog(); done?.(); });
+  act($('#hdel', d), async () => { if (!await confirmBox('Delete this handout?', 'Delete', true)) return; await q(sb.from('handouts').delete().eq('id', h.id)); if (h.file_path && !h.file_path.startsWith('lib:') && !await inUse(h.file_path)) await sb.storage.from('files').remove([h.file_path]); closeDialog(); done?.(); });
+}
+
+// A map can be a handout, a board and a picture in the guide at once: the file stays while anything shows it.
+async function inUse(path) {
+  const has = (t, col) => sb.from(t).select('id').eq('campaign_id', S.camp.id).like(col, `%${path}%`).limit(1);
+  return (await Promise.all([has('handouts', 'file_path'), has('vtt_boards', 'map_path'), has('adventure_nodes', 'content->>maps'), has('adventure_nodes', 'content->>encounters'), has('adventure_nodes', 'content->>run')].map(q))).some(r => r.length);
 }
 
 // ---------------------------------------------------------------- sessions and calendar
