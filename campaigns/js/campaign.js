@@ -1,5 +1,5 @@
 // Campaign shell: navigation, overview, character choice, crew and invitations, settings.
-import { sb, S, $, $$, esc, q, toast, fail, dialog, closeDialog, act, ago, when, artUrl, uploadArt, clearHandlers, connectRealtime, on, ART, avatar, isGM, route, confirmBox, peopleArt, nameOf, PEOPLES, go } from './core.js';
+import { sb, S, $, $$, esc, q, toast, fail, dialog, closeDialog, act, ago, when, artUrl, uploadArt, clearHandlers, connectRealtime, on, ART, avatar, isGM, route, confirmBox, peopleArt, nameOf, PEOPLES, go, tell } from './core.js';
 import { setChrome, fillSwitcher } from './main.js';
 import { hookSound, leaveSound } from './sound.js';
 import { soundButton } from './soundboard.js';
@@ -8,6 +8,7 @@ import * as dock from './dock.js';
 import { loadNicks, readNicks, hookNicks } from './nicks.js';
 import { entryRoute, memberRoute, activityRoute, loadNodes, nodeFor } from './ways.js';
 import { reportDialog } from './bugs.js';
+import { lookPicker } from './lookpick.js';
 import { openScreen, openAssistant, GM_ASSISTANT, hasAssistant } from './screenwin.js';
 
 let loadedFor = null;
@@ -57,7 +58,7 @@ export async function load(cid, force) {
   const [camp, me] = await Promise.all([a.camp, a.me]);
   if (!camp || !me) throw new Error('This campaign does not exist, or you are not a member of it.');
   if (me.status !== 'active') throw new Error('The Dungeon Master has not approved you yet.');
-  S.camp = camp; S.me = me;
+  S.camp = camp; S.me = me; Looks.campaign(cid, camp.settings?.theme || null);
   const [party, channels, unread] = await Promise.all([a.party, a.channels, a.unread, a.admin, loadNicks(a.nicks).catch(e => console.warn('nicknames', e))]);
   setParty(party); S.channels = channels; S.unread = unread || noUnread();
   if (!S.camps.length) a.camps = myCampaigns().then(() => { if (S.camp?.id === cid) fillSwitcher(cid); }); // (only the list in the header waits for it)
@@ -126,6 +127,7 @@ function hookGlobal() {
     }
     renderNav(currentPage);
   });
+  on('win:look', t => { S.camp.settings = { ...S.camp.settings, theme: t }; Looks.campaign(S.camp.id, t); }); // changed in another window of the same person
   on('campaign_members', async () => { await loadParty(); renderNav(currentPage); });
 }
 let currentPage = 'home';
@@ -219,7 +221,7 @@ async function overview(m) {
   const ns = sessions[0], sessionTo = ns && route(gm ? 'sessions' : 'calendar', ns.id);
   const quests = [...open.filter(x => x.status !== 'rumor'), ...open.filter(x => x.status === 'rumor')].slice(0, 6);
   const steps = nextSteps({ gm, sessions, nodes, players, waiting: waiting.length, rsvp });
-  m.innerHTML = `<section class="banner" style="background-image:linear-gradient(90deg,#0b2433f2 30%,#0b243344),url(${esc(art)})">
+  m.innerHTML = `<section class="banner" style="background-image:linear-gradient(90deg,rgb(var(--veil)/.95) 30%,rgb(var(--veil)/.27)),url(${esc(art)})">
    <p class="sub">${gm ? 'You are the Dungeon Master' : 'Your campaign'}</p><h1>${esc(S.camp.name)}</h1>
    ${S.camp.description ? `<p>${esc(S.camp.description)}</p>` : ''}
    <div class="row" style="margin-top:10px">${onTable || gm ? `<a class="btn primary" id="gotable" href="${route('table')}">${gm ? '⚓ Run the game' : '🗺 Go to the table'}</a>` : ''}${gm ? `<a class="btn" href="${route('adventure')}">Adventure guide</a><a class="btn" href="${route('crew')}">Invite players</a>`
@@ -359,6 +361,7 @@ async function settingsPage(m) {
      <label class="btn">Upload artwork<input type="file" accept="image/*" id="artup" hidden></label>
      <select id="artpick" style="width:auto"><option value="">…or pick from the book art</option>${['hero', 'harbor', 'map', 'port', 'storm', 'tavern', 'lighthouse', 'cliff', 'night', 'dusk', 'relics', 'crowd'].map(a => `<option value="${a}">${a}</option>`).join('')}</select></div>
    </section>
+   <section class="card"><h2>Colors <small>for everyone in this campaign</small></h2><div id="look"></div><p class="note" id="looknote" style="margin-top:10px" hidden>Only you can see this preview. Press <b>Save settings</b> to keep it.</p></section>
    <section class="card"><h2>House rules</h2><textarea name="house_rules" rows="6" maxlength="4000" placeholder="Optional rules your table uses. Players see this when they choose a character.">${esc(st.house_rules || '')}</textarea></section>
   </div><div>
    <section class="card"><h2>Characters</h2>
@@ -375,6 +378,7 @@ async function settingsPage(m) {
      <p style="margin-top:12px"><button type="button" class="danger" id="del">Delete campaign forever</button></p></section>` : ''}
   </div></form>`;
   let artUrlNew = null;
+  const look = lookPicker($('#look'), { theme: st.theme, changed: t => { Looks.show(t); $('#looknote').hidden = false; } });
   $('#artup').onchange = async e => { const f = e.target.files[0]; if (!f) return; try { artUrlNew = await uploadArt(f, 'campaign/' + c.id); $('#artprev').style.backgroundImage = `url(${artUrlNew})`; toast('Artwork uploaded. Save to keep it.'); } catch (x) { fail(x); } };
   $('#artpick').onchange = e => { if (!e.target.value) return; artUrlNew = new URL(ART(e.target.value), location.href).href; $('#artprev').style.backgroundImage = `url(${artUrlNew})`; };
   $('#sf').onsubmit = async e => {
@@ -382,10 +386,11 @@ async function settingsPage(m) {
     const f = e.target, v = Object.fromEntries(new FormData(f));
     try {
       const settings = { ...st, starting_level: Math.max(1, Math.min(20, +v.starting_level || 3)), max_level: Math.max(1, Math.min(20, +v.max_level || 20)), allow_import: !!v.allow_import, godshards: !!v.godshards,
-        require_approval: !!v.require_approval, house_rules: v.house_rules || '', allowed_peoples: $$('[name=pp]:checked', f).map(x => x.value) };
+        require_approval: !!v.require_approval, house_rules: v.house_rules || '', theme: look(), allowed_peoples: $$('[name=pp]:checked', f).map(x => x.value) };
       const patch = { name: v.name.trim(), description: v.description, settings };
       if (artUrlNew) patch.art_url = artUrlNew;
       S.camp = await q(sb.from('campaigns').update(patch).eq('id', c.id).select().single());
+      tell('look', settings.theme); if (m.isConnected) { Looks.campaign(c.id, settings.theme); $('#looknote').hidden = true; }
       toast('Settings saved.'); renderNav('settings'); setChrome({ nav: true, campName: S.camp.name, trail: trailTo('settings') });
     } catch (x) { fail(x); }
   };
