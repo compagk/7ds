@@ -55,7 +55,7 @@ function authPanel(mode = 'in', note = '') {
     <div class="row"><button class="primary" type="submit">${up ? 'Create account' : mode === 'forgot' ? 'Send reset link' : 'Sign in'}</button>
     ${mode === 'in' ? `<button type="button" class="ghost" data-mode="forgot">Forgot password?</button>` : ''}</div>
   </form>
-  <p class="note" style="margin-top:14px">${up ? 'Already have an account? <a href="#" data-mode="in">Sign in</a>' : 'New to the 7 Deadly Seas? <a href="#" data-mode="up">Create an account</a>'}</p>
+  <p class="note" style="margin-top:14px">${up ? 'Already have an account? <a href="#" data-mode="in">Sign in</a>' : 'New to Plot &amp; Party? <a href="#" data-mode="up">Create an account</a>'}</p>
   <p class="note">Your account works on the character builder too. Sailors you saved there come with you.</p></div>`;
 }
 
@@ -109,7 +109,7 @@ export function setChrome({ nav = false, campName = '', full = false, trail = nu
   $('#campname').innerHTML = (trail || (campName ? [[campName]] : [])).map(([t, to], i, all) => { const last = i === all.length - 1; return `${i ? '<span aria-hidden="true"> › </span>' : ''}${to ? `<a href="${esc(to)}"${last ? ' aria-current="page"' : ''}>${esc(t)}</a>` : esc(t)}`; }).join('');
   $('#find').hidden = !S.camp;
   $('#main').classList.toggle('full', full);
-  document.title = (trail?.length > 1 ? trail[trail.length - 1][0] + ' · ' : '') + (campName ? campName + ' · ' : '') + '7 Deadly Seas';
+  document.title = (trail?.length > 1 ? trail[trail.length - 1][0] + ' · ' : '') + (campName ? campName + ' · ' : '') + 'Plot & Party';
 }
 
 // Going back returns to the place on the page you left, not to its top. Every step of the browser's

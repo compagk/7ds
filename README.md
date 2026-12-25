@@ -1,6 +1,9 @@
-# 7 Deadly Seas
+# Plot & Party
 
-The site for The 7 Deadly Seas at https://compagk.github.io/7ds/:
+The site at https://compagk.github.io/7ds/. **Plot & Party** is the name of the site; **7 Deadly Seas** is the game and adventure on it,
+and keeps its name in its books, rules, maps, music and films. Names inside the code that start with `7ds` (browser storage,
+library bundles, calendar ids) hold people's saved settings and files, so they stay as they are.
+
 
 - `index.html`: the main page, linking to everything below. Old links with a query or hash are sent on to the builder.
 - `builder/index.html`: the character builder and sheet manager, built from `src/sheet/` by `src/sheet/build.sh`.
