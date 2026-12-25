@@ -114,6 +114,47 @@ await step('steps can be edited as text without losing their maps and fights', a
   const c = ok(await gm.sb.from('adventure_nodes').select('content').eq('id', one).single()).content;
   assert.equal(c.run.steps[2].do, 'They want the ring.'); assert.equal(c.run.steps[2].fight, 'Thugs on the pier'); assert.equal(c.run.goal, 'Get them aboard.'); assert.equal(c.encounters[0].foes[1].count, 0); assert(c.encounters[0].foes[0].size);
 });
+await step('Back goes from a scene to the one before it, all the way to the first page', async () => {
+  await go(G, 'guided'); await scene(G, 'The warehouse'); while (await G.locator('.gr-bar [data-return]').count()) { await G.click('.gr-bar [data-return]'); await G.waitForTimeout(300); }
+  await scene(G, 'The ship'); await G.click('[data-step="0"]'); await G.waitForSelector('[data-step="0"].on');
+  await G.click('[data-prev]'); await scene(G, 'The pier'); await at(G, 'Thugs step out');
+  for (const t of ['Win the crowd', 'Open on the pier']) { await G.click('[data-prev]'); await at(G, t); }
+  assert.equal(await G.locator('[data-prev]:disabled').count(), 1);
+});
+await step('any page can be opened, paused or not, without marking anything done', async () => {
+  const done = async () => JSON.stringify(ok(await gm.sb.from('scene_progress').select('node_id,status').eq('campaign_id', cid).order('node_id'))), was = await done();
+  await G.click('[data-pause]'); await G.waitForSelector('.gr-pause'); await G.click('.gr-foot [data-mode=pages]'); await G.screenshot({ path: `${SHOTS}/guided-pages.png`, fullPage: true });
+  await G.click('.gr-ways [data-step="2"]'); await at(G, 'Thugs step out'); assert.equal(await G.locator('.gr-pause').count(), 1); await G.click('[data-resume]'); await G.waitForSelector('.gr-pause', { state: 'detached' });
+  await G.click('.gr-foot [data-mode=pages]'); await G.click('[data-turn]:has-text("The warehouse")'); await scene(G, 'The warehouse');
+  await G.click('.gr-foot [data-mode=pages]'); await G.selectOption('#grpick', three); await G.click('[data-jump]'); await scene(G, 'The ship'); assert.equal(await G.locator('.gr-bar [data-return]').count(), 0);
+  await G.click('[data-prev]'); await scene(G, 'The warehouse'); await G.click('[data-prev]'); await at(G, 'Thugs step out'); assert.equal(await done(), was);
+});
+const shut = async p => { await p.waitForTimeout(500); pages.splice(pages.indexOf(p), 1); await p.close(); };
+const fresh = async (page = 'guided') => { const p = await G.context().newPage(); pages.push(p); p.on('pageerror', e => errors.push(e.message)); await go(p, page); return p; };
+await step('End session keeps the page; opened anew, the guide goes back to it', async () => {
+  await G.click('[data-prev]'); await at(G, 'Win the crowd'); await G.click('[data-end]'); await G.waitForSelector('.gr-kept'); await G.screenshot({ path: `${SHOTS}/guided-ended.png` });
+  await G.click('[data-next]'); await at(G, 'Thugs step out'); await G.waitForTimeout(500);
+  await G.reload(); await at(G, 'Thugs step out'); // a reload is the same sitting,
+  let H = await fresh(); await at(H, 'Thugs step out'); await shut(H); // and so is a second window
+  await go(G, 'home'); await G.waitForTimeout(300); await go(G, 'guided'); await at(G, 'Thugs step out');
+  await G.goto('about:blank'); H = await fresh(); await at(H, 'Win the crowd'); assert.match(await H.textContent('.gr-bar'), /gone on to The pier, step 3/); await H.screenshot({ path: `${SHOTS}/guided-reopened.png` });
+  await H.reload(); await at(H, 'Win the crowd'); await H.click('[data-goon]'); await at(H, 'Thugs step out'); await H.waitForTimeout(500); await H.reload(); await at(H, 'Thugs step out');
+  await shut(H); H = await fresh(); await at(H, 'Win the crowd'); await shut(H);
+});
+await step('left open since the last session, it goes back too', async () => {
+  const H = await fresh(); await at(H, 'Win the crowd'); await H.click('[data-next]'); await at(H, 'Thugs step out'); await H.waitForTimeout(500);
+  await H.evaluate(() => { for (const k of Object.keys(sessionStorage)) if (k.startsWith('7ds-guide-')) sessionStorage.setItem(k, Date.now() - 7 * 3600e3); document.dispatchEvent(new Event('visibilitychange')); });
+  await at(H, 'Win the crowd'); await shut(H);
+});
+await step('with a session running, either End session keeps the page and opens the recap', async () => {
+  const s = ok(await gm.sb.from('campaign_sessions').insert({ campaign_id: cid, number: 1, title: '', starts_at: new Date().toISOString(), started_at: new Date().toISOString(), status: 'live' }).select().single());
+  let H = await fresh('table'); await H.waitForSelector('#vmap'); await H.waitForTimeout(1500); if (!await H.locator('.vguide').count()) await H.click('[data-tab=guide]'); await at(H, 'Win the crowd');
+  await H.click('.grun [data-prev]'); await at(H, 'Open on the pier'); await H.click('.grun [data-end]'); await H.waitForSelector('#esf'); assert.equal((await state()).saved.at.step, 0); await H.click('#esf button:has-text("Keep playing")');
+  await H.click('.grun [data-next]'); await at(H, 'Win the crowd'); await H.click('.grun [data-next]'); await at(H, 'Thugs step out');
+  await H.screenshot({ path: `${SHOTS}/guided-table-end.png` }); await H.click('[data-tab=party]'); await H.click('#vsession'); await H.waitForSelector('#esf'); await H.click('#esf button.primary'); await H.waitForSelector('#esf', { state: 'hidden' });
+  assert.equal((await state()).saved.at.step, 2); assert.equal(ok(await gm.sb.from('campaign_sessions').select('status').eq('id', s.id).single()).status, 'ended'); await shut(H);
+  H = await fresh(); await at(H, 'Thugs step out'); await shut(H);
+});
 await step('it fits a phone', async () => {
   const P = await open(gm, { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
   for (const page of ['guided', 'table']) { await go(P, page); if (page === 'table') { await P.waitForSelector('#vmap'); if (!await P.locator('[data-tab=guide]').isVisible()) await P.click('button:has-text("🧰")'); await P.click('[data-tab=guide]'); } await P.waitForSelector('.grun header'); await P.waitForTimeout(400);
