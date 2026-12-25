@@ -2,6 +2,7 @@
 import { sb, S, $, $$, esc, q, toast, fail, act, dialog, closeDialog, route, fmt, confirmBox, ago, fileUrl, uploadFile, clean, tell } from './core.js';
 import { chips, entriesFor, namedIn } from './ways.js';
 import { enhanceBook } from './library.js';
+import { readHref, popOut } from './popout.js';
 import { createEncounter } from './combat.js';
 import { foesFor } from './fightmodel.js';
 import { stepsText, stepsFrom } from './guided.js';
@@ -142,7 +143,7 @@ async function nodeHtml(n) {
    ${sec('Objectives', c.objectives ? `<div class="prose">${fmt(c.objectives)}</div>` : '', '🎯')}
    ${sec('Preparation', c.prep ? `<div class="prose">${fmt(c.prep)}</div>` : '', '🧰')}
    ${list(spokenOf(c), t => `<div class="readaloud">${fmt(t)}</div>`)}
-   ${sec('Maps', maps.length ? `<div class="cards">${maps.map((mp, k) => `<figure style="margin:0">${mp.url ? `<a href="${esc(mp.url)}" target="_blank" rel="noopener"><img src="${esc(mp.url)}" alt="${esc(mp.label)}" style="width:100%;border-radius:8px;border:1px solid var(--line)"></a>` : ''}<figcaption class="note">${esc(mp.label)}${mp.player ? ' · player version' : ' · GM version'}</figcaption>${mp.player || mp.file_path ? `<button class="small" data-reveal="${k}">👁 Reveal to players</button>` : ''}</figure>`).join('')}</div>` : '', '🗺')}
+   ${sec('Maps', maps.length ? `<div class="cards">${maps.map((mp, k) => `<figure style="margin:0">${mp.url ? `<a data-read href="${esc(readHref({ file: mp.file_path || 'lib:' + mp.library_path, title: mp.label }))}"><img src="${esc(mp.url)}" alt="${esc(mp.label)}" style="width:100%;border-radius:8px;border:1px solid var(--line)"></a>` : ''}<figcaption class="note">${esc(mp.label)}${mp.player ? ' · player version' : ' · GM version'}</figcaption>${mp.player || mp.file_path ? `<button class="small" data-reveal="${k}">👁 Reveal to players</button>` : ''}</figure>`).join('')}</div>` : '', '🗺')}
    ${sec('People here', list(c.npcs, x => `<details class="x"><summary>${esc(x.name)}${x.tag ? ` <span class="note">${esc(x.tag)}</span>` : ''}</summary><div class="prose">${fmt(x.text || '')}${x.stat ? `<div class="statblock prose" style="margin-top:6px">${esc(x.stat)}</div>` : ''}</div></details>`), '🧑')}
    ${sec('Important dialogue', c.dialogue ? `<div class="prose">${fmt(c.dialogue)}</div>` : '', '💬')}
    ${sec('Skill checks', list(c.checks, x => `<div style="margin:6px 0"><span class="check">${esc(x.dc ? 'DC ' + x.dc : '')} ${esc(x.skill || '')}</span> ${fmt(x.text || '')}</div>`), '🎲')}
@@ -229,9 +230,7 @@ function wireNode(m, n, go = id => { location.hash = route('adventure', id); }, 
 export async function openBookPage(doc, page) {
   const url = await q(sb.rpc('library_pdf', { p_doc: doc })).catch(() => null);
   if (!url) { toast('The original book PDF has not been uploaded yet.', { err: true }); return; }
-  const { data, error } = await sb.storage.from('library').createSignedUrl(url, 3600);
-  if (error) { fail(error); return; }
-  window.open(data.signedUrl + '#page=' + page, '_blank', 'noopener');
+  popOut({ doc, page });
 }
 
 function nodeDialog(n, kind, done, parent) {

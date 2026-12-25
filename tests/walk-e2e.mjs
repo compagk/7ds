@@ -24,6 +24,7 @@ add('walk-book', 'Walk Book', [
   page('kettle', 1, 'Kettle', '<p>Hot.</p>'), page('cups', 2, 'Cups', '<p>Round.</p>'), page('knife', 3, 'Knife', '<p>Sharp.</p>')]);
 const sb = createClient(CFG.url, CFG.key, { auth: { persistSession: false } }), email = `walker-${run}@example.com`;
 ok(await sb.auth.signUp({ email, password: PASS, options: { data: { display_name: 'Walker' } } }));
+sql(`insert into public.library_access (user_id) select id from auth.users where email = '${email}'`); // (this DM may use the books)
 const cid = ok(await sb.rpc('create_campaign', { p_name: 'Walk test', p_description: '', p_settings: { starting_level: 3, max_level: 20, allow_import: true, godshards: true } }));
 
 const browser = await chromium.launch();

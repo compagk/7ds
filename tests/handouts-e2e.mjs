@@ -60,15 +60,15 @@ await step('other kinds of file are refused with a reason', async () => {
 await step('a dropped PDF is uploaded and shared with the party', async () => {
   const dt = await G.evaluateHandle(b => { const d = new DataTransfer(); d.items.add(new File([new Uint8Array(b)], 'Harbor notice.pdf', { type: 'application/pdf' })); return d; }, [...PDF]);
   await G.dispatchEvent('#hdrop', 'drop', { dataTransfer: dt }); assert.equal(await G.inputValue('#hf [name=title]'), 'Harbor notice');
-  await G.check('#hf [name=aud][value=party]'); await G.click('#hf button.primary'); await card(G, 'Harbor notice').locator('a[href*="token="]').waitFor();
+  await G.check('#hf [name=aud][value=party]'); await G.click('#hf button.primary'); await card(G, 'Harbor notice').locator('p a.btn[href*="reader/?handout="]').waitFor();
 });
 await step('text only still works, and editing keeps the file', async () => {
   await G.click('#nh'); await G.fill('#hf [name=title]', 'Torn letter'); await G.fill('#hf [name=body]', 'Come at midnight.'); await G.click('#hf button.primary'); await card(G, 'Torn letter').waitFor();
   await card(G, 'reef chart').locator('[data-he]').click(); await G.fill('#hf [name=title]', 'reef chart, east'); await G.click('#hf button.primary'); await card(G, 'reef chart, east').locator('img[src]').waitFor();
 });
 await step('the player sees only what was shared, and can open it', async () => {
-  await M.goto(url); await card(M, 'Harbor notice').locator('a[href*="token="]').waitFor(); assert.equal(await M.locator('article.card').count(), 1); assert.equal(await M.locator('#nh').count(), 0);
-  const r = await M.request.get(await card(M, 'Harbor notice').locator('a[data-file]').getAttribute('href')); assert.equal(r.status(), 200);
+  await M.goto(url); await card(M, 'Harbor notice').locator('p a.btn[href*="reader/?handout="]').waitFor(); assert.equal(await M.locator('article.card').count(), 1); assert.equal(await M.locator('#nh').count(), 0);
+  const [w] = await Promise.all([M.waitForEvent('popup'), card(M, 'Harbor notice').locator('p a.btn').click()]); await w.waitForSelector('.page canvas'); await w.close();
   await card(G, 'reef chart, east').locator('[data-hr]').click(); await card(M, 'reef chart, east').locator('img[src]').waitFor();
 });
 assert.deepEqual(errors, []);

@@ -1,14 +1,14 @@
 // Platform administration: overview and installing the books into the reference library.
-import { sb, S, $, $$, esc, q, toast, fail, act, ago } from './core.js';
+import { sb, S, $, $$, esc, q, toast, fail, act, ago, confirmBox } from './core.js';
 
 export async function page(m) {
   m.classList.remove('full');
-  let o;
-  try { o = await q(sb.rpc('admin_overview')); } catch (e) { m.innerHTML = '<div class="empty">This page is for platform administrators.</div>'; return; }
+  let o, people;
+  try { [o, people] = await Promise.all([q(sb.rpc('admin_overview')), q(sb.rpc('admin_library_people')).catch(() => null)]); } catch (e) { m.innerHTML = '<div class="empty">This page is for platform administrators.</div>'; return; }
   m.innerHTML = `<div class="pagehead"><div><h1>Administration</h1><p>Platform-wide settings. Only platform administrators can open this page.</p></div></div>
    <div class="stats" style="margin-bottom:16px">${[['users', 'Accounts'], ['campaigns', 'Campaigns'], ['characters', 'Characters'], ['messages', 'Chat messages']].map(([k, l]) => `<div class="stat" style="min-width:120px"><b>${o[k]}</b><span>${l}</span></div>`).join('')}</div>
    <div class="cols"><div>
-    <section class="card"><h2>Reference library</h2>${o.docs.length ? `<table class="t"><thead><tr><th>Book</th><th>Who</th><th>Sections</th><th>Adventure parts</th><th>PDF</th><th>Updated</th></tr></thead><tbody>${o.docs.map(d => `<tr><td>${esc(d.title)}</td><td>${d.audience === 'gm' ? 'GMs' : 'Everyone'}</td><td>${d.sections}</td><td>${d.nodes || '—'}</td><td>${d.pdf ? '✓' : '—'}</td><td>${esc(ago(d.updated_at))}</td></tr>`).join('')}</tbody></table>` : '<p class="muted">No books installed yet.</p>'}</section>
+    <section class="card"><h2>Reference library</h2>${o.docs.length ? `<table class="t"><thead><tr><th>Book</th><th>Who can read it</th><th>Sections</th><th>Adventure parts</th><th>PDF</th><th>Updated</th></tr></thead><tbody>${o.docs.map(d => `<tr><td>${esc(d.title)}</td><td>${d.audience === 'gm' ? 'Only people you let in' : 'Players in your campaigns'}</td><td>${d.sections}</td><td>${d.nodes || '—'}</td><td>${d.pdf ? '✓' : '—'}</td><td>${esc(ago(d.updated_at))}</td></tr>`).join('')}</tbody></table>` : '<p class="muted">No books installed yet.</p>'}</section>
     <section class="card"><h2>Install or update a book</h2>
      <p>Choose the library bundle files (the <span class="kbd">.json</span> files in the <span class="kbd">library</span> folder). Installing a book replaces its earlier version; campaigns that already loaded an adventure keep their own copy.</p>
      <label class="fld"><span>Library bundles</span><input type="file" id="bundles" accept=".json,application/json" multiple></label>
@@ -19,10 +19,20 @@ export async function page(m) {
      <div class="grid2"><label class="fld"><span>Book</span><select id="pdfdoc">${o.docs.map(d => `<option value="${d.doc}">${esc(d.title)}</option>`).join('')}</select></label><label class="fld"><span>PDF</span><input type="file" id="pdf" accept="application/pdf"></label></div>
      <button id="uppdf">Upload PDF</button><p class="note" id="pdflog"></p></section>
    </div><div>
+    <section class="card"><h2>Who can open your GM books</h2><p>Only you, and the people you switch on here. They can read every GM book and load the adventures into campaigns of their own, so do this only for someone you have given the game to.</p>
+     <ul class="list" id="people">${!people ? '<li class="muted">The list could not be loaded. The database step library_access.sql may still be waiting.</li>' : people.map(p => `<li><label class="check main"><input type="checkbox" data-let="${p.user_id}" ${p.holds ? 'checked' : ''} ${p.admin ? 'disabled' : ''}><span><b>${esc(p.name || 'No name yet')}</b>${p.admin ? ' <span class="tag gm">Owner</span>' : ''}<br><small class="note">${esc(p.email)}${+p.runs ? ` · runs ${p.runs} campaign${+p.runs === 1 ? '' : 's'}` : ''}</small></span></label></li>`).join('')}</ul>
+     <p class="note">Switching someone off closes the books for them. An adventure they already loaded into their own campaign stays there.</p></section>
     <section class="card"><h2>Newest campaigns</h2><ul class="list">${o.recent_campaigns.map(c => `<li><span class="main">${esc(c.name)}</span><span class="note">${c.members} members · ${esc(ago(c.created_at))}</span></li>`).join('') || '<li class="muted">None yet.</li>'}</ul>
      <p class="note">Administrators can see these totals but not inside campaigns they don't belong to.</p></section>
    </div></div>`;
   const log = t => { const l = $('#log'); l.textContent += t + '\n'; l.scrollTop = l.scrollHeight; };
+  $$('[data-let]', m).forEach(b => b.onchange = async () => {
+    const p = people.find(x => x.user_id === b.dataset.let), on = b.checked, who = esc(p.name || p.email); b.disabled = true;
+    try {
+      if (on && !await confirmBox(`<b>${who}</b> (${esc(p.email)}) will be able to read every GM book and both adventures, spoilers included.`, 'Let them in')) { b.checked = false; return; }
+      await q(sb.rpc('admin_library_grant', { p_user: p.user_id, p_on: on })); toast(on ? `${who} can open the GM books now.` : `The GM books are closed for ${who}.`);
+    } catch (x) { b.checked = !on; fail(x); } finally { b.disabled = false; }
+  });
   act($('#install'), async () => {
     const files = [...$('#bundles').files]; if (!files.length) { toast('Choose the bundle files first.', { err: true }); return; }
     for (const f of files) {

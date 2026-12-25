@@ -3,8 +3,9 @@
 // it opens over what you are doing. What counts as a mention is decided in refscan.js.
 // Only things this person may open become links: the book list and the handouts come from the
 // server under their own sign-in.
-import { sb, S, $, $$, esc, q, fmt, fail, clean, route, isGM, fileUrl, keptFile } from './core.js';
+import { sb, S, $, $$, esc, q, fmt, fail, clean, route, isGM, keptFile } from './core.js';
 import { pageRefs, codeRefs, titleRefs, namedAround, PH, AB, GM } from './refscan.js';
+import { readHref, readLink } from './popout.js';
 const lib = () => import('./library.js'); // (library.js uses this file too)
 
 // ---------------------------------------------------------------- finding the text
@@ -213,8 +214,8 @@ export async function openHandout(id, code, inside = false) {
   const d = win(how => openHandout(id, code, how).catch(fail), inside), pdf = /\.pdf$/i.test(h.file_path || '');
   const s = code && isGM() ? (await material()).section(code.replace(/-[PG]$/, '')) : null;
   head(d, isGM() ? h.audience === 'gm' ? 'Players can’t see this yet' : 'Shared with players' : 'Handout', h.title,
-    `${s ? `<a class="xref" data-doc="${AB}" data-page="${s.page}" href="${esc((await lib()).libLink(S.camp.id, AB, s.id))}">GM version, page ${s.page}</a> ` : ''}<a class="btn small" href="${esc(route('handouts', h.id))}">🖼 Open in handouts</a>`);
+    `${s ? `<a class="xref" data-doc="${AB}" data-page="${s.page}" href="${esc((await lib()).libLink(S.camp.id, AB, s.id))}">GM version, page ${s.page}</a> ` : ''}<a class="btn small" href="${esc(route('handouts', h.id))}">🖼 Open in handouts</a> ${readLink({ handout: h.id })}`);
   const box = document.createElement('div'); d.append(box);
-  const url = h.file_path ? await (pdf ? fileUrl : keptFile)(h.file_path) : '';
+  const url = !h.file_path ? '' : pdf ? readHref({ handout: h.id, embed: true }) : await keptFile(h.file_path);
   box.innerHTML = `${!h.file_path ? '' : !url ? '<p class="muted">The file is not available.</p>' : pdf ? `<iframe src="${esc(url)}" title="${esc(h.title)}"></iframe>` : `<img class="whole" src="${esc(url)}" alt="${esc(h.title)}">`}${h.body ? `<div class="prose" style="margin-top:8px">${fmt(h.body)}</div>` : ''}`;
 }
