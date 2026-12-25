@@ -60,7 +60,7 @@ await step('the guide and the guided run show it', async () => {
   await G.waitForFunction(() => [...document.querySelectorAll('figure img')].some(i => i.naturalWidth === 480)); await go(G, A, 'guided'); await G.waitForSelector('.gr-step .readaloud'); assert.equal(await G.locator('[data-show]:not([disabled])').count(), 1);
 });
 await step('the fight opens on its board from the guided run', async () => {
-  await G.click('[data-mode=pages]'); await G.selectOption('#grpick', { label: 'Chapter 1: The Dark Lamp › The Lamp Room' }); await G.click('[data-jump]'); await G.waitForSelector('.grun header h2:has-text("The Lamp Room")');
+  await G.waitForSelector('#grpages optgroup[label$="The Lamp Room"] option', { state: 'attached' }); await G.selectOption('#grpages', await G.locator('#grpages optgroup[label$="The Lamp Room"] option').first().getAttribute('value')); await G.waitForSelector('.grun header h2:has-text("The Lamp Room")');
   await G.click('[data-openb]'); await G.waitForSelector('.vguide .grun'); await G.waitForSelector('#vput'); await G.waitForTimeout(1500); await G.screenshot({ path: `${SHOTS}/adventure-table.png` });
   await G.click('.vguide [data-next]'); await G.click('.vguide [data-fight]'); await G.waitForSelector('#dlg[open]'); await G.locator('#dlg button.primary').first().click(); for (let i = 0; i < 40 && await count(gm, 'combatants', A) < 4; i++) await G.waitForTimeout(200); assert.equal(await count(gm, 'combatants', A), 4);
 });
