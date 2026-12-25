@@ -737,6 +737,7 @@ async function saveMove(t) {
 // back here, so both views save the same way.
 function ctx3d() {
   return {
+    reopen: () => { if (st.view3d) toggle3d(true, false).catch(fail); }, // a graphics choice that needs a fresh start
     board: () => st.board,
     mapUrl: () => st.mapUrl, landUrl: () => { const p = landPath(st.board?.map_path); return p && siteFile(p); }, printedGrid: () => printedGrid(st.board),
     crop: () => viewCrop(),
@@ -1018,11 +1019,12 @@ function fullScreen(on) {
 const fsOff = () => { if (!(document.fullscreenElement || document.webkitFullscreenElement) && document.body.classList.contains('vtt-app')) fullScreen(false); };
 document.addEventListener('fullscreenchange', fsOff); document.addEventListener('webkitfullscreenchange', fsOff);
 
-// WASD and the arrow keys slide your own view: the flat map scrolls, the 3D camera glides.
+// WASD and the arrow keys slide your own view: the flat map scrolls, the 3D camera glides. Q and E turn
+// the 3D camera, Z raises it and X lowers it.
 // Ignored while typing, with a dialog or menu open, or with Ctrl/Cmd/Alt held.
-const PAN_KEYS = { KeyW: [0, 1], ArrowUp: [0, 1], KeyS: [0, -1], ArrowDown: [0, -1], KeyA: [-1, 0], ArrowLeft: [-1, 0], KeyD: [1, 0], ArrowRight: [1, 0] };
+const PAN_KEYS = { KeyW: [0, 1], ArrowUp: [0, 1], KeyS: [0, -1], ArrowDown: [0, -1], KeyA: [-1, 0], ArrowLeft: [-1, 0], KeyD: [1, 0], ArrowRight: [1, 0], KeyQ: [0, 0, -1], KeyE: [0, 0, 1], KeyZ: [0, 0, 0, 1], KeyX: [0, 0, 0, -1] };
 const held = new Set(); let panRaf = 0, panLast = 0;
-function panStop() { held.clear(); cancelAnimationFrame(panRaf); panRaf = 0; }
+function panStop() { held.clear(); cancelAnimationFrame(panRaf); panRaf = 0; st?.t3?.steer(0, 0, 0, 0); }
 function panKey(e) {
   if (!PAN_KEYS[e.code]) return;
   if (e.type === 'keyup') { held.delete(e.code); return; }
@@ -1032,13 +1034,13 @@ function panKey(e) {
   if (!panRaf) { panLast = performance.now(); panRaf = requestAnimationFrame(panStep); }
 }
 function panStep(now) {
-  const dt = Math.min(0.05, (now - panLast) / 1000); panLast = now;
-  let x = 0, y = 0; for (const k of held) { x += PAN_KEYS[k][0]; y += PAN_KEYS[k][1]; }
+  const dt = Math.min(0.25, (now - panLast) / 1000); panLast = now;
+  let x = 0, y = 0, r = 0, h = 0; for (const k of held) { x += PAN_KEYS[k][0]; y += PAN_KEYS[k][1]; r += PAN_KEYS[k][2] || 0; h += PAN_KEYS[k][3] || 0; }
   x = Math.sign(x); y = Math.sign(y);
+  if (st?.view3d) st.t3?.steer(x, y, Math.sign(r), Math.sign(h));
   if (!held.size || !st) { panRaf = 0; return; }
   if (x || y) {
-    if (st.view3d && st.t3) st.t3.pan(x, y, dt);
-    else { const sc = $('#vscroll', st.m); sc?.scrollBy(x * 700 * dt, -y * 700 * dt); }
+    if (!st.view3d) { const sc = $('#vscroll', st.m); sc?.scrollBy(x * 700 * dt, -y * 700 * dt); }
   }
   panRaf = requestAnimationFrame(panStep);
 }
