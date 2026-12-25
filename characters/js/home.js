@@ -1,0 +1,25 @@
+/* The first page: everyone's characters and the games to start from. Also the credits page. */
+import { $, $$, esc, md, act, toast, S, sb, signIn, GAMES, SEAS, gameById, rulesFor, sheetUrl, store } from './all.js';
+
+const card = (g, href, extra = '') => `<a class="gamecard" href="${href}"><span class="ico" aria-hidden="true">${g.tick}</span><h3>${esc(g.name)}</h3><p>${esc(g.about)}</p><span class="note">${esc(g.note)}</span>${extra}</a>`;
+const portrait = c => /^data:image\/|^https:/.test(c.portrait || '') ? `<img src="${esc(c.portrait)}" alt="">` : `<span class="ph" aria-hidden="true">${gameById(c.system)?.tick || '📜'}</span>`;
+
+export async function home(m) {
+  const [chars, own] = await Promise.all([store.list(), store.rulesList().catch(() => [])]), waiting = S.user ? store.guestCount() : 0, rules = new Map(own.map(r => ['own:' + r.id, r]));
+  const link = c => c.system === '7ds' ? sheetUrl('7ds', c.id) : `#/sheet/${esc(c.id)}`;
+  m.innerHTML = `<div class="pagehead"><div><h1>Characters</h1><p>${S.user ? 'Saved to your account.' : 'Saved on this device. Sign in to keep them online and join campaigns.'}</p></div>${S.user ? '' : '<button class="primary" id="sin">Sign in</button>'}</div>
+  ${waiting ? `<div class="tip row"><span class="main">You made ${waiting === 1 ? 'a character' : waiting + ' characters'} on this device before you signed in.</span><button id="adopt">Add ${waiting === 1 ? 'it' : 'them'} to my account</button></div>` : ''}
+  ${chars.length ? `<div class="gamecards">${chars.map(c => `<a class="charcard" href="${link(c)}">${portrait(c)}<span style="min-width:0"><b>${esc(c.name || 'Unnamed')}</b><span class="note">${esc([c.people, c.level ? 'level ' + c.level : ''].filter(Boolean).join(' · '))}</span><br><span class="tag">${esc(gameById(c.system)?.short || c.game || rules.get(c.system)?.name || 'Own rules')}</span></span></a>`).join('')}</div>` : '<div class="empty"><p>No characters yet. Pick a game below to make the first one.</p></div>'}
+  <h2 style="margin-top:30px">Start a new character</h2>
+  <div class="gamecards">${GAMES.map(g => card(g, '#/new/' + g.id)).join('')}</div>
+  <h2 style="margin-top:30px">Custom campaigns</h2><p class="muted">Characters for a game or world that someone designed themselves.</p>
+  <div class="gamecards">${card(SEAS, '../builder/?new=1')}${own.map(r => card({ tick: '📜', name: r.name, about: r.base ? `Starts from ${gameById(r.base)?.name || 'another game'}.` : 'A game of its own.', note: r.local ? 'On this device only.' : r.mine ? 'Your rules.' : 'From your campaign.' }, '#/new/own:' + encodeURIComponent(r.id))).join('')}${card({ tick: '➕', name: 'Your own rules', about: 'Upload a document or a file with your species, classes, spells or a whole game.', note: 'Word, PDF, text or a rules file.' }, '#/rules')}</div>
+  <p class="note" style="margin-top:24px"><a href="#/credits">Where the rules come from</a></p>`;
+  const si = $('#sin', m); if (si) si.onclick = () => signIn(() => home(m));
+  const ad = $('#adopt', m); if (ad) act(ad, async () => { await store.adoptGuest(); toast('They are in your account now.'); await home(m); });
+}
+
+export async function credits(m) {
+  const all = await Promise.all(GAMES.map(g => rulesFor(g.id).catch(() => null)));
+  m.innerHTML = `<div class="pagehead"><div><h1>Where the rules come from</h1><p>Only rules their publishers released for others to use are built in.</p></div><a class="btn" href="#/">All characters</a></div>${GAMES.map((g, i) => `<section class="card"><h3>${esc(g.name)}</h3>${md(all[i]?.credits || 'The rules could not be loaded. Try again when you are online.').replace(/(https?:\/\/[^\s<]+[^\s<.,)])/g, '<a href="$1" target="_blank" rel="noopener">$1</a>')}</section>`).join('')}`;
+}
