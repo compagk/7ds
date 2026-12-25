@@ -2,9 +2,24 @@
 // '<name>h.png', that says how high each spot is: black is the bottom of the board and white is
 // TOP squares up. The board becomes a block of land standing on y = 0, with hills, quays, walls and
 // sunken water, and pieces stand at the height of the land under them.
-const TOP = 6, ACROSS = 300; // (points across the land; more makes sharper edges and more work)
+//
+// A ground painted for one board ('…-land.jpg', boardmake.js) carries its heights inside the same file,
+// after the end of the picture, where nothing that shows pictures looks. So whoever may see the map gets
+// both, and players get neither until the board is on the table.
+export const TOP = 6; const ACROSS = 300; // (points across the land; more makes sharper edges and more work)
 
 export const landPath = path => /^site:grounds\/[\w-]+\.jpg$/.test(path || '') ? path.replace(/\.jpg$/, 'h.png') : '';
+
+const MARK = '7DSLAND1';
+export const ownLand = path => /-land\.jpg$/.test(path || '') && !/^(site|lib):/.test(path);
+export const packLand = (picture, heights) => { const n = new DataView(new ArrayBuffer(4)); n.setUint32(0, heights.size); return new Blob([picture, heights, n, MARK], { type: 'image/jpeg' }); };
+let last = { url: '', high: '' }; // the heights of the map looked at last, as an address of their own
+export async function unpackLand(url) {
+  if (last.url === url) return last.high;
+  const b = await (await fetch(url)).arrayBuffer(), n = b.byteLength; let high = '';
+  if (n > 12 && new TextDecoder().decode(new Uint8Array(b, n - 8)) === MARK) { const size = new DataView(b).getUint32(n - 12); if (size < n - 12) high = URL.createObjectURL(new Blob([new Uint8Array(b, n - 12 - size, size)], { type: 'image/png' })); }
+  if (last.high) URL.revokeObjectURL(last.high); last = { url, high }; return high;
+}
 
 // The heights in squares, w across and h down.
 export function readHeights(img) {

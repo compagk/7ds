@@ -20,7 +20,7 @@ export async function storyFights() {
 }
 
 // What starting one takes, in the order the launchers want it: name, options, and what to do once it is made.
-export const fightArgs = x => [x.e.name, { pcs: true, foes: foesFor(x.e), node: x.node, notes: x.e.text || '', rewards: x.e.rewards || {} }, () => setProgress({ id: x.node }, p => ['open', undefined].includes(p.status) ? { status: 'in_progress' } : {})];
+export const fightArgs = x => [x.e.name, { pcs: true, foes: foesFor(x.e), node: x.node, notes: x.e.text || '', rewards: x.e.rewards || {} }, () => x.node && setProgress({ id: x.node }, p => ['open', undefined].includes(p.status) ? { status: 'in_progress' } : {})];
 
 // → { html, wire(el, launch, run) }. launch is what the guide's own fight buttons use; run opens a fight on
 // the board made for it (content.encounters[].board.id), for the fights that have one.
