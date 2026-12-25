@@ -1,5 +1,5 @@
 /* The sheet used at the table: hit points, dice, what is spent, spells, gear and notes. */
-import { $, $$, esc, md, facts, plus, roll, mode, setMode, toast, act, confirmBox, EMBED, CAMP, store } from './all.js';
+import { $, $$, esc, md, facts, plus, roll, mode, setMode, toast, act, confirmBox, myFigure, EMBED, CAMP, store } from './all.js';
 import { byName, byId } from './engine.js';
 import { gearCard, wireGear } from './gear.js';
 import { restPatch } from './rest.js';
@@ -11,12 +11,13 @@ export function sheet(root, C, tab, setTab) {
   if (!TABS.some(t => t[0] === tab)) tab = 'play'; const openSet = new Set();
   const draw = () => {
     const { R, ch, D } = C, y = scrollY, has = D.casts.length || D.spells.length || D.features.some(f => f.spell);
-    root.innerHTML = `<div class="sheethead">${ch.portrait ? `<img src="${esc(ch.portrait)}" alt="">` : ''}<div class="main"><h1>${esc(ch.name || 'Unnamed')}</h1><p class="muted">${esc([D.people, R.level ? `level ${D.level}` : '', R.short || R.name].filter(Boolean).join(' · '))}</p></div><div class="row">${D.todo.length ? `<a class="tag warn" href="#/build/${esc(ch.id)}/${esc(D.todo[0].step || '')}">${D.todo.length} still to choose</a>` : ''}<a class="btn small" href="#/build/${esc(ch.id)}">Edit or level up</a>${EMBED ? '' : '<button class="small" id="prt">Print</button>'}</div></div>
+    root.innerHTML = `<div class="sheethead">${ch.portrait ? `<img src="${esc(ch.portrait)}" alt="">` : ''}<div class="main"><h1>${esc(ch.name || 'Unnamed')}</h1><p class="muted">${esc([D.people, R.level ? `level ${D.level}` : '', R.short || R.name].filter(Boolean).join(' · '))}</p></div><div class="row">${D.todo.length ? `<a class="tag warn" href="#/build/${esc(ch.id)}/${esc(D.todo[0].step || '')}">${D.todo.length} still to choose</a>` : ''}<a class="btn small" href="#/build/${esc(ch.id)}">Edit or level up</a><button class="small" id="myfig" title="Your character as a figure on the 3D table">🧍 My figure</button>${EMBED ? '' : '<button class="small" id="prt">Print</button>'}</div></div>
     <nav class="tabs" aria-label="Sheet">${TABS.filter(t => t[0] !== 'tech' || has).map(([k, n]) => `<a href="#" data-tab="${k}" class="${k === tab ? 'on' : ''}" ${k === tab ? 'aria-current="page"' : ''}>${n}</a>`).join('')}<span class="spacer"></span><span class="note save" id="savestate"></span></nav>
     <div class="sheet">${({ play, learn, tech: spells, gear: () => gearCard(C), notes })[tab === 'tech' && !has ? 'learn' : tab](C)}</div>`;
     $$('details[data-d]', root).forEach(d => { if (openSet.has(d.dataset.d)) d.open = true; d.ontoggle = () => d.open ? openSet.add(d.dataset.d) : openSet.delete(d.dataset.d); }); wire(); C.status(); scrollTo(0, y);
   };
   function wire() {
+    act($('#myfig', root), () => myFigure(C));
     $$('[data-tab]', root).forEach(a => a.onclick = e => { e.preventDefault(); tab = a.dataset.tab; setTab(tab); draw(); });
     $$('[data-roll]', root).forEach(b => act(b, () => roll(b.dataset.label, b.dataset.roll, { d20: /^1d20/.test(b.dataset.roll) && b.dataset.under == null, under: b.dataset.under ? +b.dataset.under : null })));
     $$('[data-mode]', root).forEach(b => b.onclick = () => { setMode(b.dataset.mode); showMode(); });

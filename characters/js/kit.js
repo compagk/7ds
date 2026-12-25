@@ -67,4 +67,10 @@ export function signIn(after) {
   $('[data-x]', d).onclick = () => d.close();
   $('#sif', d).onsubmit = async e => { e.preventDefault(); const f = new FormData(e.target), { data, error } = await sb.auth.signInWithPassword({ email: f.get('email'), password: f.get('password') }); if (error) { $('.err', d).textContent = error.message === 'Invalid login credentials' ? 'That email and password do not match an account.' : error.message; return; } S.user = data.user; d.close(); after?.(); };
 }
+/* The character's figure for the 3D table (campaigns/js/figure.js). It belongs to a character in an account. */
+export async function myFigure(C) {
+  if (!S.user) return signIn(() => myFigure(C));
+  const { openFigure } = await import('../../campaigns/js/figure.js');
+  return openFigure({ sb, uid: S.user.id, id: C.ch.id, name: C.ch.name, ready: async () => { C.set(() => {}, { draw: false }); await C.flush(); if (C.state === 'error') throw new Error('Your character is not saved online yet. Check your connection and try again.'); } });
+}
 export { GAMES, gameById, store };

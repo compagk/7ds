@@ -30,6 +30,7 @@ and storage policies for files.
    - `migrations/20261225200000_library_access.sql` (GM books and adventures only for administrators and people they let in;
      the last word on who may read the library, so run it again after re-running library.sql or tabletop.sql)
    - `migrations/20261226000000_rulesets.sql` (character rules a GM uploads, and who may read them. Until it is run, uploaded rules stay on the GM's device)
+   - `migrations/20261226100000_figures.sql` (players' own figures for the 3D table, made on the character sheet, and their private file space)
 2. **Authentication → URL configuration**: Site URL `https://compagk.github.io/7ds/`, and add
    `https://compagk.github.io/7ds/**` to the redirect URLs (sign-up confirmation and password reset).
 3. **Make yourself the platform administrator** (SQL Editor, with your own sign-in email):
@@ -63,6 +64,7 @@ SB_KEY=... NODE_PATH=$(npm root -g) node sea-e2e.mjs            # ships at sea o
 SB_KEY=... NODE_PATH=$(npm root -g) node reader-e2e.mjs         # the reading window, and who may open the books (owner, player, another DM, visitor)
 SB_KEY=... NODE_PATH=$(npm root -g) node characters-e2e.mjs     # characters for other games: uploaded rules, building, playing, the GM's pages
 SB_KEY=... NODE_PATH=$(npm root -g) node update-e2e.mjs         # the site is updated while people have it open
+SB_KEY=... NODE_PATH=$(npm root -g) node figure-e2e.mjs         # players' own figures: picture or model, on the table, who may see them
 node --test characters.test.mjs                                # every class of every built-in game, sums, documents (needs nothing else)
 node --test dice.test.mjs                                      # how dice are thrown, and that they land on the wanted number (needs nothing else)
 node --test refscan.test.mjs                                   # what counts as a page number (needs nothing else)

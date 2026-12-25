@@ -89,6 +89,11 @@ function acctDialog(mode){const dl=$('#dlg');const u=cloud.user;mode=mode||(u?'a
  on('#aout',async()=>{clearTimeout(cloud.pushT);await cpush();try{const r=await navigator.serviceWorker?.getRegistration(new URL('../campaigns/',location.href).href);const sub=await r?.pushManager?.getSubscription();if(sub){await cloud.sb.rpc('push_unsubscribe',{p_endpoint:sub.endpoint});await sub.unsubscribe();localStorage.removeItem('7ds-push-on');}}catch(e){}await cloud.sb.auth.signOut({scope:'local'});dl.close('ok');});
  dl.onclose=null;if(!dl.open)dl.showModal();}
 document.addEventListener('click',e=>{if(e.target.closest('#bacct')&&cloud.on)acctDialog();});
+// The character's figure for the 3D table (campaigns/js/figure.js). The character must be in the account first.
+async function openMyFigure(c){if(!cloud.user)return acctDialog();
+ try{const {openFigure}=await import(new URL('../campaigns/js/figure.js',location.href).href);
+  await openFigure({sb:cloud.sb,uid:cloud.user.id,id:c.id,name:c.name,ready:async()=>{clearTimeout(cloud.pushT);for(let i=0;i<40&&(cloud.busy||!cloud.synced[c.id]);i++){if(!cloud.busy)await cpush();await new Promise(r=>setTimeout(r,250));}if(!cloud.synced[c.id])throw new Error('Your character is not saved online yet. Check your connection and try again.');}});}
+ catch(e){console.warn(e);push('My figure','!',e.message);}}
 let liveCh=null;function cloudLive(){if(!cloud.sb||!cloud.user)return;if(liveCh)cloud.sb.removeChannel(liveCh);
  liveCh=cloud.sb.channel('own-chars').on('postgres_changes',{event:'UPDATE',schema:'public',table:'characters',filter:'owner=eq.'+cloud.user.id},p=>{const id=p.new?.id;if(!id||!p.new.data)return;if(hsh(cjson(p.new.data))===cloud.synced[id])return;clearTimeout(cloudLive.t);cloudLive.t=setTimeout(()=>{if(!cloud.busy)cpull(false);},300);}).subscribe();}
 document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&cloud.user&&!cloud.busy&&cloud.state!=='saving')cpull(false);});

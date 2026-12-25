@@ -20,6 +20,8 @@ import { storyFights, fightArgs } from './storyfights.js';
 import { GROUNDS } from './grounds.js';
 import { readHref, readLink } from './popout.js';
 import { tumble } from './throw.js';
+import { lighter, modelLoader } from './glb.js';
+export { lighter };
 
 const isSlim = path => /\.slim\.glb$/.test(path || ''), slimPath = path => path.replace(/\.glb$/, '.slim.glb'); // (a model already made lighter, slim.js)
 const PARTY_START = 'Party start'; // (boardmake.js puts this marker down)
@@ -109,7 +111,7 @@ export async function tablePage(m) {
   }
   if (gm) startFight().catch(fail);
   if (gm) import('./live.js').then(l => { const my = st; return l.sessionButton($('#vsession', m), s => { my.session = s; if (st === my) objectives(); }); }).catch(fail);
-  connect().catch(fail);
+  connect().catch(fail); loadFigures().catch(console.warn);
   if (!gm) turnBar($('#vturn', m)).catch(fail);
   if (localStorage.getItem('7ds-vtt-3d') === '1' && !st.view3d) toggle3d(true);
   addEventListener('resize', layout);
@@ -198,6 +200,19 @@ async function missingModels() {
     else for (const row of rows) if (!my.models.some(x => x.id === row.id)) my.models.push(row);
   }
 }
+
+// The figures players made on their character sheets (figure.js). The server hands out only those of
+// characters in this campaign.
+async function loadFigures() {
+  const my = st, who = S.party.filter(p => p.char_id).map(p => p.user_id); if (!who.length) return;
+  const rows = await q(sb.from('figures').select('owner,char_id,path,turn').in('owner', who)).catch(() => []);
+  if (st !== my) return;
+  my.figures = new Map(rows.map(r => [r.owner + '/' + r.char_id, { id: 'fig:' + r.path, turn: r.turn }]));
+  showPieces('tokens'); livePanel('tokens');
+}
+const figureFor = user => { const p = S.party.find(x => x.user_id === user); return p?.char_id && st.figures?.get(user + '/' + p.char_id) || null; };
+// The figure that stands on a token: only a player character's, and only when the DM gave it no model.
+const figureOf = t => t.kind === 'pc' && t.member_user && !t.model_id && t.own_figure !== false ? figureFor(t.member_user) : null;
 
 // Asks for lists (or 'all'), or for one board, shortly: changes that come together are fetched once.
 function later(part, boardId, wait = 150) {
@@ -313,6 +328,7 @@ async function connect() {
     .on('postgres_changes', { event: '*', schema: 'public', table: 'vtt_state', filter: `campaign_id=eq.${cid}` }, p => { if (st === my) stateIn(p); })
     .on('postgres_changes', { event: '*', schema: 'public', table: 'vtt_boards', filter: `campaign_id=eq.${cid}` }, p => { if (st !== my) return; bump('boards'); if (p.new?.id) later('', p.new.id); else later('all'); })
     .on('postgres_changes', { event: '*', schema: 'public', table: 'vtt_props', filter: `campaign_id=eq.${cid}` }, p => { if (st === my) pieceIn('props', p.new); })
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'figures' }, () => { if (st !== my) return; clearTimeout(my.figT); my.figT = setTimeout(() => { if (st === my) loadFigures().catch(console.warn); }, 200); })
     .on('postgres_changes', { event: '*', schema: 'public', table: 'vtt_tokens', filter: `campaign_id=eq.${cid}` }, p => { if (st === my) pieceIn('tokens', p.new); })
     .on('broadcast', { event: 'sea' }, ({ payload }) => { if (st === my) my.sea?.moved(payload); })
     .on('broadcast', { event: 'sync' }, ({ payload }) => {
@@ -494,7 +510,7 @@ function drawTokens() {
   const { w, h } = mapSize(), s = cell();
   el.innerHTML = (st.sea?.flat(w, h) || '') + st.tokens.filter(t => dmView() || !t.hidden).map(t => { const d = Math.max(18, t.size * s); const mine = t.member_user === S.user.id;
     const glow = litColor(t);
-    return `<button class="vtok ${t.hidden ? 'hid' : ''} ${mine ? 'mine' : ''} ${glow ? 'lit' : ''}" data-tok="${t.id}" style="${glow ? `--c:${glow};` : ''}left:${t.x * w - d / 2}px;top:${t.y * h - d / 2}px;width:${d}px;height:${d}px;background:${esc(t.color)};font-size:${Math.max(9, Math.min(16, d / 3))}px" title="${esc(t.label)}${t.hidden ? ' (hidden from players)' : ''}" aria-label="${esc(t.label)}">${t.turn || (t.model_id && 'turn' in t) ? `<i class="vface" style="transform:rotate(${t.turn}deg)"></i>` : ''}${esc(initials(t.label))}<span>${esc(t.label)}</span></button>`; }).join('');
+    return `<button class="vtok ${t.hidden ? 'hid' : ''} ${mine ? 'mine' : ''} ${glow ? 'lit' : ''}" data-tok="${t.id}" style="${glow ? `--c:${glow};` : ''}left:${t.x * w - d / 2}px;top:${t.y * h - d / 2}px;width:${d}px;height:${d}px;background:${esc(t.color)};font-size:${Math.max(9, Math.min(16, d / 3))}px" title="${esc(t.label)}${t.hidden ? ' (hidden from players)' : ''}" aria-label="${esc(t.label)}">${t.turn || ((t.model_id || figureOf(t)) && 'turn' in t) ? `<i class="vface" style="transform:rotate(${t.turn}deg)"></i>` : ''}${esc(initials(t.label))}<span>${esc(t.label)}</span></button>`; }).join('');
   st.t3?.update('pieces');
   if (!st.fight) return;
   const key = st.tokens.map(t => [t.id, t.label, t.hidden, t.member_user]).join(); if (key === st.tokKey) return;
@@ -767,6 +783,7 @@ function ctx3d() {
       return { l: wide && side && side.left - v.left < 120 ? side.right - v.left : 0, b: card ? Math.max(0, v.bottom - card.top) : 0 };
     },
     modelUrl,
+    figure: figureOf, figureUrl: id => keptFile(id),
     initials,
     selectedProp: () => st.selProp,
     canMoveToken: t => !st.preview && (st.gm || t.member_user === S.user.id),
@@ -858,6 +875,7 @@ function mapMenu(cx, cy, target) {
     if (gm) {
       items.push({ label: '➕ Bigger', keep: true, run: () => sizeToken(t.id, 1) }, { label: '➖ Smaller', keep: true, run: () => sizeToken(t.id, -1) },
         '-', { label: '✏️ Edit token…', run: () => tokenDialog(t) },
+        ...(t.kind === 'pc' && S.party.some(p => p.user_id === t.member_user && p.char_id) ? [{ label: '🧍 Player’s figure…', run: async () => (await import('./party.js')).figureOf(t.member_user) }] : []),
         { label: t.hidden ? '👁 Show to players' : '🙈 Hide from players', run: async () => { await q(sb.from('vtt_tokens').update({ hidden: !t.hidden }).eq('id', t.id)); sync('tokens'); await reload(['tokens']); refreshPanel(); } },
         { label: '⧉ Copy token', run: async () => {
           const row = { board_id: t.board_id, campaign_id: t.campaign_id, label: t.label, kind: t.kind === 'pc' ? 'npc' : t.kind, color: t.color, size: t.size, ...('turn' in t ? { turn: t.turn } : {}), hidden: t.hidden, model_id: t.model_id ?? null, member_user: null, x: Math.min(1, t.x + 0.03), y: Math.min(1, t.y + 0.03) };
@@ -1542,7 +1560,7 @@ const turnSpot = ([x, y], rot) => { for (let r = rot || 0; r > 0; r -= 90) [x, y
 
 // ------------------------------------------------------------------ ships at sea (seaplay.js)
 const seaTable = my => ({
-  gm: my.gm, m: my.m, dmView, savePiece, reload, sync, boards: () => my.boards, board: () => my.board, state: () => my.state, tokens: () => my.tokens, props: () => my.props, models: () => my.models, t3: () => my.t3,
+  gm: my.gm, m: my.m, dmView, savePiece, reload, sync, boards: () => my.boards, board: () => my.board, state: () => my.state, tokens: () => my.tokens, props: () => my.props, models: () => my.models, figureFor, t3: () => my.t3,
   party: () => S.party.filter(p => p.role === 'player' && p.status === 'active'),
   draw: (pieces = false) => { if (st !== my) return; if (pieces) drawTokens(); else draw(); },
   panel: () => { if (st === my) panel('sea'); },
@@ -1620,7 +1638,7 @@ function tokenDialog(t, preset = {}) {
     <label class="fld"><span>Size in squares</span><input type="number" name="size" min="0.25" max="10" step="0.25" value="${v.size}"></label></div>
     ${t && 'turn' in t ? `<label class="fld"><span>Turn: <b id="tturnv">${Math.round(v.turn)}°</b></span><input type="range" name="turn" min="0" max="345" step="15" value="${Math.round(v.turn / 15) * 15 % 360}"></label>` : ''}
     <label class="fld"><span>Belongs to (can move it)</span><select name="member"><option value="">Only the DM</option>${S.party.filter(p => p.role === 'player' && p.status === 'active').map(p => `<option value="${p.user_id}" ${v.member_user === p.user_id ? 'selected' : ''}>${esc(p.char_name || p.display_name)}</option>`).join('')}</select></label>
-    ${st.models.length ? `<label class="fld"><span>3D model (shown in the 🧊 3D view)</span><select name="model"><option value="">None: a standing token</option>${st.models.map(x => `<option value="${x.id}" ${v.model_id === x.id ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select></label>` : ''}
+    ${st.models.length || figureFor(v.member_user) ? `<label class="fld"><span>3D model (shown in the 🧊 3D view)</span><select name="model">${figureFor(v.member_user) && 'own_figure' in v ? `<option value="own" ${!v.model_id && v.own_figure ? 'selected' : ''}>The player's own figure</option>` : ''}<option value="" ${!v.model_id && v.own_figure === false ? 'selected' : ''}>None: a standing token</option>${st.models.map(x => `<option value="${x.id}" ${v.model_id === x.id ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select></label>` : ''}
     <label class="check"><input type="checkbox" name="hidden" ${v.hidden ? 'checked' : ''}> Hidden from players</label>
     <div class="row end">${t ? '<button type="button" class="danger" id="tdel">Remove</button><span class="spacer"></span>' : ''}<button type="button" id="tcancel">Cancel</button><button class="primary">Save</button></div></form>`);
   act($('#tcancel', d), () => closeDialog());
@@ -1629,7 +1647,7 @@ function tokenDialog(t, preset = {}) {
   $('#tf', d).onsubmit = async e => {
     e.preventDefault(); const f = e.target;
     const row = { label: f.label.value.trim(), kind: f.kind.value, color: f.color.value, size: Math.max(0.25, Math.min(10, +f.size.value || 1)), member_user: f.member.value || null, hidden: f.hidden.checked };
-    if (f.model) row.model_id = f.model.value || null;
+    if (f.model) { const own = f.model.value === 'own'; row.model_id = own ? null : f.model.value || null; if ($('option[value=own]', f.model)) row.own_figure = own || !!row.model_id; }
     if (f.turn) row.turn = +f.turn.value;
     try {
       if (t) { await q(sb.from('vtt_tokens').update(row).eq('id', t.id)); sync('tokens'); }
@@ -1675,16 +1693,6 @@ async function uploadModels(files, name) {
   if (added) my.rt?.send({ type: 'broadcast', event: 'sync', payload: { parts: ['models'] } });
   if (st === my) panel('models');
 }
-// A lighter copy of a model (slim.js), or null when there is none or it doesn't come out the same size.
-export async function lighter(buf) {
-  try {
-    const { slim } = await import('./slim.js'), out = await slim(buf); if (!out) return null;
-    const T = await import('../../vendor/three-3d.js'), { modelLoader } = await import('./table3d.js'), L = await modelLoader(T);
-    const size = async b => { const g = (await L.parseAsync(b, '')).scene, s = new T.Box3().setFromObject(g).getSize(new T.Vector3()); g.traverse(o => { o.geometry?.dispose(); [o.material].flat().forEach(mt => mt && Object.values(mt).forEach(v => v?.isTexture && v.image?.close?.())); }); return s; };
-    const a = await size(buf), b = await size(out), big = Math.max(a.x, a.y, a.z);
-    return ['x', 'y', 'z'].every(k => Math.abs(a[k] - b[k]) <= big * 0.01) ? out : null;
-  } catch (e) { console.warn('No lighter copy of this model:', e.message); return null; }
-}
 // Models uploaded before that are done all at once, when the DM asks. Each gets a new, lighter file and
 // the old file stays in storage, so stopping halfway (or closing the page) does no harm.
 const HEAVY_KEY = '7ds-heavy-models'; // models that can't be made lighter
@@ -1727,7 +1735,7 @@ async function naturalSize(m) {
   try {
     const T = await import('../../vendor/three-3d.js');
     const url = m && await keptFile(m.path); if (!url) return 4;
-    const { modelLoader } = await import('./table3d.js'), gltf = await (await modelLoader(T)).loadAsync(url);
+    const gltf = await (await modelLoader(T)).loadAsync(url);
     const s = new T.Box3().setFromObject(gltf.scene).getSize(new T.Vector3());
     const sq = Math.max(s.x, s.z) / SQUARE_M;
     return sq >= 0.3 && sq <= 60 ? Math.round(sq * 10) / 10 : 4;
