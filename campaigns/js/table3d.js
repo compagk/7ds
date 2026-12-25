@@ -134,7 +134,7 @@ export async function open3d(wrap, ctx) {
     const first = !mapKey; mapKey = key;
     if (ctx.sea?.()) { await toSea(); return; }
     leaveSea();
-    const [img, high] = await Promise.all([ctx.mapUrl(), ctx.landUrl?.()].map(u => u ? loadImage(u).catch(() => null) : null));
+    const [img, high] = await Promise.all([ctx.mapUrl(), ctx.landUrl?.()].map(async u => { try { u = await u; return u ? await loadImage(u) : null; } catch { return null; } }));
     if (dead || key !== mapKey) return;
     const rot = b.rotation || 0, [dw, dh] = img ? (rot % 180 ? [img.naturalHeight, img.naturalWidth] : [img.naturalWidth, img.naturalHeight]) : [1600, 1000];
     D = W * (dh * crop.h) / (dw * crop.w);
