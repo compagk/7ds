@@ -1,14 +1,15 @@
 // 3D dice: after the server makes a roll, the dice are thrown across the screen and come to rest on the
 // numbers the server rolled. dicephysics.js works the throw out (weight, spin, bounces, dice knocking
-// into each other), this file draws it. It never decides anything: it only shows a finished roll.
+// into each other), this file draws it, and then brings the dice together in the middle to be read. It never decides anything: it only shows a finished roll.
 // three.js is loaded the first time dice are shown. Pages call it through throw.js.
-import { shape, throwDice, turnTo, LABELS, SIZE, FRAME } from './dicephysics.js';
+import { shape, throwDice, turnTo, gather, LABELS, SIZE, FRAME } from './dicephysics.js';
 import { clatter } from './dicesound.js';
 import { howToDraw } from './gfx3d.js';
 import { on3d } from './throw.js';
 
 let T = null, R = null; // three.js module, renderer state
 
+const sizeOf = kind => SIZE[kind] || 1, faceOf = d => Math.max(0, LABELS[d.kind].findIndex(l => String(l) === d.value));
 const FONT = { 4: .26, 6: .56, 8: .42, 10: .4, 12: .44, 20: .36, '%': .32 };
 const BEVEL = .075;
 
@@ -75,6 +76,7 @@ const COLORS = [['#0f3347', '#e0b24f'], ['#7a1f1f', '#f6ecd3'], ['#2f6b4f', '#f6
 const hash = id => [...String(id || '')].reduce((a, ch) => (a * 31 + ch.charCodeAt(0)) >>> 0, 7);
 const colorFor = (id, mine) => mine ? COLORS[0] : COLORS[1 + hash(id) % (COLORS.length - 1)];
 
+const REST = .3, GLIDE = .6; // seconds the dice lie where they fell, and take to come to the middle
 const FOV = 30, TILT = 17 * Math.PI / 180; // looking down at the table, a little from the front
 function setup() {
   if (R) return R;
@@ -84,7 +86,7 @@ function setup() {
   renderer.setPixelRatio(Math.min(lean ? 1.25 : 2, devicePixelRatio || 1)); renderer.shadowMap.enabled = true;
   const scene = new T.Scene(), camera = new T.PerspectiveCamera(FOV, 1, 1, 200);
   scene.add(new T.HemisphereLight(0xffffff, 0x8a7a66, 1.7));
-  const sun = new T.DirectionalLight(0xfff4e2, 2.5); sun.position.set(-14, 13, 22); sun.castShadow = true; sun.shadow.mapSize.set(1024, 1024); sun.shadow.radius = 3; sun.shadow.normalBias = .03; scene.add(sun);
+  const sun = new T.DirectionalLight(0xfff4e2, 2.5); sun.position.set(-12, -9, 22); sun.castShadow = true; sun.shadow.mapSize.set(1024, 1024); sun.shadow.radius = 3; sun.shadow.normalBias = .03; scene.add(sun);
   const table = new T.Mesh(new T.PlaneGeometry(1, 1), new T.ShadowMaterial({ opacity: .42 })); table.receiveShadow = true; scene.add(table); // only the shadows on it are seen
   const total = Object.assign(document.createElement('div'), { className: 'dice3d-total', role: 'presentation' });
   document.body.append(total);
@@ -104,7 +106,7 @@ function look(s, W, H, px) {
   return box;
 }
 
-/** Shows a finished roll as 3D dice, and resolves when they have come to rest. opts: { name, mine } */
+/** Shows a finished roll as 3D dice, and resolves when they have come to rest and lie together. opts: { name, mine } */
 export async function showDice(roll, { name = '', mine = true } = {}) {
   if (!roll || !on3d() || document.hidden) return;
   const dice = diceOf(roll); if (!dice.length) return;
@@ -114,26 +116,34 @@ export async function showDice(roll, { name = '', mine = true } = {}) {
   const W = innerWidth, H = innerHeight, px = Math.max(24, Math.min(60, W / 9, Math.sqrt(W * H / dice.length) / 5));
   s.renderer.setSize(W, H, false); const box = look(s, W, H, px);
   const from = mine ? [.45, -1] : hash(roll.roller) % 2 ? [.6, 1] : [-.6, 1]; // your own dice come from you, other people's from across the table
-  const thrown = throwDice(dice.map(d => ({ sides: d.kind === '%' ? 10 : d.kind, size: SIZE[d.kind] || 1 })), box, { from }), { track } = thrown;
+  const thrown = throwDice(dice.map(d => ({ sides: d.kind === '%' ? 10 : d.kind, size: sizeOf(d.kind) })), box, { from }), { track } = thrown;
   const [color, ink] = colorFor(roll.roller, mine);
   s.meshes = dice.map((d, i) => {
     const g = dieGeometry(d.kind, color, ink), sides = d.kind === '%' ? 10 : d.kind;
     const mesh = new T.Mesh(g.geo, new T.MeshStandardMaterial({ map: g.tex, roughness: .5, metalness: 0 }));
-    mesh.scale.setScalar(SIZE[d.kind] || 1); mesh.castShadow = mesh.receiveShadow = true;
-    mesh.userData.turn = mesh.quaternion.clone().fromArray(turnTo(sides, Math.max(0, LABELS[d.kind].findIndex(l => String(l) === d.value)), thrown.rest[i].face));
+    mesh.scale.setScalar(sizeOf(d.kind)); mesh.castShadow = mesh.receiveShadow = true;
+    mesh.userData.turn = mesh.quaternion.clone().fromArray(turnTo(sides, faceOf(d), thrown.rest[i].face));
     s.scene.add(mesh); return mesh;
   });
-  const a = s.meshes[0].quaternion.clone(), b = a.clone();
+  const a = s.meshes[0].quaternion.clone(), b = a.clone(), last = track.at(-1);
+  const lie = s.meshes.map((m, i) => ({ p0: [...last.subarray(i * 7, i * 7 + 3)], q0: a.fromArray(last, i * 7 + 3).multiply(m.userData.turn).toArray() }));
+  const ends = gather(dice.map((d, i) => ({ sides: d.kind === '%' ? 10 : d.kind, size: sizeOf(d.kind), face: faceOf(d), q: lie[i].q0 })), box.x1 - box.x0).map((x, i) => ({ ...lie[i], ...x }));
   const pose = el => {
+    const over = el - thrown.time - REST;
+    if (over > 0) {
+      const x = Math.min(1, over / GLIDE), e = x * x * (3 - 2 * x);
+      s.meshes.forEach((m, n) => { const { p0, q0, p, q } = ends[n]; m.position.set(p0[0] + (p[0] - p0[0]) * e, p0[1] + (p[1] - p0[1]) * e, p0[2] + (p[2] - p0[2]) * e + Math.sin(Math.PI * x) * (.5 + n % 3 * .9)); m.quaternion.copy(a.fromArray(q0).slerp(b.fromArray(q), e)); });
+      s.renderer.render(s.scene, s.camera); return;
+    }
     const f = Math.min(track.length - 1, el / FRAME), i = Math.floor(f), k = f - i, p = track[i], q = track[Math.min(track.length - 1, i + 1)];
     s.meshes.forEach((m, n) => { const o = n * 7; m.position.set(p[o] + (q[o] - p[o]) * k, p[o + 1] + (q[o + 1] - p[o + 1]) * k, p[o + 2] + (q[o + 2] - p[o + 2]) * k);
       m.quaternion.copy(a.fromArray(p, o + 3).slerp(b.fromArray(q, o + 3), k)).multiply(m.userData.turn); });
     s.renderer.render(s.scene, s.camera);
   };
-  // The total appears just below the dice, once they lie still.
+  // The total appears just below the dice, as they come together.
   const label = `${name ? name + ' · ' : ''}${roll.label || roll.expression}`;
   s.total.replaceChildren(Object.assign(document.createElement('b'), { textContent: roll.total }), Object.assign(document.createElement('span'), { textContent: label }));
-  const seen = thrown.rest.map(r => new T.Vector3(...r.p).project(s.camera)), xs = seen.map(p => (p.x + 1) / 2 * W), ys = seen.map(p => (1 - p.y) / 2 * H);
+  const seen = ends.map(r => new T.Vector3(...r.p).project(s.camera)), xs = seen.map(p => (p.x + 1) / 2 * W), ys = seen.map(p => (1 - p.y) / 2 * H);
   s.total.classList.remove('show'); s.total.style.opacity = ''; s.total.style.top = Math.min(H - 64, Math.max(...ys) + px * 1.45) + 'px';
   const half = Math.min(W * .45, s.total.offsetWidth / 2) + 8; s.total.style.left = Math.max(half, Math.min(W - half, (Math.min(...xs) + Math.max(...xs)) / 2)) + 'px';
   s.canvas.style.transition = 'none'; s.canvas.style.opacity = 1; s.canvas.classList.add('show');
@@ -144,16 +154,17 @@ export async function showDice(roll, { name = '', mine = true } = {}) {
     s.stop = () => { cancelAnimationFrame(s.raf); s.timers.forEach(clearTimeout); s.timers = []; s.total.classList.remove('show'); s.stop = null; hush(); done(); };
     const start = () => { hush = clatter(thrown.hits, { loud: mine ? 1 : .55, wide: box.x1 }); };
     const drop = s.meshes.filter((_, i) => dice[i].dropped);
-    const frame = now => {
+    const own = s.stop, frame = now => {
+      if (s.stop !== own) return; // another throw has taken over
       if (!t0) { t0 = now; start(); }
       const el = (now - t0) / 1000, gone = el - thrown.time;
       if (gone > 0 && drop.length) for (const m of drop) { m.material.transparent = true; m.material.opacity = Math.max(.3, 1 - gone * 3); }
       pose(el);
-      if (gone < (drop.length ? .3 : 0)) s.raf = requestAnimationFrame(frame); // nothing moves any more: no more drawing
+      if (gone < REST + GLIDE) s.raf = requestAnimationFrame(frame); // nothing moves any more: no more drawing
     };
     s.raf = requestAnimationFrame(frame);
     // By the clock and not by the pictures, which stop in a tab that is out of sight.
-    later(thrown.time * 1000 + 60, () => { s.total.classList.add('show'); done();
+    later((thrown.time + REST + GLIDE * .8) * 1000, () => { s.total.classList.add('show'); done();
       later(HOLD, () => { s.canvas.style.transition = `opacity ${FADE}ms`; s.canvas.style.opacity = 0; s.total.classList.remove('show'); later(FADE, () => s.canvas.classList.remove('show')); }); });
   });
 }
