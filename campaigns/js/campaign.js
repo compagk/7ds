@@ -11,6 +11,7 @@ import { reportDialog } from './bugs.js';
 import { lookPicker } from './lookpick.js';
 import { sheetUrl, campGame, charGame, gameById } from '../../characters/js/games.js';
 import { gamePick, wireGamePick } from './gamepick.js';
+import { ask as askDice, tumble } from './throw.js';
 import { openScreen, openAssistant, GM_ASSISTANT, hasAssistant } from './screenwin.js';
 
 let loadedFor = null;
@@ -271,10 +272,10 @@ export function bridgeSheet() {
     const d = e.data;
     try {
       const vis = localStorage.getItem('7ds-roll-vis-' + S.camp.id) || 'public';
-      const r = await q(sb.rpc('roll_dice', { p_campaign: S.camp.id, p_expression: d.expr, p_label: d.label || '', p_visibility: vis === 'whisper' ? 'gm' : vis,
-        p_whisper_to: [], p_as_name: S.me.char_name || '', p_mode: d.mode || 'normal' }));
+      const r = await askDice(() => q(sb.rpc('roll_dice', { p_campaign: S.camp.id, p_expression: d.expr, p_label: d.label || '', p_visibility: vis === 'whisper' ? 'gm' : vis,
+        p_whisper_to: [], p_as_name: S.me.char_name || '', p_mode: d.mode || 'normal' })));
+      await tumble(r, { mine: true }); // the sheet hears the result once the dice lie still
       e.source.postMessage({ type: '7ds-roll-result', id: d.id, roll: r, visibility: vis }, location.origin);
-      import('./dice3d.js').then(m => m.showDice(r, { mine: true })).catch(() => {});
     } catch (err) {
       e.source.postMessage({ type: '7ds-roll-result', id: d.id, error: err.message }, location.origin);
     }

@@ -64,6 +64,7 @@ SB_KEY=... NODE_PATH=$(npm root -g) node reader-e2e.mjs         # the reading wi
 SB_KEY=... NODE_PATH=$(npm root -g) node characters-e2e.mjs     # characters for other games: uploaded rules, building, playing, the GM's pages
 SB_KEY=... NODE_PATH=$(npm root -g) node update-e2e.mjs         # the site is updated while people have it open
 node --test characters.test.mjs                                # every class of every built-in game, sums, documents (needs nothing else)
+node --test dice.test.mjs                                      # how dice are thrown, and that they land on the wanted number (needs nothing else)
 node --test refscan.test.mjs                                   # what counts as a page number (needs nothing else)
 node --test brewsort.test.mjs                                  # sorting a document into homebrew (needs nothing else)
 node --test look.test.mjs                                      # campaign colors: whatever is picked can be read (needs nothing else)

@@ -19,6 +19,7 @@ import { seaPlay } from './seaplay.js';
 import { storyFights, fightArgs } from './storyfights.js';
 import { GROUNDS } from './grounds.js';
 import { readHref, readLink } from './popout.js';
+import { tumble } from './throw.js';
 
 const isSlim = path => /\.slim\.glb$/.test(path || ''), slimPath = path => path.replace(/\.glb$/, '.slim.glb'); // (a model already made lighter, slim.js)
 const PARTY_START = 'Party start'; // (boardmake.js puts this marker down)
@@ -329,7 +330,7 @@ async function connect() {
   // Everyone at the table sees other people's rolls tumble too (only rolls they are allowed to see arrive).
   on('dice_rolls', p => { const r = p.new; if (p.eventType !== 'INSERT' || !r || r.roller === S.user.id) return;
     const who = r.as_name || S.party.find(x => x.user_id === r.roller)?.char_name || S.party.find(x => x.user_id === r.roller)?.display_name || '';
-    import('./dice3d.js').then(d => d.showDice(r, { name: who, mine: false })).catch(() => {}); });
+    tumble(r, { name: who, mine: false }); });
   on('characters', () => { livePanel('party'); });
   // leaving the page closes the channel
   // A phone or laptop that slept may have missed changes.

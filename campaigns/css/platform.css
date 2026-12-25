@@ -217,6 +217,7 @@ dialog h2{margin-bottom:10px}
 .rollcard .die.drop{opacity:.4;text-decoration:line-through}
 .rollcard .die.max{border-color:var(--green);color:var(--green)}.rollcard .die.min{border-color:var(--red);color:var(--red)}
 .rollcard .vis{font-size:12px}
+.rollcard.wait :is(.total,.dice,.nat){visibility:hidden}
 .dicepad{display:grid;grid-template-columns:repeat(4,1fr);gap:6px}
 .dicepad button{font:700 16px Cinzel,serif}
 /* party and stats */

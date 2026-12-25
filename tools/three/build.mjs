@@ -1,6 +1,7 @@
-// Builds vendor/three-3d.js: the parts of three.js the 3D tabletop uses, with a cheaper shadow lookup.
+// Builds vendor/three-3d.js: the parts of three.js the 3D tabletop uses, with a cheaper shadow lookup,
+// and vendor/three-dice.js: the few parts the 3D dice use, from three.js as it is.
 //   cd tools/three && npm i --no-save three@0.188.0 esbuild && node build.mjs
-// A part that is missing in the page ("does not provide an export") is added to exports.js.
+// A part that is missing in the page ("does not provide an export") is added to exports.js (or exports-dice.js).
 import { build } from 'esbuild';
 import fs from 'node:fs';
 const swap = (s, a, b) => { if (s.split(a).length !== 2) throw new Error('three.js has changed: ' + a.slice(0, 60)); return s.replace(a, () => b); };
@@ -18,9 +19,9 @@ const chunks = {
   // A surface turned away from the sun gets none of its light, so it needn't ask for the shadow.
   'lights_fragment_begin.glsl.js': s => swap(s, 'directLight.color *= ( directLight.visible && receiveShadow ) ? getShadow( directionalShadowMap', 'directLight.color *= ( directLight.visible && receiveShadow && dot( geometryNormal, directLight.direction ) > 0.0 ) ? getShadow( directionalShadowMap'),
 };
-await build({
-  entryPoints: ['exports.js'], bundle: true, minify: true, format: 'esm', target: 'es2022', legalComments: 'none', outfile: '../../vendor/three-3d.js',
-  banner: { js: '/* three.js r188 (subset for the 3D tabletop: core, GLTFLoader, OrbitControls; shadow lookup changed, see tools/three) · MIT License · Copyright © 2010-2026 three.js authors · https://github.com/mrdoob/three.js */' },
+const bundle = (entry, out, about, chunks) => build({
+  entryPoints: [entry], bundle: true, minify: true, format: 'esm', target: 'es2022', legalComments: 'none', outfile: `../../vendor/${out}`,
+  banner: { js: `/* three.js r188 (${about}) · MIT License · Copyright © 2010-2026 three.js authors · https://github.com/mrdoob/three.js */` },
   plugins: [{ name: 'chunks', setup(b) {
     b.onResolve({ filter: /^three$/ }, () => ({ path: new URL('node_modules/three/src/Three.js', import.meta.url).pathname }));
     b.onLoad({ filter: /\.glsl\.js$/ }, a => { // (comments and empty lines in the shaders are left out, as three.js does)
@@ -29,3 +30,5 @@ await build({
     });
   } }],
 });
+await bundle('exports.js', 'three-3d.js', 'subset for the 3D tabletop: core, GLTFLoader, OrbitControls; shadow lookup changed, see tools/three', chunks);
+await bundle('exports-dice.js', 'three-dice.js', 'subset for 3D dice', {});

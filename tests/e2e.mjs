@@ -61,7 +61,7 @@ await step('player saves a character to their account and picks it', async () =>
 await step('player rolls from the sheet through the server', async () => {
   const f = p1.frameLocator('iframe.sheetframe');
   await f.locator('button.rb[data-roll]').first().click();
-  await p1.waitForTimeout(1500);
+  await f.locator('#log li:not(.empty)').first().waitFor({ timeout: 9000 }); // the sheet tells the result once the dice lie still
   const log = await f.locator('#log li').first().innerText(); if (!/shared with the campaign/.test(log)) throw new Error('roll not routed: ' + log);
 });
 await step('player chats and sees the roll in Dice rolls', async () => {

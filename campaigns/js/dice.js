@@ -1,5 +1,7 @@
 // Dice roller: every roll is made by the server (roll_dice) and stored where it can't be edited.
 import { sb, S, $, $$, esc, q, toast, fail, act, ago, timeOnly, on, isGM, nameOf, sg } from './core.js';
+import { ask, tumble, waits } from './throw.js';
+import { soundOn, setSound } from './dicesound.js';
 import { ABIL, ABNAME, SKILLS, M, PB, saveBonus, skillBonus, weaponAttack, initBonus, GODSHARD_RANKS, UNBOUND_RANKS, brewWeapons } from './rules.js';
 
 const VIS = { public: ['Public', 'Everyone in the campaign'], private: ['Private', 'Only you'], gm: ['GM only', 'You and the Dungeon Master'], whisper: ['Whisper', 'You and the people you pick'] };
@@ -14,10 +16,10 @@ export function rollCard(r) {
     return `<span>${t.sign < 0 ? '− ' : ''}${t.count}d${t.sides}${t.keep ? ` (keep ${t.keep[1] === 'h' ? 'highest' : 'lowest'})` : ''} ${parts}</span>`;
   }).join(' ');
   const d20 = terms.find(t => t.sides === 20 && t.kept?.length === 1);
-  const flag = d20 ? (d20.kept[0] === 20 ? ' <span class="tag ok">Natural 20</span>' : d20.kept[0] === 1 ? ' <span class="tag warn">Natural 1</span>' : '') : '';
+  const flag = d20 ? (d20.kept[0] === 20 ? ' <span class="tag ok nat">Natural 20</span>' : d20.kept[0] === 1 ? ' <span class="tag warn nat">Natural 1</span>' : '') : '';
   const who = r.as_name || nameOf(r.roller);
   const vis = r.visibility !== 'public' ? ` <span class="tag ${r.visibility === 'gm' ? 'gm' : 'purple'} vis">${esc(VIS[r.visibility][0])}${r.visibility === 'whisper' ? ' to ' + esc((r.whisper_to || []).map(nameOf).join(', ')) : ''}</span>` : '';
-  return `<div class="rollcard" data-roll-id="${r.id}"><span class="total" aria-label="Total">${r.total}</span>
+  return `<div class="rollcard${waits(r) ? ' wait' : ''}" data-roll-id="${r.id}"><span class="total" aria-label="Total">${r.total}</span>
     <div><span class="lab">${esc(who)}</span> · ${esc(r.label || r.expression)}${r.mode !== 'normal' ? ` <span class="tag blue">${r.mode}</span>` : ''}${flag}${vis}</div>
     <div class="dice">${dice} <span class="note">= ${r.total} · ${esc(r.expression)} · ${esc(timeOnly(r.created_at))}</span></div></div>`;
 }
@@ -61,7 +63,8 @@ export function rollerPanel({ compact = false } = {}) {
   const label = `<input id="dlabel" placeholder="What is it for? (optional)" aria-label="Roll label" style="margin-top:6px" maxlength="120">`;
   const extra = `<div class="row" style="margin-top:8px"><label class="fld" style="margin:0;flex:1"><span>Who sees it</span><select id="dvis">${Object.entries(VIS).map(([k, [l, d]]) => `<option value="${k}" ${k === savedVis ? 'selected' : ''}>${l}: ${d}</option>`).join('')}</select></label></div>
    <div id="dwho" class="pill-list" style="margin-top:6px" ${savedVis === 'whisper' ? '' : 'hidden'}>${others.map(p => `<label class="check" style="margin:0 8px 0 0"><input type="checkbox" value="${p.user_id}"> ${esc(p.char_name || p.display_name)}${p.role === 'gm' ? ' (DM)' : ''}</label>`).join('') || '<span class="note">Nobody else is in the campaign yet.</span>'}</div>
-   <label class="check" style="margin-top:8px"><input type="checkbox" id="d3d" ${localStorage.getItem('7ds-dice3d') === 'off' ? '' : 'checked'}> 🎲 Show 3D dice when rolling</label>`;
+   <label class="check" style="margin-top:8px"><input type="checkbox" id="d3d" ${localStorage.getItem('7ds-dice3d') === 'off' ? '' : 'checked'}> 🎲 Show 3D dice when rolling</label>
+   <label class="check"><input type="checkbox" id="dsnd" ${soundOn() ? 'checked' : ''}> 🔊 Dice sounds</label>`;
   // Beside the map the less-used choices fold away; who sees the roll stays in sight.
   return `<div class="roller">
    <div class="dicepad">${[4, 6, 8, 10, 12, 20, 100].map(n => `<button data-die="${n}" aria-label="Roll a d${n}">d${n}</button>`).join('')}<button data-die="clear" aria-label="Clear the expression">Clear</button></div>
@@ -86,13 +89,13 @@ export function wireRoller(root, { asName = () => S.me?.char_name || '', onRolle
   $$('[data-mode]', root).forEach(b => b.onclick = () => { mode = b.dataset.mode; $$('[data-mode]', root).forEach(x => { x.classList.toggle('on', x === b); x.setAttribute('aria-checked', x === b); }); });
   const vis = $('#dvis', root);
   const d3 = $('#d3d', root); if (d3) d3.onchange = () => localStorage.setItem('7ds-dice3d', d3.checked ? 'on' : 'off');
+  const snd = $('#dsnd', root); if (snd) snd.onchange = () => setSound(snd.checked);
   vis.onchange = () => { const now = $('#dvisnow', root); if (now) now.textContent = VIS[vis.value][0]; $('#dwho', root).hidden = vis.value !== 'whisper'; localStorage.setItem('7ds-roll-vis-' + S.camp.id, vis.value); };
   const doRoll = async (expr, label) => {
     expr = (expr || '').trim(); if (!expr) { toast('Type dice to roll, like 1d20+3.', { err: true }); return; }
     const who = $$('#dwho input:checked', root).map(i => i.value);
-    const r = await q(sb.rpc('roll_dice', { p_campaign: S.camp.id, p_expression: expr, p_label: label || '', p_visibility: vis.value, p_whisper_to: who, p_as_name: asName(), p_mode: /(^|\+)1?d20(?!\d)/.test(expr) ? mode : 'normal' }));
-    onRolled?.(r);
-    import('./dice3d.js').then(d => d.showDice(r, { mine: true })).catch(() => {});
+    const r = await ask(() => q(sb.rpc('roll_dice', { p_campaign: S.camp.id, p_expression: expr, p_label: label || '', p_visibility: vis.value, p_whisper_to: who, p_as_name: asName(), p_mode: /(^|\+)1?d20(?!\d)/.test(expr) ? mode : 'normal' })));
+    tumble(r, { mine: true }).then(() => onRolled?.(r)); // (the box is ready for the next roll meanwhile)
     return r;
   };
   // A successful roll clears the box, the label and advantage, ready for the next roll. Who-sees-it stays.
