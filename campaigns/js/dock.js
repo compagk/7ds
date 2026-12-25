@@ -303,8 +303,8 @@ export const soundOn = () => localStorage.getItem(SOUND) === 'on';
 function iconLink() { return document.querySelector('link[rel~="icon"]'); }
 function dotIcon() {
   const c = Object.assign(document.createElement('canvas'), { width: 32, height: 32 }), g = c.getContext('2d');
-  g.fillStyle = '#0f3347'; g.beginPath(); g.arc(16, 16, 15, 0, 7); g.fill();
-  g.fillStyle = '#e0b24f'; g.beginPath(); g.moveTo(16, 3); g.lineTo(19, 16); g.lineTo(16, 29); g.lineTo(13, 16); g.fill();
+  g.fillStyle = '#120c08'; g.beginPath(); g.arc(16, 16, 15, 0, 7); g.fill();
+  g.fillStyle = '#f5831f'; g.beginPath(); g.moveTo(16, 3); g.lineTo(19, 16); g.lineTo(16, 29); g.lineTo(13, 16); g.fill();
   g.fillStyle = '#d33'; g.strokeStyle = '#fff'; g.lineWidth = 2; g.beginPath(); g.arc(24, 8, 7, 0, 7); g.fill(); g.stroke();
   return c.toDataURL('image/png');
 }

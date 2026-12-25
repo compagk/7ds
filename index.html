@@ -4,67 +4,132 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Plot &amp; Party</title>
-<meta name="description" content="Plot &amp; Party: run tabletop campaigns online, build characters and play together. Home of the seafaring adventure 7 Deadly Seas.">
-<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;700&family=Alegreya+Sans:wght@400;500;700&display=swap" rel="stylesheet">
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='15' fill='%230f3347'/%3E%3Cpath d='M16 3 L19 16 L16 29 L13 16Z' fill='%23e0b24f'/%3E%3C/svg%3E">
+<meta name="description" content="Plot &amp; Party is a home for tabletop campaigns: a 2D and 3D virtual tabletop, character sheets, shared dice, chat, quests, handouts and a guide for the person running the game.">
 <script>
 // Links from before the builder moved (sheet links, sign-in and password emails) carry a query or hash: send them on.
-if (location.search || location.hash) location.replace('builder/' + location.search + location.hash);
+if (location.search || (location.hash && !/^#(what|who|looks|start|playing)$/.test(location.hash))) location.replace('builder/' + location.search + location.hash);
 </script>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;700&family=Alegreya+Sans:ital,wght@0,400;0,500;0,700;1,400&display=swap" rel="stylesheet">
+<!-- The same stylesheet and colors as the rest of the site; only the layout of this page is below. -->
+<link rel="stylesheet" href="campaigns/css/platform.css">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='15' fill='%23120c08'/%3E%3Cpath d='M16 3 L19 16 L16 29 L13 16Z' fill='%23f5831f'/%3E%3C/svg%3E">
+<meta name="theme-color" content="#f07d18">
+<script src="campaigns/js/look.js"></script>
 <style>
-:root{color-scheme:dark;--sea:#0f3347;--sea3:#0a2534;--gold:#e0b24f;--paper:#f8f0dc;--ink:#22180e;--mute:#6b5a43;--line:#cdb88f}
-*{box-sizing:border-box}
-html,body{margin:0;background:var(--sea3);color:#efe4cc;font:17px/1.55 "Alegreya Sans",system-ui,sans-serif}
-h1,h2{font-family:Cinzel,Georgia,serif;line-height:1.1;margin:0}
-a{color:inherit}
-.hero{position:relative;min-height:min(78vh,640px);display:flex;align-items:flex-end;background:url(assets/art/hero.jpg) center 35%/cover}
-.hero::before{content:"";position:absolute;inset:0;background:linear-gradient(180deg,rgba(10,37,52,.15) 0%,rgba(10,37,52,.35) 45%,var(--sea3) 100%)}
-.hero .in{position:relative;width:100%;max-width:1100px;margin:0 auto;padding:40px 24px 36px}
-.mark{display:flex;align-items:center;gap:12px;color:var(--gold);font:700 15px Cinzel,serif;letter-spacing:.12em;text-transform:uppercase;margin-bottom:14px;text-shadow:0 1px 6px #000}
-.mark svg{width:34px;height:34px}
-h1{font-size:clamp(40px,7vw,78px);color:#fff7e2;text-shadow:0 3px 18px rgba(0,0,0,.7)}
-.tag{max-width:620px;font-size:clamp(18px,2.2vw,22px);margin:14px 0 0;color:#f3ead6;text-shadow:0 1px 8px #000}
-main{max-width:1100px;margin:0 auto;padding:8px 24px 56px}
-.doors{display:grid;grid-template-columns:repeat(3,1fr);gap:20px}
-.door{display:flex;flex-direction:column;background:var(--paper);color:var(--ink);border:1px solid var(--line);border-radius:14px;overflow:hidden;text-decoration:none;box-shadow:0 6px 24px rgba(0,0,0,.35);transition:transform .15s,box-shadow .15s}
-.door:hover,.door:focus-visible{transform:translateY(-3px);box-shadow:0 10px 30px rgba(0,0,0,.5);outline:none}
-.door:focus-visible{outline:3px solid var(--gold);outline-offset:3px}
-.door .pic{aspect-ratio:16/8;background:center/cover}
-.door .body{padding:18px 20px 20px;display:flex;flex-direction:column;gap:8px;flex:1}
-.door h2{font-size:22px;color:var(--sea)}
-.door p{margin:0;color:var(--mute);flex:1}
-.door .go{align-self:flex-start;margin-top:8px;background:var(--sea);color:#f6ecd3;font-weight:700;padding:9px 16px;border-radius:9px}
-.door:hover .go{background:#16485f}
-footer{max-width:1100px;margin:0 auto;padding:0 24px 32px;color:#a9b6bd;font-size:14px}
-@media(max-width:860px){.doors{grid-template-columns:1fr}.door .pic{aspect-ratio:16/6}}
-@media(prefers-reduced-motion:reduce){.door{transition:none}}
+html{scroll-padding-top:76px}
+#bar nav{display:flex;gap:4px;margin-left:10px}
+#bar nav a{color:var(--onbar);text-decoration:none;padding:8px 10px;border-radius:8px;font-weight:500}#bar nav a:hover{text-decoration:underline}
+.in{max-width:1180px;margin:0 auto;padding:0 clamp(16px,3vw,28px)}
+.hero{position:relative;background:rgb(var(--veil)) url(assets/site/table.jpg) 60% 45%/cover;color:#f7ede1}
+.hero::before{content:"";position:absolute;inset:0;background:linear-gradient(90deg,rgb(var(--veil)/.94) 12%,rgb(var(--veil)/.62) 42%,rgb(var(--veil)/0) 68%),linear-gradient(0deg,var(--bg),transparent 22%)}
+.hero .in{position:relative;min-height:min(74vh,620px);display:flex;flex-direction:column;justify-content:center;align-items:flex-start;padding-top:48px;padding-bottom:64px}
+.hero h1{font-size:clamp(44px,7vw,84px);color:var(--lit);text-shadow:0 2px 18px rgb(var(--veil))}
+.hero p{max-width:30em;font-size:clamp(18px,2vw,21px);margin:14px 0 22px;text-shadow:0 1px 8px rgb(var(--veil))}
+.hero .primary,.end .primary{font-weight:700}
+.sect{padding:clamp(34px,5vw,60px) 0 0}
+.sect>.in>h2{font-size:clamp(25px,3.2vw,34px);color:var(--title);margin:0 0 8px}
+.sect>.in>p{max-width:42em;font-size:18px;margin:0 0 22px}
+.split{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(0,1fr);gap:clamp(18px,3vw,38px);align-items:center}
+.split img,.looks img{display:block;width:100%;height:auto;border:1px solid var(--gold);border-radius:12px}
+.does{margin:0;display:grid;gap:16px}.does dt{font:700 18px Cinzel,Georgia,serif;color:var(--title)}.does dd{margin:2px 0 0}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:16px}.two .card{margin:0;padding:clamp(18px,2.4vw,26px);border-top:4px solid var(--sea)}
+.two ul{margin:0;padding-left:1.1em;display:grid;gap:8px}.two li::marker{color:var(--gold)}
+.looks{display:grid;grid-template-columns:repeat(3,1fr);gap:16px;margin:0}.looks figure{margin:0}.looks figcaption{margin-top:6px;color:var(--mute);font-size:15px}
+.steps{list-style:none;counter-reset:s;margin:0;padding:0;display:grid;grid-template-columns:repeat(3,1fr);gap:clamp(16px,3vw,34px)}
+.steps li{counter-increment:s;border-top:2px solid var(--gold);padding-top:12px}.steps li::before{content:counter(s);font:700 30px/1 Cinzel,Georgia,serif;color:var(--head)}
+.steps b{display:block;font:700 18px Cinzel,Georgia,serif;margin:6px 0 4px}
+/* 7 Deadly Seas keeps its own colors, here too */
+.seas{border:1px solid #c8962f;border-radius:14px;padding:clamp(22px,4vw,44px);color:#f6ecd3;background:linear-gradient(90deg,#0b2433f5 35%,#0b243355),#0f3347 url(assets/art/hero.jpg) 50% 40%/cover}
+.seas h3{font-size:clamp(26px,3.4vw,36px);margin:0 0 8px;color:#fff}.seas p{max-width:34em;font-size:18px;margin:0 0 18px}
+.seas .btn{background:#0f3347;color:#f6ecd3;border-color:#c8962f}.seas .btn:hover{border-color:#e9c26a;color:#fff}.seas .btn.first{background:#c8962f;color:#1b1206;font-weight:700}.seas .btn.first:hover{color:#1b1206}
+.end{margin-top:clamp(40px,6vw,72px);background:var(--bar);color:var(--onbar)}
+.end .in{display:flex;flex-wrap:wrap;gap:16px 28px;align-items:center;justify-content:space-between;padding-top:26px;padding-bottom:26px}.end h2{margin:0;font-size:clamp(21px,2.6vw,28px)}
+.end .primary,.end .primary:hover{background:#170b03;border-color:#170b03;color:#ffb46e}
+footer{padding:18px 0 30px;color:var(--mute);font-size:14px}
+@media(max-width:860px){
+  #bar nav{display:none}#bar .brand{margin-right:auto}.split,.two,.looks,.steps{grid-template-columns:1fr}
+  .hero{background-position:72% 40%}.hero::before{background:linear-gradient(0deg,var(--bg) 4%,rgb(var(--veil)/.78) 45%,rgb(var(--veil)/.35))}.hero .in{min-height:560px;justify-content:flex-end;padding-bottom:36px}
+}
 </style>
 </head>
 <body>
-<header class="hero">
-  <div class="in">
-    <div class="mark"><svg viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="14" fill="none" stroke="#e0b24f" stroke-width="2"/><path d="M16 3 L19 16 L16 29 L13 16Z" fill="#e0b24f"/><path d="M3 16 L16 13 L29 16 L16 19Z" fill="#e0b24f" opacity=".6"/></svg>Tabletop campaigns, together</div>
-    <h1>Plot &amp; Party</h1>
-    <p class="tag">Run your campaign, gather your party and play around one shared table. Now playing: <b>7 Deadly Seas</b>, a voyage to the islands beyond the Great Divide.</p>
-  </div>
+<header id="bar">
+  <a class="brand" href="./"><svg viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="14" fill="none" stroke="currentColor" stroke-width="2"/><path d="M16 3 L19 16 L16 29 L13 16Z" fill="currentColor"/><path d="M3 16 L16 13 L29 16 L16 19Z" fill="currentColor" opacity=".6"/></svg><span>Plot &amp; Party</span></a>
+  <nav aria-label="On this page"><a href="#what">The table</a><a href="#who">GMs and players</a><a href="#looks">Your colors</a><a href="#start">Getting started</a><a href="#playing">Adventures</a></nav>
+  <span class="grow"></span>
+  <a class="btn hide-sm" href="builder/">Character builder</a>
+  <a class="btn" href="campaigns/">Sign in</a>
 </header>
 <main>
-  <nav class="doors" aria-label="Where to go">
-    <a class="door" href="campaigns/">
-      <div class="pic" style="background-image:url(assets/art/storm.jpg)" role="img" aria-label="A ship in a storm"></div>
-      <div class="body"><h2>Campaigns</h2><p>Sign in to join your crew's campaign or run your own: quests, handouts, chat, dice and a live virtual tabletop.</p><span class="go">Open campaigns ›</span></div>
-    </a>
-    <a class="door" href="builder/">
-      <div class="pic" style="background-image:url(assets/art/sailor.jpg)" role="img" aria-label="A young sailor"></div>
-      <div class="body"><h2>Character builder</h2><p>Create your sailor step by step, keep your character sheet and save it to your account for any device.</p><span class="go">Build a sailor ›</span></div>
-    </a>
-    <a class="door" href="handbook.pdf">
-      <div class="pic" style="background-image:url(assets/art/map.jpg)" role="img" aria-label="Maps, a compass and a sword on a table"></div>
-      <div class="body"><h2>7 Deadly Seas Player Handbook</h2><p>The full rules for players: peoples, disciplines, techniques, Resolve and life at sea.</p><span class="go">Read the handbook ›</span></div>
-    </a>
-  </nav>
+  <section class="hero"><div class="in">
+    <h1>Plot &amp; Party</h1>
+    <p>One home for your tabletop campaign. Set the scene, move the pieces, roll the dice and keep the story going between sessions, whatever world you play in.</p>
+    <div class="row"><a class="btn primary" href="campaigns/">Open your campaigns</a><a class="btn" href="#what">See what it does</a></div>
+  </div></section>
+
+  <section class="sect" id="what"><div class="in">
+    <h2>A table everyone can see</h2>
+    <p>Play on flat maps or on 3D boards with hills, rivers, buildings and miniatures. Everyone looks at the same table from their own browser, with nothing to install.</p>
+    <div class="split">
+      <img src="assets/site/bridge.jpg" width="1400" height="900" loading="lazy" alt="A 3D board on the site: adventurers hold a stone bridge against raiders beside a covered wagon">
+      <dl class="does">
+        <div><dt>Move the pieces</dt><dd>Players move their own characters. The GM moves everyone else and uncovers the map as the party explores.</dd></div>
+        <div><dt>Roll together</dt><dd>Dice tumble in 3D and the whole table sees the result. Tap a bonus on a character sheet to roll it.</dd></div>
+        <div><dt>Fight in order</dt><dd>Turn order, hit points and conditions are kept for you, so the fight keeps moving.</dd></div>
+        <div><dt>Set the mood</dt><dd>Music, scene sounds and effects play from the GM's soundboard to anyone who listens in.</dd></div>
+      </dl>
+    </div>
+  </div></section>
+
+  <section class="sect" id="who"><div class="in">
+    <h2>For both sides of the screen</h2>
+    <p>The GM sees everything. Players see only what the GM has shared with them.</p>
+    <div class="two">
+      <div class="card"><h2>If you run the game</h2><ul>
+        <li>Follow a step-by-step guided run, pause it for a detour and pick it up where you left off.</li>
+        <li>Keep quests, people, places and private notes linked to each other.</li>
+        <li>Build encounters and boards ahead of time, then open them in one tap.</li>
+        <li>Put your own reference screen on a second monitor.</li>
+        <li>Add homebrew items, creatures and abilities, and hand them to players.</li></ul></div>
+      <div class="card"><h2>If you play</h2><ul>
+        <li>Build a character step by step and open the sheet on any device.</li>
+        <li>Look back at quests, maps and handouts you have been given.</li>
+        <li>Write in the campaign journal, for the party or just for yourself.</li>
+        <li>Chat with the group, or privately with one person.</li>
+        <li>See when the next session is and say whether you can make it.</li></ul></div>
+    </div>
+  </div></section>
+
+  <section class="sect" id="looks"><div class="in">
+    <h2>Colors that fit your world</h2>
+    <p>Every campaign has its own look. Pick a ready-made one or choose four colors yourself, and everyone in the campaign sees it.</p>
+    <div class="looks">
+      <figure><img src="assets/site/look-wilds.jpg" width="900" height="580" loading="lazy" alt="A campaign page in forest green and old gold"><figcaption>Elderwood</figcaption></figure>
+      <figure><img src="assets/site/look-crimson.jpg" width="900" height="580" loading="lazy" alt="The same page in dark red and rose"><figcaption>Crimson Court</figcaption></figure>
+      <figure><img src="assets/site/look-arcane.jpg" width="900" height="580" loading="lazy" alt="The same page in violet and midnight blue"><figcaption>Arcane Tower</figcaption></figure>
+    </div>
+  </div></section>
+
+  <section class="sect" id="start"><div class="in">
+    <h2>Getting started</h2>
+    <ol class="steps" style="margin-top:18px">
+      <li><b>Make an account</b>You need a name and an email address. The same account works for campaigns and characters.</li>
+      <li><b>Create or join a campaign</b>Start your own as the GM, or open the invitation link your GM sent you.</li>
+      <li><b>Bring the party</b>Invite your players, let them pick their characters and set the first session.</li>
+    </ol>
+  </div></section>
+
+  <section class="sect" id="playing"><div class="in">
+    <h2>Now playing</h2>
+    <p>Write your own adventure, or run one that is ready to go.</p>
+    <div class="seas"><h3>7 Deadly Seas</h3>
+      <p>A seafaring adventure to the islands beyond the Great Divide, with its own peoples, disciplines and rules for life at sea. Quests, maps, boards and encounters are ready for the GM.</p>
+      <div class="row"><a class="btn first" href="builder/">Build a character</a><a class="btn" href="handbook.pdf">Read the player handbook</a></div></div>
+  </div></section>
+
+  <section class="end"><div class="in"><h2>Your party is waiting.</h2><a class="btn primary" href="campaigns/">Open your campaigns</a></div></section>
 </main>
-<footer>Plot &amp; Party, home of 7 Deadly Seas. Built on the 5e System Reference Document 5.1 (CC-BY-4.0).</footer>
+<footer><div class="in">Plot &amp; Party, home of 7 Deadly Seas. Built on the 5e System Reference Document 5.1 (CC-BY-4.0).</div></footer>
 </body>
 </html>
