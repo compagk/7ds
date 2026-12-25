@@ -61,7 +61,7 @@ const text = t => esc(t).replace(/\n/g, '<br>');
 // Draws the guided run into el. launch starts a fight without leaving; table does things on the map
 // (see the tabletop); without it, maps open the tabletop and handouts are shown there.
 export async function guidedPanel(el, { launch = openFight, table = null } = {}) {
-  let st = null, row = null, nodes = [], pages = [], node = null, run = null, hand = new Map(), mode = '', drift = null, saving = 0, seq = 0;
+  let st = null, row = null, nodes = [], pages = [], node = null, run = null, hand = new Map(), mode = '', drift = null, saving = 0, seq = 0, encOpen = false;
   const alive = () => el.isConnected && !!S.camp;
   // A long scene can be two with one title: say which part.
   const title = id => {
@@ -126,7 +126,17 @@ export async function guidedPanel(el, { launch = openFight, table = null } = {})
     const f = foes(e), d = difficulty(f.flatMap(x => Array(x.count).fill(x)), partyLevels());
     return `${f.map(x => `${x.count > 1 ? x.count + ' × ' : ''}${esc(x.name)} <span class="note">(${esc(x.hp ?? '–')} HP)</span>`).join(', ') || 'Only the party'}${d ? ` <span class="tag">${d.label} for ${partyLevels().length}</span>` : ''}`;
   };
-  const fightBox = e => `<div class="gr-fight"><button class="primary small" data-fight="${esc(e.name)}">⚔️ ${esc(e.name)}</button><div>${fightLine(e)}</div>${e.text ? `<details><summary>How it goes, and other ways through</summary><div>${text(e.text)}</div></details>` : ''}</div>`;
+  // An encounter with a board of its own opens it for the DM alone; the players see it when it is put on the table.
+  const boardState = e => !e.board?.id ? 'gone' : table ? table.state(e.board.id) : 'shut';
+  const openButton = (e, name) => boardState(e) === 'gone' ? '' : boardState(e) === 'shut' ? `<button class="primary small" data-openb="${e.board.id}" title="Only you see it until you put it on the table">🗺 ${name}</button>`
+    : boardState(e) === 'open' ? `<button class="primary small" data-showb="${e.board.id}" title="Show it to the players. The party arrives in its starting place.">🎲 Put on the table</button>` : '<span class="tag ok">on the table</span>';
+  const fightBox = e => `<div class="gr-fight">${boardState(e) === 'gone' ? `<button class="primary small" data-fight="${esc(e.name)}">⚔️ ${esc(e.name)}</button>` : `<b>⚔️ ${esc(e.name)}</b><div class="row">${openButton(e, 'Open this encounter')}<button class="small" data-fight="${esc(e.name)}">⚔️ Start the fight</button></div>`}<div>${fightLine(e)}</div>${e.text ? `<details><summary>How it goes, and other ways through</summary><div>${text(e.text)}</div></details>` : ''}</div>`;
+  // The scene's encounters, at the top of every step, so none has to be looked for.
+  const encounterBar = list => {
+    const own = list.filter(e => boardState(e) !== 'gone'); if (!own.length) return '';
+    const rows = own.map(e => `<div class="row"><span>⚔️ ${esc(e.name)}</span>${openButton(e, 'Open encounter')}</div>`).join('');
+    return `<section class="gr-enc" aria-label="Encounters in this scene">${own.length > 2 ? `<details ${encOpen ? 'open' : ''}><summary>⚔️ Encounters in this scene (${own.length})</summary>${rows}</details>` : rows}</section>`;
+  };
   const counter = (c, i) => {
     const [s, f] = st.marks[st.at.node + ':' + i] || [0, 0], dots = (n, of, k) => Array.from({ length: Math.max(of, n) }, (_, j) => `<i class="${k} ${j < n ? 'on' : ''}"></i>`).join('');
     const line = (k, label, n, of) => `<div class="gr-count"><span>${label}</span><span class="gr-dots" role="img" aria-label="${n} of ${of}">${dots(n, of, k)}</span><button class="small" data-mark="${k},-1" aria-label="${label}: one less" ${n ? '' : 'disabled'}>−</button><button class="small" data-mark="${k},1" aria-label="${label}: one more">+</button></div>`;
@@ -157,6 +167,7 @@ export async function guidedPanel(el, { launch = openFight, table = null } = {})
     const fights = c.encounters || [], fight = s?.fight && fights.find(e => e.name === s.fight), rest = fights.filter(e => !steps.some(x => x.fight === e.name));
     const from = st.back[st.back.length - 1], was = $('.grun', el)?.dataset.at, at = JSON.stringify(st.at) + !!st.paused + mode;
     const reads = !s?.read ? [] : s.read === true ? spokenOf(c) : [s.read];
+    const own = !!fight && !!s.board?.id && s.board.id === fight.board?.id && boardState(fight) !== 'gone'; // (the encounter's own buttons open it)
     const board = s?.board && (table ? table.isOn(s.board) : false);
     el.innerHTML = `<div class="grun ${st.paused ? 'paused' : ''}" data-at="${esc(at)}">
       ${from ? `<div class="gr-bar"><span>↪ Detour from <b>${esc(place(from))}</b>${from.node ? `, step ${(from.step || 0) + 1}` : ''}</span><button class="small primary" data-return>↩ Return</button></div>` : ''}
@@ -171,12 +182,13 @@ export async function guidedPanel(el, { launch = openFight, table = null } = {})
           ${mode === 'off' ? offHtml() : ''}
           <section class="gr-next"><button class="primary" data-return>↩ Return to ${esc(place(from || {}))}</button></section>`
       : `<header><p class="note">${esc(pathOf(node.id).slice(-2, -1).map(x => x.title).join(''))}${run.time ? ` · ${esc(run.time)}` : ''}</p><h2>${esc(title(node.id))}</h2>${run.goal ? `<p class="gr-goal">🎯 ${esc(run.goal)}</p>` : ''}</header>
+        ${encounterBar(fights.filter(e => e !== fight))}
         <ol class="gr-steps" aria-label="Steps">${steps.map((x, k) => `<li><button type="button" data-step="${k}" class="${k < i ? 'done' : k === i ? 'on' : ''}" ${k === i ? 'aria-current="step"' : ''} title="${esc(x.title)}" aria-label="Step ${k + 1}: ${esc(x.title)}">${k < i ? '✓' : k + 1}</button></li>`).join('')}</ol>
         <article class="gr-step"><h3>${esc(s.title)}</h3>
           ${reads.map(t => `<div class="readaloud">${fmt(t)}</div>`).join('')}
           ${s.do ? `<div class="gr-do">${text(s.do)}</div>` : ''}
           ${s.film ? `<div class="gr-film"><button class="small" data-film>🎬 ${esc(s.film.n)}</button><span class="note">Cutscene, ${clock(s.film.s)}${st.seen?.includes(s.film.f) ? ' · ✓ shown' : ''}</span></div>` : ''}
-          ${s.board || s.show?.length ? `<div class="gr-tools">${s.board ? `<button class="small ${board ? '' : 'primary'}" data-map ${board ? 'disabled' : ''}>${SAID.map}${board ? `${esc(s.board.name)} is on the table` : `Put ${esc(s.board.name)} on the table`}</button>${board && table.partyMissing() ? '<button class="small primary" data-party>👥 Put the party on it</button>' : ''}` : ''}
+          ${(s.board && !own) || s.show?.length ? `<div class="gr-tools">${s.board && !own ? `<button class="small ${board ? '' : 'primary'}" data-map ${board ? 'disabled' : ''}>${SAID.map}${board ? `${esc(s.board.name)} is on the table` : `Put ${esc(s.board.name)} on the table`}</button>${board && table.partyMissing() ? '<button class="small primary" data-party>👥 Put the party on it</button>' : ''}` : ''}
             ${(s.show || []).map(h => `<button class="small" data-show="${esc(h)}" ${hand.has(h) ? '' : 'disabled title="This handout is not in the campaign. Add the book’s handouts from Handouts & maps."'}>${SAID.show}Show: ${esc(h.replace(/^[A-Z][A-Z0-9 \/-]*·\s*/, ''))}</button>`).join('')}</div>` : ''}
           ${s.challenge ? counter(s.challenge, i) : ''}
           ${fight ? fightBox(fight) : ''}</article>
@@ -209,10 +221,14 @@ export async function guidedPanel(el, { launch = openFight, table = null } = {})
     all('[data-map]', () => table ? table.putBoard(s.board).then(draw) : toTable(s.board)); all('[data-party]', () => table.putParty(s.board).then(draw));
     all('[data-film]', async () => cutDialog(s.film, { elsewhere: toFilm(s.film), played: () => { if (st.seen?.includes(s.film.f)) return; st = { ...st, seen: [...(st.seen || []), s.film.f] }; draw(); save().catch(fail); } }));
     all('[data-show]', b => showTable(hand.get(b.dataset.show)));
-    all('[data-fight]', b => {
+    all('[data-fight]', async b => {
       const e = (c.encounters || []).find(x => x.name === b.dataset.fight);
+      if (boardState(e) !== 'gone') { if (!table) return toTable(null, '7ds-run-fight', e.board.id); if (await table.run(e.board.id)) return draw(); }
       return launch(e.name, { pcs: true, foes: foes(e), node: node.id, notes: e.text || '', rewards: e.rewards || {}, board: e.board }, () => begin(node.id));
     });
+    all('[data-openb]', b => table ? table.openBoard(b.dataset.openb).then(draw) : toTable(null, '7ds-open-board', b.dataset.openb));
+    all('[data-showb]', b => table.show(b.dataset.showb).then(draw));
+    const enc = $('.gr-enc details', el); if (enc) enc.ontoggle = () => { encOpen = enc.open; };
     all('[data-quick]', () => launch(st.at.title || 'A detour', { pcs: true, foes: [] }));
     all('[data-full]', async () => { if (table) table.openScene(); else location.hash = route('adventure', node.id); });
     const f = $('#grfree', el); if (f) f.onsubmit = e => { e.preventDefault(); change({ at: { title: f.t.value.trim() || 'A detour', notes: '' }, back: [...st.back, st.at].slice(-12) }).catch(fail); };
@@ -221,7 +237,7 @@ export async function guidedPanel(el, { launch = openFight, table = null } = {})
   }
 
   // From its own page the map opens at the tabletop, with this guide beside it.
-  const toTable = async board => { sessionStorage.setItem('7ds-guide-board', JSON.stringify(board)); location.hash = route('table'); };
+  const toTable = async (board, key, id) => { if (key) sessionStorage.setItem(key, id); sessionStorage.setItem('7ds-guide-board', JSON.stringify(board)); location.hash = route('table'); };
   const toFilm = film => () => { sessionStorage.setItem('7ds-guide-board', 'null'); sessionStorage.setItem('7ds-guide-film', JSON.stringify(film)); location.hash = route('table'); };
   async function showTable(h) {
     if (!h) return;
