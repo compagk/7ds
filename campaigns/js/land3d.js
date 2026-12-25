@@ -43,7 +43,12 @@ export function makeLand(T, src, { W, D, cell, crop }) {
       return null;
     },
     // The surface, for a mesh lying flat (turned -90° about x) and scaled W by D.
-    surface() { const g = new T.PlaneGeometry(1, 1, nx, ny), p = g.attributes.position; for (let i = 0; i < z.length; i++) p.setZ(i, z[i]); g.computeVertexNormals(); return g; },
+    // simp (vendor/meshopt/simplifier.js) leaves out points on level ground: the shape stays within a
+    // hundredth of a square, with about a quarter of the triangles.
+    surface(simp) { const g = new T.PlaneGeometry(1, 1, nx, ny), p = g.attributes.position; for (let i = 0; i < z.length; i++) p.setZ(i, z[i]); g.computeVertexNormals();
+      if (simp) { const at = new Float32Array(z.length * 3); for (let i = 0; i < z.length; i++) { at[i * 3] = p.getX(i) * W; at[i * 3 + 1] = p.getY(i) * D; at[i * 3 + 2] = z[i]; }
+        g.setIndex(new T.BufferAttribute(simp.simplify(new Uint32Array(g.index.array), at, 3, 3, cell * 0.01, ['LockBorder', 'ErrorAbsolute'])[0], 1)); }
+      return g; },
     // The four sides of the block, coloured like the edge above them.
     sides() {
       return [[1, 0], [1, 1], [0, 0], [0, 1]].map(([across, far]) => {
