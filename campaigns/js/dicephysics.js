@@ -95,6 +95,20 @@ export function shows(sides, q) {
   return { face: best, flat: up };
 }
 
+/** Where dice that lie still are gathered to be read: rows around the middle, in the order rolled, each turned
+ *  so that its number stands upright. dice: [{ sides, size, face: the one that counts, q: its turn now }]; wide: room for a row. */
+export function gather(dice, wide) {
+  const gap = 2.55, n = dice.length, most = Math.max(1, Math.floor(wide / gap)), rows = Math.ceil(n / most), long = Math.ceil(n / rows);
+  return dice.map((d, i) => {
+    const row = Math.floor(i / long), here = Math.min(long, n - row * long), s = shape(d.sides), m = matrix(d.q);
+    // (a d4 has no face on top: the side that reads best from the front is turned to the front)
+    let top = spun(m, s.faces[d.face].b);
+    if (d.sides === 4) { const side = s.faces.filter((_, j) => j !== d.face).map(f => spun(m, f.n)).sort((a, b) => a[1] - b[1])[0]; top = [-side[0], -side[1], 0]; }
+    const a = Math.atan2(top[0], top[1]) / 2; // the turn about the upright axis that brings it to face up the screen
+    return { p: [(i % long - (here - 1) / 2) * gap, ((rows - 1) / 2 - row) * gap, s.inner * d.size], q: qmul([0, 0, Math.sin(a), Math.cos(a)], d.q) };
+  });
+}
+
 // ------------------------------------------------------------------ the throw
 const STEP = 1 / 240, KEEP = 2, G = 105;                      // one step; every 2nd is kept for drawing; gravity
 const FLOOR = { bounce: .46, grip: .34 }, WALL = { bounce: .55, grip: .08 }, DIE = { bounce: .5, grip: .12 };
