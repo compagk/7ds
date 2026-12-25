@@ -1,4 +1,4 @@
-/* 7 Deadly Seas campaign platform. Shares the palette and type of the character sheets. */
+/* Plot & Party campaign platform. Shares the palette and type of the character sheets. */
 :root{color-scheme:light dark;
 --bg:light-dark(#e9dcbf,#0b1a24);--paper:light-dark(#f8f0dc,#13283a);--paper2:light-dark(#efe2c3,#183247);--paper3:light-dark(#e6d6b0,#1d3b52);
 --ink:light-dark(#22180e,#efe4cc);--mute:light-dark(#6b5a43,#a9b6bd);--line:light-dark(#cdb88f,#2c4a61);
