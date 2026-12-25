@@ -183,7 +183,7 @@ document.addEventListener('click', e => { if (e.target.closest('#nav a')) $('#na
 function landing(note = '', m = $('#main')) {
   setChrome({ full: true });
   $('#switcher').hidden = true;
-  m.innerHTML = `<section class="landing" style="background-image:linear-gradient(90deg,rgb(var(--veil)/.96) 30%,rgb(var(--veil)/.47)),url(../assets/site/table.jpg)"><div class="wrap">
+  m.innerHTML = `<section class="landing" style="background-image:linear-gradient(90deg,rgb(var(--veil)/.96) 30%,rgb(var(--veil)/.47)),url(../assets/site/banner.jpg)"><div class="wrap">
    <div class="pitch"><p class="sub" style="color:var(--lit);font-family:Cinzel,serif">Tabletop campaigns, together</p><h1>Your party, your story, one table</h1>
    <p>Gather your players, keep every character sheet in one place, roll dice together, chat between sessions and run the whole adventure from here.</p></div>
    ${authPanel('in', note)}</div></section>`;
@@ -198,7 +198,7 @@ async function dashboard(m) {
   S.camps = camps; for (const c of camps) c.theme = looks.find(l => l.id === c.id)?.theme;
   fillSwitcher();
   const name = S.profile?.display_name || 'adventurer';
-  m.innerHTML = `<section class="banner" style="background-image:linear-gradient(90deg,rgb(var(--veil)/.95) 30%,rgb(var(--veil)/.33)),url(../assets/site/table.jpg)">
+  m.innerHTML = `<section class="banner" style="background-image:linear-gradient(90deg,rgb(var(--veil)/.95) 30%,rgb(var(--veil)/0) 75%),url(../assets/site/banner.jpg);background-position:0 0,50% 30%">
     <p class="sub">Your campaigns</p><h1>Welcome back, ${esc(name)}</h1>
     <p>${camps.length ? 'Pick up where you left off, or start something new.' : 'You are not in any campaigns yet. Start one as Dungeon Master, or join one with an invitation from your DM.'}</p>
     <div class="row" style="margin-top:12px"><button class="primary" id="newc">＋ Create a campaign</button><button id="joinc">🗝 Join a campaign</button><a class="btn" href="#/library">📖 Reference library</a></div></section>
