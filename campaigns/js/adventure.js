@@ -45,12 +45,15 @@ function treeHtml(cur) {
 }
 
 export async function guidePage(m, id) {
+  const read = id => q(sb.from('adventure_nodes').select('*').eq('id', id).maybeSingle());
+  const guess = id || S.camp.current_node, early = guess && read(guess), named = q(sb.from('codex').select('id,kind,name').eq('campaign_id', S.camp.id).order('sort'));
+  early?.catch?.(() => {}); named.catch(() => {}); // (asked for together with the tree; a failure shows where it is used)
   await loadTree();
   if (!cache.nodes.length) return emptyGuide(m);
   if (!id) { id = S.camp.current_node && cache.nodes.some(n => n.id === S.camp.current_node) ? S.camp.current_node : scenesInOrder()[0]?.id || cache.nodes[0].id; history.replaceState(history.state, '', route('adventure', id)); }
-  const node = await q(sb.from('adventure_nodes').select('*').eq('id', id).maybeSingle());
+  const node = await (id === guess ? early : read(id));
   if (!node) { m.innerHTML = '<div class="empty">That part of the adventure no longer exists.</div>'; return; }
-  const entries = await q(sb.from('codex').select('id,kind,name').eq('campaign_id', S.camp.id).order('sort'));
+  const entries = await named;
   const bookmarks = cache.nodes.filter(n => cache.prog.get(n.id)?.bookmarked);
   m.innerHTML = `<div class="pagehead"><div><h1>Adventure guide</h1><p>${pathOf(id).slice(0, -1).map(n => `<a href="${route('adventure', n.id)}">${esc(n.title)}</a>`).join(' › ') || 'Choose a scene'}</p></div>
    <div class="row">${scenesInOrder().length ? `<a class="btn primary" href="${route('guided')}">🧭 Guided run</a>` : ''}${S.camp.current_node && S.camp.current_node !== id ? `<a class="btn" href="${route('adventure', S.camp.current_node)}">⏯ Resume where you left off</a>` : ''}<button id="addroot">➕ Add adventure</button><button id="importb">📥 Load a published adventure</button></div></div>
@@ -127,7 +130,7 @@ async function nodeHtml(n) {
   const seq = scenesInOrder(); const i = seq.findIndex(s => s.id === n.id);
   const prev = i > 0 ? seq[i - 1] : null, next = i >= 0 && i < seq.length - 1 ? seq[i + 1] : null;
   const pageLink = c.page ? `<button class="small" data-pdf="${c.pdf || c.page}" data-doc="${esc(c.source || '')}">📄 Book page ${esc(c.page)}</button>` : '';
-  const maps = await Promise.all((c.maps || []).map(async mp => ({ ...mp, url: mp.file_path ? await fileUrl(mp.file_path) : mp.library_path ? (await sb.storage.from('library').createSignedUrl(mp.library_path, 3600)).data?.signedUrl : '' })));
+  const maps = await Promise.all((c.maps || []).map(async mp => ({ ...mp, url: mp.file_path ? await fileUrl(mp.file_path) : mp.library_path ? await fileUrl('lib:' + mp.library_path) : '' })));
   const sec = (title, body, icon = '') => body ? `<div class="sec"><h3>${icon} ${title}</h3>${body}</div>` : '';
   return `<article class="card">
    <div class="row"><span class="tag">${LABEL[n.kind]}</span>${n.kind === 'scene' ? `<span class="tag ${p.status === 'completed' ? 'ok' : p.status === 'in_progress' ? 'blue' : ''}">${(p.status || 'open').replace('_', ' ')}</span>` : ''}<span class="spacer"></span>${pageLink}<button class="small" id="bm">${p.bookmarked ? '🔖 Bookmarked' : '🔖 Bookmark'}</button><button class="small" id="editn">✎ Edit</button></div>

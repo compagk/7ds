@@ -14,13 +14,15 @@ sb.auth.onAuthStateChange((ev, ses) => {
   setTimeout(async () => {
     const u = ses?.user || null;
     const changed = (u?.id || null) !== (S.user?.id || null);
-    if (changed) import('./library.js').then(m => m.resetLibraryCache?.()).catch(() => {});
+    if (changed && S.user) import('./library.js').then(m => m.resetLibraryCache?.()).catch(() => {});
     S.user = u;
     if (!u) dropKeptFiles().catch(() => {}); // signed out: no private files stay on this device
     if (ev === 'PASSWORD_RECOVERY') { newPasswordDialog(); }
     if (changed || !booted) {
       booted = true;
       S.camps = []; S.camp = null; S.profile = null;
+      const [, c, cid, page] = location.hash.split('/');
+      if (u && c === 'c' && cid) import('./campaign.js').then(m => m.warm(decodeURIComponent(cid), page)).catch(() => {});
       if (u) await loadProfile();
       acctButton();
       router();

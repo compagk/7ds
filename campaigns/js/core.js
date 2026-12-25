@@ -142,7 +142,7 @@ export async function fileUrl(path) {
 // shown from the copy. Copies belong to one account and are removed on sign-out.
 // Uploads never change once stored; book images can be replaced by an administrator, so those are
 // fetched again after a day.
-const KEEP = '7ds-files-', KEEP_MAX = 500, BOOK_MS = 864e5;
+const KEEP = '7ds-files-', KEEP_MAX = 900, BOOK_MS = 864e5;
 const kept = new Map();
 export function keptFile(path) {
   if (!path) return Promise.resolve('');
@@ -183,15 +183,23 @@ async function signMany(paths) {
     data?.forEach((d, i) => { if (d.signedUrl && !d.error) signed.set(mine[i], { url: d.signedUrl, exp: Date.now() + 3500e3 }); });
   }));
 }
-// Fill <img data-file="path"> elements with signed URLs.
+// Fills <img data-file="path"> and <a data-file="path">. Pictures come from the copy on this device when
+// there is one; one marked loading="lazy" is only fetched when it is about to be seen.
 export async function hydrateFiles(root = document) {
   const all = $$('[data-file]', root);
   await signMany(all.map(el => el.dataset.file));
-  for (const img of all) {
-    const u = await fileUrl(img.dataset.file);
-    if (u) { if (img.tagName === 'A') img.href = u; else img.src = u; }
-    else img.replaceWith(Object.assign(document.createElement('span'), { className: 'note', textContent: 'File not available' }));
-  }
+  const fill = async el => {
+    const p = el.dataset.file, u = await (el.tagName === 'A' || /^(giphy|site):/.test(p) ? fileUrl(p) : keptFile(p)).catch(() => '');
+    if (u) el[el.tagName === 'A' ? 'href' : 'src'] = u;
+    else el.replaceWith(Object.assign(document.createElement('span'), { className: 'note', textContent: 'File not available' }));
+  };
+  for (const el of all) if (el.tagName === 'IMG' && el.loading === 'lazy') nearby(el, () => fill(el)); else fill(el);
+}
+// Calls fn once, when el comes within about a screen of what is seen.
+let seer = null; const awaited = new WeakMap();
+function nearby(el, fn) {
+  seer ||= new IntersectionObserver(l => { for (const e of l) if (e.isIntersecting) { seer.unobserve(e.target); awaited.get(e.target)?.(); awaited.delete(e.target); } }, { rootMargin: '700px' });
+  awaited.set(el, fn); seer.observe(el);
 }
 
 export async function uploadFile(file, folder) {

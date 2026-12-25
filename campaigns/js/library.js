@@ -1,5 +1,5 @@
 // Reference library: chapter navigation, full-text search, bookmarks, cross-references, quick reference.
-import { sb, S, $, $$, esc, q, toast, fail, act, clean, isGM } from './core.js';
+import { sb, S, $, $$, esc, q, toast, fail, act, clean, isGM, keptFile } from './core.js';
 import { pinButton } from './screenwin.js';
 import { walk, walkBar } from './walk.js';
 import { markPages, markMaterial, landOn } from './refs.js';
@@ -124,10 +124,7 @@ async function enhance(el, docId, cid, all) {
       const val = r => { const x = r.cells[k]?.textContent.trim() || ''; const n = parseFloat(x.replace(/[^\d.\-]/g, '')); return isNaN(n) ? x.toLowerCase() : n; };
       rows.sort((a, b) => { const A = val(a), B = val(b); return (A > B ? 1 : A < B ? -1 : 0) * (dir === 'asc' ? 1 : -1); }).forEach(r => t.tBodies[0].append(r)); }; });
   }
-  for (const img of $$('img[data-lib]', el)) {
-    const { data } = await sb.storage.from('library').createSignedUrl(img.dataset.lib, 3600);
-    if (data) img.src = data.signedUrl; else img.closest('figure')?.remove();
-  }
+  await Promise.all($$('img[data-lib]', el).map(async img => { const u = await keptFile('lib:' + img.dataset.lib).catch(() => ''); if (u) img.src = u; else img.closest('figure')?.remove(); }));
   await markMaterial(el, { book: docId }).catch(e => console.warn(e));
 }
 
