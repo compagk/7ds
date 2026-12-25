@@ -744,6 +744,7 @@ body.gs-busy{user-select:none;cursor:grabbing}body.gs-busy iframe{pointer-events
 .hb-scores{display:grid;grid-template-columns:repeat(auto-fit,minmax(70px,1fr));gap:0 10px}
 .hb-drop{display:flex;flex-direction:column;align-items:center;gap:6px;padding:30px 16px;border:2px dashed var(--brass);border-radius:12px;text-align:center;cursor:pointer;position:relative}.hb-drop.over{background:var(--brassbg)}
 .hb-drop input{position:absolute;inset:0;opacity:0;cursor:pointer}.hb-drop:focus-within{outline:3px solid var(--gold);outline-offset:2px}
+details.card.x{padding:2px 14px 6px}details.card.x>.row{padding:0 0 8px}.ap-where{display:flex;flex-direction:column;gap:8px}.ap-where label,.ap-mine{display:flex;gap:8px;align-items:flex-start}.ap-where input,.ap-mine input{width:auto;margin-top:4px;flex:none}.ap-mine{margin-top:12px}
 .hb-tips{padding-left:20px}.hb-tips li{margin:4px 0}
 .hb-check li{align-items:flex-start}.hb-check li.off .main{opacity:.6}.hb-check input[type=checkbox]{margin-top:5px}.hb-check select{width:auto}.hb-miss{color:var(--red)}
 @media(max-width:600px){.hb-check li{flex-wrap:wrap}.hb-check .main{flex:1 1 70%}}
