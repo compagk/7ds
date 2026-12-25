@@ -749,10 +749,10 @@ function tabRules(){return `<div class="grid2"><section class="card"><h2>Find a 
 
 const TABART={play:'harbor',sheet:'hero',tech:'storm',god:'pilgrim',gear:'relics',story:'sailor',learn:'veteran',ship:'dusk',rules:'lighthouse'};
 const TABS=[['play','Play'],['sheet','Sheet'],['tech','Techniques'],['god','Godshard'],['gear','Gear'],['story','Story'],['learn','Learning'],['ship','Ship'],['rules','Rules']];
-function render(){const app=$('#app');
+function render(to){const app=to||$('#app');
  $('#picker').innerHTML=db.chars.length?db.chars.map(x=>`<option value="${x.id}" ${x.id===db.cur&&db.view!=='build'?'selected':''}>${esc(x.name)} · ${esc(x.people)} ${x.level}</option>`).join('')+(db.view==='build'?'<option selected>Building a character…</option>':''):'<option>No characters yet</option>';
- if(db.view==='build'&&db.draft){renderBuilder();return;}
- if(db.view==='home'&&db.chars.length){$('#app').innerHTML=roster();drawLog();stepInstall();return;}
+ if(db.view==='build'&&db.draft){renderBuilder(app);return;}
+ if(db.view==='home'&&db.chars.length){app.innerHTML=roster();drawLog();stepInstall();return;}
  const c=C();
  $('#picker').innerHTML=db.chars.length?db.chars.map(x=>`<option value="${x.id}" ${x.id===db.cur?'selected':''}>${esc(x.name)} · ${esc(x.people)} ${x.level}</option>`).join(''):'<option>No characters yet</option>';
  if(!c){app.innerHTML=`<section class="welcome" style="background-image:linear-gradient(90deg,rgb(var(--veil)/.961) 35%,rgb(var(--veil)/.400)),url(${ART.hero})"><h1>Your character, at your fingertips</h1><p>Every rule from the 7 Deadly Seas Player Handbook that changes a character sheet is built in: peoples and natural gifts, the twelve Unbound disciplines with all 144 techniques, Resolve and Divine Reserve, earned efficiency, Strain and Burnout, learning sessions, dreams and your ship. Your characters save in this browser.</p>
@@ -764,6 +764,21 @@ function render(){const app=$('#app');
  <nav class="tabs scroll">${TABS.map(([k,l])=>`<a href="#${k}" class="${db.tab===k?'on':''}">${l}</a>`).join('')}</nav>
  ${lockbar(c)}<div class="tab">${({play:tabPlay,sheet:tabSheet,tech:tabTech,god:tabGod,gear:tabGear,story:tabStory,learn:tabLearn,ship:tabShip,rules:tabRules})[db.tab](c)}</div>`;
  drawLog();}
+
+// Draws the page again without disturbing the box someone is typing in: that box stays as it is, with its cursor, and
+// everything around it is replaced. Use this, not render(), for any redraw the person did not ask for.
+let pressed=false;addEventListener('pointerdown',()=>{pressed=true;},true);for(const e of['pointerup','pointercancel'])addEventListener(e,()=>{pressed=false;},true);
+function redraw(){const app=$('#app'),act=document.activeElement;
+ if(!act||!app.contains(act)||!act.matches('input,textarea'))return render();
+ const next=document.createElement('div');render(next);
+ const swap=(o,n)=>{if(o===act){if(o.type==='checkbox')o.checked=n.checked;else if(o.dataset.k&&o.value!==n.value){const at=[o.selectionStart,o.selectionEnd];o.value=n.value;try{o.setSelectionRange(...at);}catch(e){}}return true;}
+  const a=[...o.children],b=[...n.children],i=a.findIndex(x=>x.contains(act)),j=i+b.length-a.length;
+  // Rows may have come or gone on either side: find the same box by its id.
+  const k=act.id?b.findIndex(x=>x.id===act.id||x.querySelector('#'+CSS.escape(act.id))):i;const m=k<0?j:k;
+  if(!b[m]||b[m].tagName!==a[i].tagName||!swap(a[i],b[m]))return false;
+  a.slice(0,i).forEach(x=>x.remove());a.slice(i+1).forEach(x=>x.remove());a[i].before(...b.slice(0,m));a[i].after(...b.slice(m+1));return true;};
+ if(!swap(app,next))return render();
+ drawLog();if(act.dataset.catq!=null||act.dataset.findrule!=null)act.dispatchEvent(new Event('input',{bubbles:true}));}
 
 function refresh(){const c=C();if(!c)return;const set=(k,v)=>document.querySelectorAll(`[data-c="${k}"]`).forEach(e=>e.textContent=v);
  ABIL.forEach(a=>{set('m-'+a,sg(M(c,a)));set('s-'+a,sg(saveBonus(c,a)));});
@@ -786,11 +801,11 @@ document.addEventListener('input',e=>{const t=e.target;if(t.dataset&&(t.dataset.
   {const m=t.dataset.k.match(/^disciplines\.(\d+)\.rank$/);if(m){const d=c.disciplines[+m[1]],D=discOf(d.name);d.known=d.known.filter(n=>(D.techniques.find(x=>x.name===n)||{rank:9}).rank<=+d.rank);}}
   if(db.view!=='build'&&c.hp===om)c.hp=hpMax(c);
   if(t.dataset.k==='godshard.bound'&&t.checked&&!c.reserve)c.reserve=dCap(c);
-  save();if(t.tagName==='SELECT'||t.type==='checkbox')render();else if(t.dataset.r!=null){refresh();t._dirty=1;}else{refresh();if(/^abilities|^weapons/.test(t.dataset.k))clearTimeout(window._rt),window._rt=setTimeout(()=>{const f=document.activeElement?.id;render();if(f)document.getElementById(f)?.focus();},900);}}
+  save();if(t.tagName==='SELECT'||t.type==='checkbox')render();else if(t.dataset.r!=null){refresh();t._dirty=1;}else{refresh();if(/^abilities|^weapons/.test(t.dataset.k))clearTimeout(window._rt),window._rt=setTimeout(redraw,900);}}
 });
 document.addEventListener('change',e=>{if(bchange(e))return;const t=e.target;const c=C();
  if(c&&t.dataset.pick){const k=t.dataset.pick;if(t.value==='__other'){const o=$('#pko-'+k);o.hidden=false;o.focus();return;}if(t.value){c[k]=[...split(c[k]),t.value].join('; ');save();render();}return;}
- if(t._dirty){t._dirty=0;render();return;}
+ if(t._dirty){t._dirty=0;if(pressed)addEventListener('pointerup',()=>setTimeout(redraw),{once:true});else setTimeout(redraw);return;} // once the cursor has reached the next box, or the button under the pointer has been clicked
  if(t.id==='picker'){if(!db.chars.some(x=>x.id===t.value))return;db.cur=t.value;db.view='sheet';save();render();return;}
  if(!c)return;
  if(t.dataset.hbon){brewSet(c,t.dataset.hbon,{off:!t.checked});save();render();return;}
@@ -1163,7 +1178,7 @@ function bReview(d){const c=assemble(d);const p=people(c);const ok=STEPS.slice(0
  ${mara('With Constitution +2, Mara starts with 12 HP and adds 8 twice, so she writes 28 for both current and maximum HP. Scale mail (14 + 2 Dexterity) and a shield give her AC 18. Her save DC is 8 + 2 + 3, or 13.')}
  <button class="primary huge" data-bfinish ${ok.some(x=>!x[1])?'disabled':''}>${d._b.editId?'Save changes to '+esc(c.name):'Create '+esc(c.name)}</button>`;}
 
-function renderBuilder(){const d=db.draft;const b=d._b;if(b.step>LAST)b.step=LAST;const i=b.step;const app=$('#app');
+function renderBuilder(app){const d=db.draft;const b=d._b;if(b.step>LAST)b.step=LAST;const i=b.step;
  const fs=finalScores(d);
  app.innerHTML=`<section class="bbanner" style="background-image:linear-gradient(90deg,rgb(var(--veil)/.949) 30%,rgb(var(--veil)/.333)),url(${ART.crowd})"><div><span class="kick">${b.editId?'Editing your sailor':'Character builder'}</span><h1>${esc(d.name||'A new sailor')}</h1><p>${esc([d.people,d.home,discOf(b.disc)?.name].filter(Boolean).join(' · ')||'Step by step, about ten minutes')}</p></div><button class="ghost" data-bexit>Save and exit</button></section>
  <div class="builder"><nav class="steps" aria-label="Builder steps">${STEPS.map((s,j)=>`<button class="${j===i?'on':''} ${stepDone(d,j)?'done':''}" data-bgo="${j}"><i>${stepDone(d,j)&&j<LAST?'✓':j+1}</i>${s[1]}</button>`).join('')}</nav>
@@ -1202,15 +1217,22 @@ function bchange(e){const t=e.target;if(db.view!=='build')return false;const b=d
 const SB_URL=window.SEVENDS_CONFIG?.url||'https://dbsnltzoqgzkfahnxjcr.supabase.co',SB_KEY=window.SEVENDS_CONFIG?.key||'sb_publishable_o7ub4Zu_nK86y5ehW3fhTg_I-lYuSkx';
 const SB_TOKEN='sb-'+new URL(SB_URL).hostname.split('.')[0]+'-auth-token';
 const GUEST_KEY=KEY;
-const cloud={on:!window.claude&&!!window.supabase,sb:null,user:null,state:'off',synced:{},pushT:null,busy:false,again:false};
+const cloud={on:!window.claude&&!!window.supabase,sb:null,user:null,state:'off',synced:{},pushT:null,pullT:null,pushes:0,busy:false,again:false};
 const hsh=s=>{let h=0;for(let i=0;i<s.length;i++)h=(h*31+s.charCodeAt(i))|0;return h.toString(36)+':'+s.length;};
-const cjson=c=>JSON.stringify(c);
-// Three-way merge of top-level fields: keep what this device changed since the last sync, take everything else from the server
+// The database hands objects back with their keys in another order, so everything is compared with sorted keys.
+// Without this the sheet takes its own save for a change made elsewhere.
+const canon=v=>Array.isArray(v)?v.map(canon):v&&typeof v==='object'?Object.fromEntries(Object.keys(v).sort().map(k=>[k,canon(v[k])])):v;
+const cjson=c=>JSON.stringify(canon(c));
+const same=(a,b)=>cjson(a)===cjson(b);
+// Puts new contents into the character that is already open, so that dialogs and fields holding it keep working.
+function into(c,n){if(c!==n){for(const k in c)if(!(k in n))delete c[k];Object.assign(c,n);}return c;}
+// Three-way merge, field by field and inside groups such as the story answers: keep what this device changed since the last sync, take everything else from the server
 // (for example hit points or rewards changed by the Dungeon Master).
 function baseOf(id){try{return (JSON.parse(localStorage.getItem(KEY+'-base')||'{}'))[id]||null;}catch(e){return null;}}
 function setBase(id,data){try{const b=JSON.parse(localStorage.getItem(KEY+'-base')||'{}');if(data==null)delete b[id];else b[id]=data;localStorage.setItem(KEY+'-base',JSON.stringify(b));}catch(e){}}
+const isObj=v=>!!v&&typeof v==='object'&&!Array.isArray(v);
 function merge3(base,loc,rem){if(!base)return rem;const out={};const keys=new Set([...Object.keys(loc),...Object.keys(rem)]);
- for(const k of keys){const lc=JSON.stringify(loc[k])!==JSON.stringify(base[k]);out[k]=lc?loc[k]:(k in rem?rem[k]:loc[k]);}return out;}
+ for(const k of keys)out[k]=same(loc[k],base[k])?(k in rem?rem[k]:loc[k]):isObj(loc[k])&&isObj(rem[k])&&isObj(base[k])?merge3(base[k],loc[k],rem[k]):loc[k];return out;}
 function cloudBoot(){if(!cloud.on)return;try{const t=JSON.parse(localStorage.getItem(SB_TOKEN)||'null');const id=t?.user?.id;if(id){cloud.user=t.user;KEY='7ds-cloud-'+id;}}catch(e){}
  try{cloud.sb=window.supabase.createClient(SB_URL,SB_KEY,{auth:{persistSession:true,autoRefreshToken:true,detectSessionInUrl:true}});}catch(e){cloud.on=false;return;}
  const sm=JSON.parse(localStorage.getItem(KEY+'-synced')||'{}');cloud.synced=sm;
@@ -1227,20 +1249,22 @@ async function authChanged(ev,ses){const u=ses?.user||null;
  else if(!u&&cloud.user){cloud.user=null;const old=KEY;switchStore(GUEST_KEY);if(old!==GUEST_KEY){localStorage.removeItem(old);localStorage.removeItem(old+'-synced');}render();}
  if(u)cloudLive();cbtn();}
 function saveSynced(){try{localStorage.setItem(KEY+'-synced',JSON.stringify(cloud.synced));}catch(e){}}
-async function cpull(first){if(!cloud.user)return;setState('saving');
+async function cpull(first){if(!cloud.user)return;setState('saving');const n=cloud.pushes,was=cjson(db.chars),cur=db.cur;
  const {data,error}=await cloud.sb.from('characters').select('id,data,updated_at').is('data->>system',null);
  if(error){setState(navigator.onLine?'error':'offline');return;}
+ // A save ran while this was loading, so the answer may be older than what is on screen: ask again.
+ if(cloud.busy||n!==cloud.pushes){clearTimeout(cloud.pullT);cloud.pullT=setTimeout(()=>cpull(first),400);return;}
  const remote=new Map(data.map(r=>[r.id,r.data]));const out=[];const toPush=[];
  for(const [id,rd] of remote){const loc=db.chars.find(c=>c.id===id);const rh=hsh(cjson(rd));
   if(loc){const lh=hsh(cjson(loc));const localEdited=lh!==cloud.synced[id];const remoteSame=rh===cloud.synced[id];
    if(localEdited&&remoteSame){out.push(loc);toPush.push(id);}
-   else if(localEdited){const mg=norm(merge3(baseOf(id),JSON.parse(cjson(loc)),rd));out.push(mg);cloud.synced[id]=rh;setBase(id,rd);if(cjson(mg)!==cjson(rd))toPush.push(id);}
-   else{out.push(norm(rd));cloud.synced[id]=rh;setBase(id,rd);}}
+   else if(localEdited){const mg=norm(merge3(baseOf(id),JSON.parse(cjson(loc)),rd));cloud.synced[id]=rh;setBase(id,rd);if(!same(mg,rd))toPush.push(id);out.push(into(loc,mg));}
+   else{cloud.synced[id]=rh;setBase(id,rd);out.push(rh===lh?loc:into(loc,norm(JSON.parse(cjson(rd)))));}}
   else{out.push(norm(rd));cloud.synced[id]=rh;setBase(id,rd);}}
  for(const loc of db.chars){if(remote.has(loc.id))continue;if(cloud.synced[loc.id]){delete cloud.synced[loc.id];continue;}out.push(loc);toPush.push(loc.id);}
  const order=new Map(db.chars.map((c,i)=>[c.id,i]));out.sort((a,b)=>(order.get(a.id)??1e9)-(order.get(b.id)??1e9));
  const keepDraft=db.view==='build';db.chars=out;if(typeof PCHAR!=='undefined'&&PCHAR&&first&&db.chars.some(c=>c.id===PCHAR))db.cur=PCHAR;if(!db.chars.find(c=>c.id===db.cur))db.cur=db.chars[0]?.id||null;saveSynced();
- try{localStorage.setItem(KEY,JSON.stringify(db));}catch(e){}if(!keepDraft)render();
+ try{localStorage.setItem(KEY,JSON.stringify(db));}catch(e){}if(!keepDraft&&(first||cur!==db.cur||was!==cjson(db.chars)))redraw();
  setState('saved');if(toPush.length)await cpush();
  if(first)offerGuest();}
 function guestChars(){try{const s=JSON.parse(localStorage.getItem(GUEST_KEY)||'null');return (s&&s.chars)||[];}catch(e){return [];}}
@@ -1251,12 +1275,12 @@ function offerGuest(){const g=guestChars().filter(c=>!db.chars.some(x=>x.id===c.
 async function uploadGuest(){const g=guestChars().filter(c=>!db.chars.some(x=>x.id===c.id));g.forEach(c=>{norm(c);db.chars.push(c);});if(g.length){db.cur=g[0].id;save();render();}
  await cpush();if(cloud.state==='saved'){try{const s=JSON.parse(localStorage.getItem(GUEST_KEY)||'null');if(s){s.chars=s.chars.filter(c=>!g.some(x=>x.id===c.id));s.cur=null;localStorage.setItem(GUEST_KEY,JSON.stringify(s));}}catch(e){}}}
 function cloudDirty(){if(!cloud.user)return;clearTimeout(cloud.pushT);setState('saving');cloud.pushT=setTimeout(cpush,1200);}
-async function cpush(){if(!cloud.user)return;if(cloud.busy){cloud.again=true;return;}cloud.busy=true;cloud.again=false;setState('saving');
+async function cpush(){if(!cloud.user)return;if(cloud.busy){cloud.again=true;return;}cloud.busy=true;cloud.again=false;cloud.pushes++;setState('saving');
  try{const rows=[];const hs={};for(const c of db.chars){const j=cjson(c);const h=hsh(j);if(cloud.synced[c.id]!==h){rows.push({owner:cloud.user.id,id:c.id,name:c.name||'',data:JSON.parse(j),updated_at:new Date().toISOString()});hs[c.id]=h;}}
   const gone=Object.keys(cloud.synced).filter(id=>!db.chars.some(c=>c.id===id));
   if(rows.length){const {data:cur,error:e0}=await cloud.sb.from('characters').select('id,data').in('id',rows.map(r=>r.id));if(e0)throw e0;
-   let merged=false;for(const r of rows){const rem=cur.find(x=>x.id===r.id);if(rem&&cloud.synced[r.id]&&hsh(cjson(rem.data))!==cloud.synced[r.id]){const mg=norm(merge3(baseOf(r.id),r.data,rem.data));r.data=JSON.parse(cjson(mg));r.name=mg.name||'';hs[r.id]=hsh(cjson(mg));const i=db.chars.findIndex(c=>c.id===r.id);if(i>=0)db.chars[i]=mg;merged=true;}}
-   const {error}=await cloud.sb.from('characters').upsert(rows,{onConflict:'owner,id'});if(error)throw error;Object.assign(cloud.synced,hs);rows.forEach(r=>setBase(r.id,r.data));if(merged){try{localStorage.setItem(KEY,JSON.stringify(db));}catch(e){}if(db.view!=='build')render();}}
+   let merged=false;for(const r of rows){const rem=cur.find(x=>x.id===r.id);if(rem&&cloud.synced[r.id]&&hsh(cjson(rem.data))!==cloud.synced[r.id]){const c=db.chars.find(c=>c.id===r.id);const mg=norm(merge3(baseOf(r.id),JSON.parse(cjson(c||r.data)),rem.data));r.data=JSON.parse(cjson(mg));r.name=mg.name||'';hs[r.id]=hsh(cjson(mg));if(c)into(c,mg);merged=true;}}
+   const {error}=await cloud.sb.from('characters').upsert(rows,{onConflict:'owner,id'});if(error)throw error;Object.assign(cloud.synced,hs);rows.forEach(r=>setBase(r.id,r.data));if(merged){try{localStorage.setItem(KEY,JSON.stringify(db));}catch(e){}if(db.view!=='build')redraw();}}
   if(gone.length){const {error}=await cloud.sb.from('characters').delete().in('id',gone);if(error)throw error;gone.forEach(id=>{delete cloud.synced[id];setBase(id,null);});}
   saveSynced();setState('saved');}
  catch(e){console.warn('cloud save',e);setState(navigator.onLine?'error':'offline');}
@@ -1283,6 +1307,8 @@ document.addEventListener('click',e=>{if(e.target.closest('#bacct')&&cloud.on)ac
 let liveCh=null;function cloudLive(){if(!cloud.sb||!cloud.user)return;if(liveCh)cloud.sb.removeChannel(liveCh);
  liveCh=cloud.sb.channel('own-chars').on('postgres_changes',{event:'UPDATE',schema:'public',table:'characters',filter:'owner=eq.'+cloud.user.id},p=>{const id=p.new?.id;if(!id||!p.new.data)return;if(hsh(cjson(p.new.data))===cloud.synced[id])return;clearTimeout(cloudLive.t);cloudLive.t=setTimeout(()=>{if(!cloud.busy)cpull(false);},300);}).subscribe();}
 document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&cloud.user&&!cloud.busy&&cloud.state!=='saving')cpull(false);});
+// Leaving the page keeps what was typed in the last moment; the next visit saves it to the account.
+addEventListener('pagehide',()=>{clearTimeout(saveT);try{localStorage.setItem(KEY,JSON.stringify(db));}catch(e){}});
 addEventListener('online',()=>{if(cloud.user)cpush();});
 // The Player Handbook in the site's reading window, at a printed page (the file has the cover before page 0).
 // It opens for signed-in players of a campaign whose owner holds the books.

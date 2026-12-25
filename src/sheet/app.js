@@ -390,10 +390,10 @@ function tabRules(){return `<div class="grid2"><section class="card"><h2>Find a 
 
 const TABART={play:'harbor',sheet:'hero',tech:'storm',god:'pilgrim',gear:'relics',story:'sailor',learn:'veteran',ship:'dusk',rules:'lighthouse'};
 const TABS=[['play','Play'],['sheet','Sheet'],['tech','Techniques'],['god','Godshard'],['gear','Gear'],['story','Story'],['learn','Learning'],['ship','Ship'],['rules','Rules']];
-function render(){const app=$('#app');
+function render(to){const app=to||$('#app');
  $('#picker').innerHTML=db.chars.length?db.chars.map(x=>`<option value="${x.id}" ${x.id===db.cur&&db.view!=='build'?'selected':''}>${esc(x.name)} · ${esc(x.people)} ${x.level}</option>`).join('')+(db.view==='build'?'<option selected>Building a character…</option>':''):'<option>No characters yet</option>';
- if(db.view==='build'&&db.draft){renderBuilder();return;}
- if(db.view==='home'&&db.chars.length){$('#app').innerHTML=roster();drawLog();stepInstall();return;}
+ if(db.view==='build'&&db.draft){renderBuilder(app);return;}
+ if(db.view==='home'&&db.chars.length){app.innerHTML=roster();drawLog();stepInstall();return;}
  const c=C();
  $('#picker').innerHTML=db.chars.length?db.chars.map(x=>`<option value="${x.id}" ${x.id===db.cur?'selected':''}>${esc(x.name)} · ${esc(x.people)} ${x.level}</option>`).join(''):'<option>No characters yet</option>';
  if(!c){app.innerHTML=`<section class="welcome" style="background-image:linear-gradient(90deg,rgb(var(--veil)/.961) 35%,rgb(var(--veil)/.400)),url(${ART.hero})"><h1>Your character, at your fingertips</h1><p>Every rule from the 7 Deadly Seas Player Handbook that changes a character sheet is built in: peoples and natural gifts, the twelve Unbound disciplines with all 144 techniques, Resolve and Divine Reserve, earned efficiency, Strain and Burnout, learning sessions, dreams and your ship. Your characters save in this browser.</p>
@@ -405,6 +405,21 @@ function render(){const app=$('#app');
  <nav class="tabs scroll">${TABS.map(([k,l])=>`<a href="#${k}" class="${db.tab===k?'on':''}">${l}</a>`).join('')}</nav>
  ${lockbar(c)}<div class="tab">${({play:tabPlay,sheet:tabSheet,tech:tabTech,god:tabGod,gear:tabGear,story:tabStory,learn:tabLearn,ship:tabShip,rules:tabRules})[db.tab](c)}</div>`;
  drawLog();}
+
+// Draws the page again without disturbing the box someone is typing in: that box stays as it is, with its cursor, and
+// everything around it is replaced. Use this, not render(), for any redraw the person did not ask for.
+let pressed=false;addEventListener('pointerdown',()=>{pressed=true;},true);for(const e of['pointerup','pointercancel'])addEventListener(e,()=>{pressed=false;},true);
+function redraw(){const app=$('#app'),act=document.activeElement;
+ if(!act||!app.contains(act)||!act.matches('input,textarea'))return render();
+ const next=document.createElement('div');render(next);
+ const swap=(o,n)=>{if(o===act){if(o.type==='checkbox')o.checked=n.checked;else if(o.dataset.k&&o.value!==n.value){const at=[o.selectionStart,o.selectionEnd];o.value=n.value;try{o.setSelectionRange(...at);}catch(e){}}return true;}
+  const a=[...o.children],b=[...n.children],i=a.findIndex(x=>x.contains(act)),j=i+b.length-a.length;
+  // Rows may have come or gone on either side: find the same box by its id.
+  const k=act.id?b.findIndex(x=>x.id===act.id||x.querySelector('#'+CSS.escape(act.id))):i;const m=k<0?j:k;
+  if(!b[m]||b[m].tagName!==a[i].tagName||!swap(a[i],b[m]))return false;
+  a.slice(0,i).forEach(x=>x.remove());a.slice(i+1).forEach(x=>x.remove());a[i].before(...b.slice(0,m));a[i].after(...b.slice(m+1));return true;};
+ if(!swap(app,next))return render();
+ drawLog();if(act.dataset.catq!=null||act.dataset.findrule!=null)act.dispatchEvent(new Event('input',{bubbles:true}));}
 
 function refresh(){const c=C();if(!c)return;const set=(k,v)=>document.querySelectorAll(`[data-c="${k}"]`).forEach(e=>e.textContent=v);
  ABIL.forEach(a=>{set('m-'+a,sg(M(c,a)));set('s-'+a,sg(saveBonus(c,a)));});
@@ -427,11 +442,11 @@ document.addEventListener('input',e=>{const t=e.target;if(t.dataset&&(t.dataset.
   {const m=t.dataset.k.match(/^disciplines\.(\d+)\.rank$/);if(m){const d=c.disciplines[+m[1]],D=discOf(d.name);d.known=d.known.filter(n=>(D.techniques.find(x=>x.name===n)||{rank:9}).rank<=+d.rank);}}
   if(db.view!=='build'&&c.hp===om)c.hp=hpMax(c);
   if(t.dataset.k==='godshard.bound'&&t.checked&&!c.reserve)c.reserve=dCap(c);
-  save();if(t.tagName==='SELECT'||t.type==='checkbox')render();else if(t.dataset.r!=null){refresh();t._dirty=1;}else{refresh();if(/^abilities|^weapons/.test(t.dataset.k))clearTimeout(window._rt),window._rt=setTimeout(()=>{const f=document.activeElement?.id;render();if(f)document.getElementById(f)?.focus();},900);}}
+  save();if(t.tagName==='SELECT'||t.type==='checkbox')render();else if(t.dataset.r!=null){refresh();t._dirty=1;}else{refresh();if(/^abilities|^weapons/.test(t.dataset.k))clearTimeout(window._rt),window._rt=setTimeout(redraw,900);}}
 });
 document.addEventListener('change',e=>{if(bchange(e))return;const t=e.target;const c=C();
  if(c&&t.dataset.pick){const k=t.dataset.pick;if(t.value==='__other'){const o=$('#pko-'+k);o.hidden=false;o.focus();return;}if(t.value){c[k]=[...split(c[k]),t.value].join('; ');save();render();}return;}
- if(t._dirty){t._dirty=0;render();return;}
+ if(t._dirty){t._dirty=0;if(pressed)addEventListener('pointerup',()=>setTimeout(redraw),{once:true});else setTimeout(redraw);return;} // once the cursor has reached the next box, or the button under the pointer has been clicked
  if(t.id==='picker'){if(!db.chars.some(x=>x.id===t.value))return;db.cur=t.value;db.view='sheet';save();render();return;}
  if(!c)return;
  if(t.dataset.hbon){brewSet(c,t.dataset.hbon,{off:!t.checked});save();render();return;}
@@ -804,7 +819,7 @@ function bReview(d){const c=assemble(d);const p=people(c);const ok=STEPS.slice(0
  ${mara('With Constitution +2, Mara starts with 12 HP and adds 8 twice, so she writes 28 for both current and maximum HP. Scale mail (14 + 2 Dexterity) and a shield give her AC 18. Her save DC is 8 + 2 + 3, or 13.')}
  <button class="primary huge" data-bfinish ${ok.some(x=>!x[1])?'disabled':''}>${d._b.editId?'Save changes to '+esc(c.name):'Create '+esc(c.name)}</button>`;}
 
-function renderBuilder(){const d=db.draft;const b=d._b;if(b.step>LAST)b.step=LAST;const i=b.step;const app=$('#app');
+function renderBuilder(app){const d=db.draft;const b=d._b;if(b.step>LAST)b.step=LAST;const i=b.step;
  const fs=finalScores(d);
  app.innerHTML=`<section class="bbanner" style="background-image:linear-gradient(90deg,rgb(var(--veil)/.949) 30%,rgb(var(--veil)/.333)),url(${ART.crowd})"><div><span class="kick">${b.editId?'Editing your sailor':'Character builder'}</span><h1>${esc(d.name||'A new sailor')}</h1><p>${esc([d.people,d.home,discOf(b.disc)?.name].filter(Boolean).join(' · ')||'Step by step, about ten minutes')}</p></div><button class="ghost" data-bexit>Save and exit</button></section>
  <div class="builder"><nav class="steps" aria-label="Builder steps">${STEPS.map((s,j)=>`<button class="${j===i?'on':''} ${stepDone(d,j)?'done':''}" data-bgo="${j}"><i>${stepDone(d,j)&&j<LAST?'✓':j+1}</i>${s[1]}</button>`).join('')}</nav>
