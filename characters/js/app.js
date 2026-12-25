@@ -2,12 +2,13 @@
    #/ all characters · #/new/<game> · #/build/<id>/<step> · #/sheet/<id>/<tab> · #/rules · #/credits
    In a campaign: ?embed=1&campaign=<id>&char=<id>#<tab>, and ?new=1&campaign=<id>&game=<game>. */
 import { $, esc, S, sb, P, EMBED, CAMP, rulesFor, store, fail } from './all.js';
+import { moving, mend } from '../../campaigns/js/fresh.js';
 import { open, newCharacter } from './open.js';
 
 const m = $('#main'); let C = null, turn = 0;
 if (EMBED) document.body.classList.add('embed');
 const back = $('#tocamp'); if (CAMP && !EMBED) { back.hidden = false; back.href = `../campaigns/#/c/${encodeURIComponent(CAMP)}/character`; }
-const oops = e => { console.warn(e); m.innerHTML = `<div class="empty"><p>${esc(e.message)}</p><p><a class="btn" href="#/">All characters</a></p></div>`; };
+const oops = async e => { if (await mend(e, m)) return; console.warn(e); m.innerHTML = `<div class="empty"><p>${esc(e.message)}</p><p><a class="btn" href="#/">All characters</a></p></div>`; };
 
 async function show() {
   const me = ++turn, hash = location.hash; let [, page, a, b] = hash.startsWith('#/') ? hash.split('/').map(x => decodeURIComponent(x || '')) : [];
@@ -30,4 +31,4 @@ async function show() {
     const h = await import('./home.js'); if (page === 'credits') return void await h.credits(m); await h.home(m);
   } catch (e) { if (me === turn) oops(e); }
 }
-store.start().catch(fail).then(() => { addEventListener('hashchange', show); show(); });
+store.start().catch(fail).then(() => { addEventListener('hashchange', async () => { if (C) await C.flush(); if (!moving()) show(); }); show(); });

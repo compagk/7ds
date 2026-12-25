@@ -1,5 +1,6 @@
 // The DM's homebrew: making it, reading it out of a document, and putting it on players' sheets.
 // Creatures and NPCs live in the campaign bestiary (monsters), so fights and the GM screen have them.
+import { holds } from './fresh.js';
 import { sb, S, $, $$, esc, q, toast, fail, act, dialog, closeDialog, confirmBox, on, route, go } from './core.js';
 import { loadSheets } from './party.js';
 import { activePlayers } from './fightmodel.js';
@@ -16,6 +17,7 @@ async function save(g, name, data, id) {
 }
 
 let draft = null; // a sorted document waiting to be checked: { cid, name, list }
+holds.add(() => !!draft);
 
 export async function homebrewPage(m, tab = 'item', focus) {
   if (tab === 'import') return importPage(m);

@@ -56,7 +56,7 @@ export function toast(html, opts = {}) {
   $('#toasts').append(t);
   setTimeout(() => t.remove(), opts.ms || (opts.err ? 7000 : 3800));
 }
-export const fail = e => { console.warn(e); toast(esc(e?.message || String(e)), { err: true }); };
+export const fail = e => { console.warn(e); if (!document.dispatchEvent(new CustomEvent('site-error', { detail: e, cancelable: true }))) return; toast(esc(e?.message || String(e)), { err: true }); };
 
 // Run a Supabase call and throw a readable error.
 export async function q(p) {

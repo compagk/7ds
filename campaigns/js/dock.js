@@ -6,9 +6,15 @@
 // Everything is read through the same queries and live feed as the chat pages, so it shows
 // exactly what this person may read (private messages only to their members, GM-only rolls to the GM).
 import { sb, S, $, $$, esc, nameOf, isGM, fail, toast } from './core.js';
+import { before } from './fresh.js';
 import { nick, chatName, nickDialog, onNicks } from './nicks.js';
 
 const st = { page: '', wins: [], list: false, threads: [], drafts: {} };
+// Half-written messages outlive the page loading afresh after an update.
+const KEPT = '7ds-dock-drafts';
+const gather = () => { for (const s of $$('#cdock .cwin[data-w]')) { const t = s.querySelector('textarea'); if (t?.value) st.drafts[s.dataset.w] = t.value; } };
+before.add(() => { gather(); sessionStorage.setItem(KEPT, JSON.stringify(st.drafts)); });
+try { Object.assign(st.drafts, JSON.parse(sessionStorage.getItem(KEPT))); sessionStorage.removeItem(KEPT); } catch { /* nothing kept */ }
 const phone = () => matchMedia('(max-width: 600px)').matches;
 const key = () => '7ds-dock-' + S.camp.id;
 const total = () => Object.values(S.unread.channels || {}).reduce((a, b) => a + b, 0) + Object.values(S.unread.dms || {}).reduce((a, b) => a + b, 0);
@@ -43,7 +49,7 @@ export async function mountDock(page) {
   }
   el.hidden = page === 'chat' || page === 'messages';
   st.wins = st.wins.filter(w => w.kind === 'dm' || S.channels.some(c => c.id === w.id));
-  for (const s of $$('.cwin[data-w]', el)) { const t = s.querySelector('textarea'); if (t?.value) st.drafts[s.dataset.w] = t.value; }
+  gather();
   $('#cdockrow', el).innerHTML = '';
   try { st.threads = await (await import('./chat.js')).dmThreads(); } catch { st.threads = []; }
   render(true);
