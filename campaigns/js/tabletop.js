@@ -2,7 +2,7 @@
 // places tokens, draws a grid and reveals the map through fog. One board at a time is "on the table":
 // players see it live, move their own token, ping spots and get handouts the DM shows to everyone.
 // The server decides what each player can see (vtt_* tables and policies).
-import { filmDialog, filmIn, filmOn, filmOff } from './intro.js';
+import { filmDialog, cutDialog, filmIn, filmOn, filmOff } from './intro.js';
 import { sb, S, $, $$, esc, q, toast, fail, act, dialog, closeDialog, on, route, isGM, keptFile, siteFile, uploadFile, hydrateFiles, fmt, confirmBox } from './core.js';
 import { toolsPanel } from './tools.js';
 import { setChrome } from './main.js';
@@ -36,7 +36,7 @@ export async function tablePage(m) {
          : `<button class="small" data-tool="ping" title="Click the map to point something out">📍 Ping</button>${!gm ? `<a class="btn small" href="${route('home')}">‹ Leave</a>` : ''}`}
        ${gm ? '<button class="small" id="vrot" hidden title="Turn the map a quarter turn clockwise for everyone (fog, crop and tokens turn with it)">↻ <span class="lbl">Rotate</span></button><button class="small" id="vwhole" hidden title="Switch between the cropped part and the whole map">🗺 Whole map</button><button class="small" id="vprev" aria-pressed="false" title="See the map the way players see it">👁 <span class="lbl">Preview as players</span></button>' : ''}
        ${gm ? '<button class="small" id="vscreen" title="Your own reference screen, in a window you can put on another monitor">🖥 <span class="lbl">GM screen</span></button>' : ''}
-       ${gm ? '<button class="small" id="vfilm" title="Play the intro film with the theme song, for everyone at the table">🎬 <span class="lbl">Intro</span></button>' : ''}
+       ${gm ? '<button class="small" id="vfilm" title="Play the intro film or a cutscene for everyone at the table">🎬 <span class="lbl">Films</span></button>' : ''}
        <button class="small" id="v3d" aria-pressed="false" title="Show the table in 3D">🧊 3D</button>
        <button class="small" id="zout" aria-label="Zoom out">−</button><button class="small" id="zin" aria-label="Zoom in">+</button><button class="small" id="vfs" aria-pressed="false" title="Fill the whole screen with the table">⛶ <span class="lbl">Full screen</span></button></div>
      ${gm ? '<div class="fstrip" id="vfight" role="group" aria-label="Turn order" hidden></div>' : '<div class="turnbar" id="vturn" hidden></div>'}
@@ -89,6 +89,7 @@ export async function tablePage(m) {
     let was = []; try { was = JSON.parse(localStorage.getItem(OPEN_KEY)) || []; } catch { /* unreadable: none */ }
     if (innerWidth > 900) was.filter(t => st.room.undocked(t)).forEach(openTab); // undocked windows are where they were left
     const guided = sessionStorage.getItem('7ds-guide-board'); sessionStorage.removeItem('7ds-guide-board'); // sent here by the guided run, maybe with a map to open
+    const reel = sessionStorage.getItem('7ds-guide-film'); sessionStorage.removeItem('7ds-guide-film'); if (reel) cutDialog(JSON.parse(reel)); // or a cutscene to show
     const toRun = sessionStorage.getItem('7ds-run-fight'); sessionStorage.removeItem('7ds-run-fight'); // sent here to run a fight on its board
     loadFights().then(() => { const x = toRun && fightOn(toRun); if (x) return runFight(x); if (toRun) toast('That board is gone. Start the fight from the Fight list instead.', { err: true }); }).catch(fail);
     if (toRun) { /* the board comes up once the fights are known */ }
