@@ -5,9 +5,10 @@ import { sb, S, $, $$, esc, q, isGM, toast, fail, dialog, closeDialog, on, tell 
 
 let own = {}, ownFor = '';
 const mark = () => S.camp.id + S.user.id;
-const who = () => ({ campaign_id: S.camp.id, subject_type: 'member', subject_id: 'nicknames:' + S.user.id });
+const who = (cid = S.camp.id) => ({ campaign_id: cid, subject_type: 'member', subject_id: 'nicknames:' + S.user.id });
 const parse = r => { try { return Object.fromEntries(Object.entries(JSON.parse(r.body).names).filter(([, n]) => typeof n === 'string' && n)); } catch { return {}; } };
-const read = async () => (await q(sb.from('gm_notes').select('id,body').match(who()).order('created_at').limit(1)))[0];
+const read = async (cid = S.camp.id) => (await q(sb.from('gm_notes').select('id,body').match(who(cid)).order('created_at').limit(1)))[0];
+export const readNicks = cid => read(cid); // (asked for while the campaign itself is still on its way)
 
 export const nick = id => isGM() && ownFor === mark() ? own[id] || '' : '';
 // The name to lead with in chats: the DM sees character names, players see account names as before.
@@ -20,10 +21,10 @@ const watchers = new Set();
 export const onNicks = (el, fn) => { for (const w of watchers) if (!w.el.isConnected) watchers.delete(w); watchers.add({ el, fn }); };
 const changed = () => { for (const w of [...watchers]) if (w.el.isConnected) w.fn(); else watchers.delete(w); };
 
-export async function loadNicks() {
+export async function loadNicks(early) {
   if (!isGM()) { own = {}; ownFor = ''; return; }
   const key = mark(), before = ownFor === key ? JSON.stringify(own) : '';
-  const names = parse(await read());
+  const names = parse(await (early || read()));
   if (!S.camp || mark() !== key) return; // (left the campaign meanwhile)
   own = names; ownFor = key;
   if (JSON.stringify(own) !== before) changed();

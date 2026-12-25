@@ -38,7 +38,12 @@ let signs = 0;
 await step('New handout opens while the pictures are still loading', async () => {
   await G.route('**/storage/v1/object/sign/**', async r => { if (r.request().method() === 'POST') { signs++; await new Promise(f => setTimeout(f, 3000)); } await r.continue(); });
   await G.goto(url); await G.click('#nh'); await G.waitForSelector('#hf', { timeout: 1500 });
+  const filled = () => G.evaluate(() => [...document.querySelectorAll('article img[data-file]')].map(i => !!i.src));
+  await G.waitForFunction(() => document.querySelector('article img[data-file]').src, null, { timeout: 8000 });
+  assert.equal((await filled()).at(-1), false, 'a picture far down the page waits until it is needed');
+  for (let i = 0; i < many; i++) await G.$$eval('article img[data-file]', (l, i) => l[i]?.scrollIntoView(), i);
   await G.waitForFunction(n => [...document.querySelectorAll('article img[data-file]')].filter(i => i.src).length === n, many, { timeout: 8000 });
+  await G.evaluate(() => scrollTo(0, 0));
   assert.ok(signs <= 3, `${signs} requests for links`); await G.unroute('**/storage/v1/object/sign/**');
 });
 await step('a picture fills in the title and kind, shows a preview and saves', async () => {

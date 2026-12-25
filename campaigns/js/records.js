@@ -76,10 +76,10 @@ let codexLive = null; // stops the listener of the page drawn before
 export async function codexPage(m, kind = 'quest', focus, quiet) {
   if (!KINDS[kind]) kind = 'npc';
   const gm = isGM();
-  const [every, nodes] = await Promise.all([q(sb.from('codex').select('*').eq('campaign_id', S.camp.id).order('sort').order('created_at')), gm ? loadNodes() : []]);
+  const [every, nodes, notes] = await Promise.all([q(sb.from('codex').select('*').eq('campaign_id', S.camp.id).order('sort').order('created_at')), gm ? loadNodes() : [],
+    gm ? q(sb.from('gm_notes').select('subject_id,body').eq('campaign_id', S.camp.id).eq('subject_type', 'codex')) : []]);
   const rows = every.filter(r => r.kind === kind);
-  const notes = gm ? await q(sb.from('gm_notes').select('subject_id,body').eq('campaign_id', S.camp.id).eq('subject_type', 'codex')) : [];
-  const noteOf = id => notes.find(n => n.subject_id === id)?.body;
+  const noted = new Map(notes.map(n => [n.subject_id, n.body])), noteOf = id => noted.get(id);
   // Who and what an entry leads to: the scenes it is played in, and entries that name it or that it names.
   const about = new Map(every.map(r => [r.id, [r.summary, ...(r.data?.updates || []).map(u => u.text), noteOf(r.id)].filter(Boolean).join('\n')]));
   const leads = r => { const n = gm && nodeFor(r, nodes); return `${n ? `<p style="margin:8px 0 0"><a class="btn small" href="${route('adventure', n.id)}">🗺 Open its scenes in the adventure guide</a></p>` : ''}${chips(connected(r, every, e => about.get(e.id)))}`; };
@@ -266,7 +266,7 @@ export async function handoutsPage(m, focus) {
   const rows = await inBookOrder(await q(sb.from('handouts').select('*').eq('campaign_id', S.camp.id).order('created_at', { ascending: false })));
   m.innerHTML = `<div class="pagehead"><div><h1>${gm ? 'Handouts & maps' : 'Shared handouts'}</h1><p>${gm ? 'Upload letters, maps and pictures. Players only see what you reveal, and the files themselves stay locked until then.' : 'Letters, maps and pictures your Dungeon Master has shared.'}</p></div>${gm ? '<div class="row"><button id="hbook">📚 Load from the book</button><button class="primary" id="nh">➕ New handout</button></div>' : ''}</div>
    ${rows.length ? `<div class="cards">${rows.map(h => `<article class="card" id="h-${h.id}" ${h.id === focus ? 'style="border-color:var(--brass);border-width:2px"' : ''}><div class="row"><h3 style="margin:0">${esc(h.title)}</h3><span class="tag">${h.kind}</span>${gm ? audTag(h) : ''}</div>
-     ${h.file_path ? (/\.pdf$/i.test(h.file_path) ? `<p><a class="btn" data-file="${esc(h.file_path)}" target="_blank" rel="noopener">📄 Open PDF</a></p>` : `<a data-file="${esc(h.file_path)}" target="_blank" rel="noopener"><img data-file="${esc(h.file_path)}" alt="${esc(h.title)}" style="width:100%;max-height:420px;object-fit:contain;border-radius:8px;margin-top:8px;background:var(--paper2)"></a>`) : ''}
+     ${h.file_path ? (/\.pdf$/i.test(h.file_path) ? `<p><a class="btn" data-file="${esc(h.file_path)}" target="_blank" rel="noopener">📄 Open PDF</a></p>` : `<a data-file="${esc(h.file_path)}" target="_blank" rel="noopener"><img data-file="${esc(h.file_path)}" alt="${esc(h.title)}" loading="lazy" onload="this.style.minHeight=''" style="min-height:220px;width:100%;max-height:420px;object-fit:contain;border-radius:8px;margin-top:8px;background:var(--paper2)"></a>`) : ''}
      ${h.body ? `<div class="prose" style="margin-top:8px">${fmt(h.body)}</div>` : ''}${h.revealed_at ? `<p class="note">Shared ${esc(ago(h.revealed_at))}</p>` : ''}
      ${gm ? `<div class="row" style="margin-top:8px"><button class="small" data-he="${h.id}">Edit</button>${h.audience !== 'party' ? `<button class="small primary" data-hr="${h.id}">Reveal to party</button>` : `<button class="small" data-hh="${h.id}">Hide again</button>`}<button class="small" data-hs="${h.id}" title="Pops it up on every player's screen">🎭 Show to the table</button><button class="small" data-pin="${h.id}" title="Add to your GM screen">🖥 GM screen</button></div>` : ''}</article>`).join('')}</div>`
      : `<div class="empty">${gm ? 'No handouts yet.' : 'Nothing has been shared with you yet.'}</div>`}`;
