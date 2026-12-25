@@ -2,15 +2,22 @@
 const SB_URL=window.SEVENDS_CONFIG?.url||'https://dbsnltzoqgzkfahnxjcr.supabase.co',SB_KEY=window.SEVENDS_CONFIG?.key||'sb_publishable_o7ub4Zu_nK86y5ehW3fhTg_I-lYuSkx';
 const SB_TOKEN='sb-'+new URL(SB_URL).hostname.split('.')[0]+'-auth-token';
 const GUEST_KEY=KEY;
-const cloud={on:!window.claude&&!!window.supabase,sb:null,user:null,state:'off',synced:{},pushT:null,busy:false,again:false};
+const cloud={on:!window.claude&&!!window.supabase,sb:null,user:null,state:'off',synced:{},pushT:null,pullT:null,pushes:0,busy:false,again:false};
 const hsh=s=>{let h=0;for(let i=0;i<s.length;i++)h=(h*31+s.charCodeAt(i))|0;return h.toString(36)+':'+s.length;};
-const cjson=c=>JSON.stringify(c);
-// Three-way merge of top-level fields: keep what this device changed since the last sync, take everything else from the server
+// The database hands objects back with their keys in another order, so everything is compared with sorted keys.
+// Without this the sheet takes its own save for a change made elsewhere.
+const canon=v=>Array.isArray(v)?v.map(canon):v&&typeof v==='object'?Object.fromEntries(Object.keys(v).sort().map(k=>[k,canon(v[k])])):v;
+const cjson=c=>JSON.stringify(canon(c));
+const same=(a,b)=>cjson(a)===cjson(b);
+// Puts new contents into the character that is already open, so that dialogs and fields holding it keep working.
+function into(c,n){if(c!==n){for(const k in c)if(!(k in n))delete c[k];Object.assign(c,n);}return c;}
+// Three-way merge, field by field and inside groups such as the story answers: keep what this device changed since the last sync, take everything else from the server
 // (for example hit points or rewards changed by the Dungeon Master).
 function baseOf(id){try{return (JSON.parse(localStorage.getItem(KEY+'-base')||'{}'))[id]||null;}catch(e){return null;}}
 function setBase(id,data){try{const b=JSON.parse(localStorage.getItem(KEY+'-base')||'{}');if(data==null)delete b[id];else b[id]=data;localStorage.setItem(KEY+'-base',JSON.stringify(b));}catch(e){}}
+const isObj=v=>!!v&&typeof v==='object'&&!Array.isArray(v);
 function merge3(base,loc,rem){if(!base)return rem;const out={};const keys=new Set([...Object.keys(loc),...Object.keys(rem)]);
- for(const k of keys){const lc=JSON.stringify(loc[k])!==JSON.stringify(base[k]);out[k]=lc?loc[k]:(k in rem?rem[k]:loc[k]);}return out;}
+ for(const k of keys)out[k]=same(loc[k],base[k])?(k in rem?rem[k]:loc[k]):isObj(loc[k])&&isObj(rem[k])&&isObj(base[k])?merge3(base[k],loc[k],rem[k]):loc[k];return out;}
 function cloudBoot(){if(!cloud.on)return;try{const t=JSON.parse(localStorage.getItem(SB_TOKEN)||'null');const id=t?.user?.id;if(id){cloud.user=t.user;KEY='7ds-cloud-'+id;}}catch(e){}
  try{cloud.sb=window.supabase.createClient(SB_URL,SB_KEY,{auth:{persistSession:true,autoRefreshToken:true,detectSessionInUrl:true}});}catch(e){cloud.on=false;return;}
  const sm=JSON.parse(localStorage.getItem(KEY+'-synced')||'{}');cloud.synced=sm;
@@ -27,20 +34,22 @@ async function authChanged(ev,ses){const u=ses?.user||null;
  else if(!u&&cloud.user){cloud.user=null;const old=KEY;switchStore(GUEST_KEY);if(old!==GUEST_KEY){localStorage.removeItem(old);localStorage.removeItem(old+'-synced');}render();}
  if(u)cloudLive();cbtn();}
 function saveSynced(){try{localStorage.setItem(KEY+'-synced',JSON.stringify(cloud.synced));}catch(e){}}
-async function cpull(first){if(!cloud.user)return;setState('saving');
+async function cpull(first){if(!cloud.user)return;setState('saving');const n=cloud.pushes,was=cjson(db.chars),cur=db.cur;
  const {data,error}=await cloud.sb.from('characters').select('id,data,updated_at').is('data->>system',null);
  if(error){setState(navigator.onLine?'error':'offline');return;}
+ // A save ran while this was loading, so the answer may be older than what is on screen: ask again.
+ if(cloud.busy||n!==cloud.pushes){clearTimeout(cloud.pullT);cloud.pullT=setTimeout(()=>cpull(first),400);return;}
  const remote=new Map(data.map(r=>[r.id,r.data]));const out=[];const toPush=[];
  for(const [id,rd] of remote){const loc=db.chars.find(c=>c.id===id);const rh=hsh(cjson(rd));
   if(loc){const lh=hsh(cjson(loc));const localEdited=lh!==cloud.synced[id];const remoteSame=rh===cloud.synced[id];
    if(localEdited&&remoteSame){out.push(loc);toPush.push(id);}
-   else if(localEdited){const mg=norm(merge3(baseOf(id),JSON.parse(cjson(loc)),rd));out.push(mg);cloud.synced[id]=rh;setBase(id,rd);if(cjson(mg)!==cjson(rd))toPush.push(id);}
-   else{out.push(norm(rd));cloud.synced[id]=rh;setBase(id,rd);}}
+   else if(localEdited){const mg=norm(merge3(baseOf(id),JSON.parse(cjson(loc)),rd));cloud.synced[id]=rh;setBase(id,rd);if(!same(mg,rd))toPush.push(id);out.push(into(loc,mg));}
+   else{cloud.synced[id]=rh;setBase(id,rd);out.push(rh===lh?loc:into(loc,norm(JSON.parse(cjson(rd)))));}}
   else{out.push(norm(rd));cloud.synced[id]=rh;setBase(id,rd);}}
  for(const loc of db.chars){if(remote.has(loc.id))continue;if(cloud.synced[loc.id]){delete cloud.synced[loc.id];continue;}out.push(loc);toPush.push(loc.id);}
  const order=new Map(db.chars.map((c,i)=>[c.id,i]));out.sort((a,b)=>(order.get(a.id)??1e9)-(order.get(b.id)??1e9));
  const keepDraft=db.view==='build';db.chars=out;if(typeof PCHAR!=='undefined'&&PCHAR&&first&&db.chars.some(c=>c.id===PCHAR))db.cur=PCHAR;if(!db.chars.find(c=>c.id===db.cur))db.cur=db.chars[0]?.id||null;saveSynced();
- try{localStorage.setItem(KEY,JSON.stringify(db));}catch(e){}if(!keepDraft)render();
+ try{localStorage.setItem(KEY,JSON.stringify(db));}catch(e){}if(!keepDraft&&(first||cur!==db.cur||was!==cjson(db.chars)))redraw();
  setState('saved');if(toPush.length)await cpush();
  if(first)offerGuest();}
 function guestChars(){try{const s=JSON.parse(localStorage.getItem(GUEST_KEY)||'null');return (s&&s.chars)||[];}catch(e){return [];}}
@@ -51,12 +60,12 @@ function offerGuest(){const g=guestChars().filter(c=>!db.chars.some(x=>x.id===c.
 async function uploadGuest(){const g=guestChars().filter(c=>!db.chars.some(x=>x.id===c.id));g.forEach(c=>{norm(c);db.chars.push(c);});if(g.length){db.cur=g[0].id;save();render();}
  await cpush();if(cloud.state==='saved'){try{const s=JSON.parse(localStorage.getItem(GUEST_KEY)||'null');if(s){s.chars=s.chars.filter(c=>!g.some(x=>x.id===c.id));s.cur=null;localStorage.setItem(GUEST_KEY,JSON.stringify(s));}}catch(e){}}}
 function cloudDirty(){if(!cloud.user)return;clearTimeout(cloud.pushT);setState('saving');cloud.pushT=setTimeout(cpush,1200);}
-async function cpush(){if(!cloud.user)return;if(cloud.busy){cloud.again=true;return;}cloud.busy=true;cloud.again=false;setState('saving');
+async function cpush(){if(!cloud.user)return;if(cloud.busy){cloud.again=true;return;}cloud.busy=true;cloud.again=false;cloud.pushes++;setState('saving');
  try{const rows=[];const hs={};for(const c of db.chars){const j=cjson(c);const h=hsh(j);if(cloud.synced[c.id]!==h){rows.push({owner:cloud.user.id,id:c.id,name:c.name||'',data:JSON.parse(j),updated_at:new Date().toISOString()});hs[c.id]=h;}}
   const gone=Object.keys(cloud.synced).filter(id=>!db.chars.some(c=>c.id===id));
   if(rows.length){const {data:cur,error:e0}=await cloud.sb.from('characters').select('id,data').in('id',rows.map(r=>r.id));if(e0)throw e0;
-   let merged=false;for(const r of rows){const rem=cur.find(x=>x.id===r.id);if(rem&&cloud.synced[r.id]&&hsh(cjson(rem.data))!==cloud.synced[r.id]){const mg=norm(merge3(baseOf(r.id),r.data,rem.data));r.data=JSON.parse(cjson(mg));r.name=mg.name||'';hs[r.id]=hsh(cjson(mg));const i=db.chars.findIndex(c=>c.id===r.id);if(i>=0)db.chars[i]=mg;merged=true;}}
-   const {error}=await cloud.sb.from('characters').upsert(rows,{onConflict:'owner,id'});if(error)throw error;Object.assign(cloud.synced,hs);rows.forEach(r=>setBase(r.id,r.data));if(merged){try{localStorage.setItem(KEY,JSON.stringify(db));}catch(e){}if(db.view!=='build')render();}}
+   let merged=false;for(const r of rows){const rem=cur.find(x=>x.id===r.id);if(rem&&cloud.synced[r.id]&&hsh(cjson(rem.data))!==cloud.synced[r.id]){const c=db.chars.find(c=>c.id===r.id);const mg=norm(merge3(baseOf(r.id),JSON.parse(cjson(c||r.data)),rem.data));r.data=JSON.parse(cjson(mg));r.name=mg.name||'';hs[r.id]=hsh(cjson(mg));if(c)into(c,mg);merged=true;}}
+   const {error}=await cloud.sb.from('characters').upsert(rows,{onConflict:'owner,id'});if(error)throw error;Object.assign(cloud.synced,hs);rows.forEach(r=>setBase(r.id,r.data));if(merged){try{localStorage.setItem(KEY,JSON.stringify(db));}catch(e){}if(db.view!=='build')redraw();}}
   if(gone.length){const {error}=await cloud.sb.from('characters').delete().in('id',gone);if(error)throw error;gone.forEach(id=>{delete cloud.synced[id];setBase(id,null);});}
   saveSynced();setState('saved');}
  catch(e){console.warn('cloud save',e);setState(navigator.onLine?'error':'offline');}
@@ -83,6 +92,8 @@ document.addEventListener('click',e=>{if(e.target.closest('#bacct')&&cloud.on)ac
 let liveCh=null;function cloudLive(){if(!cloud.sb||!cloud.user)return;if(liveCh)cloud.sb.removeChannel(liveCh);
  liveCh=cloud.sb.channel('own-chars').on('postgres_changes',{event:'UPDATE',schema:'public',table:'characters',filter:'owner=eq.'+cloud.user.id},p=>{const id=p.new?.id;if(!id||!p.new.data)return;if(hsh(cjson(p.new.data))===cloud.synced[id])return;clearTimeout(cloudLive.t);cloudLive.t=setTimeout(()=>{if(!cloud.busy)cpull(false);},300);}).subscribe();}
 document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&cloud.user&&!cloud.busy&&cloud.state!=='saving')cpull(false);});
+// Leaving the page keeps what was typed in the last moment; the next visit saves it to the account.
+addEventListener('pagehide',()=>{clearTimeout(saveT);try{localStorage.setItem(KEY,JSON.stringify(db));}catch(e){}});
 addEventListener('online',()=>{if(cloud.user)cpush();});
 // The Player Handbook in the site's reading window, at a printed page (the file has the cover before page 0).
 // It opens for signed-in players of a campaign whose owner holds the books.
