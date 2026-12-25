@@ -91,10 +91,12 @@ export async function tablePage(m) {
     if (innerWidth > 900) was.filter(t => st.room.undocked(t)).forEach(openTab); // undocked windows are where they were left
     const guided = sessionStorage.getItem('7ds-guide-board'); sessionStorage.removeItem('7ds-guide-board'); // sent here by the guided run, maybe with a map to open
     const reel = sessionStorage.getItem('7ds-guide-film'); sessionStorage.removeItem('7ds-guide-film'); if (reel) cutDialog(JSON.parse(reel)); // or a cutscene to show
+    const toOpen = sessionStorage.getItem('7ds-open-board'); sessionStorage.removeItem('7ds-open-board'); // or with an encounter's board to look at
+    if (toOpen) { if (st.boards.some(b => b.id === toOpen)) openBoard(toOpen).catch(fail); else toast('That board is gone.', { err: true }); }
     const toRun = sessionStorage.getItem('7ds-run-fight'); sessionStorage.removeItem('7ds-run-fight'); // sent here to run a fight on its board
     loadFights().then(() => { const x = toRun && fightOn(toRun); if (x) return runFight(x); if (toRun) toast('That board is gone. Start the fight from the Fight list instead.', { err: true }); }).catch(fail);
-    if (toRun) { /* the board comes up once the fights are known */ }
-    else if (guided) { openTab('guide'); const b = JSON.parse(guided); if (b) putBoard(b).catch(fail); }
+    if (guided) { openTab('guide'); const b = JSON.parse(guided); if (b) putBoard(b).catch(fail); }
+    else if (toRun) { /* the board comes up once the fights are known */ }
     else if (st.early) openTab(st.early);
     else if (!st.board) openTab('boards'); // nothing to look at yet: start with the list of maps
   }
@@ -975,7 +977,7 @@ function linkPicker(cx, cy, p) {
   const m = showMenu(cx, cy, 'Link to a board', []);
   m.classList.add('vctx-pick');
   m.insertAdjacentHTML('beforeend', `${others.length > 8 ? '<input type="search" placeholder="Find a board…" aria-label="Find a board">' : ''}
-    ${folderList('linkpick', others, boardFolder, b => `<li data-name="${esc(b.name.toLowerCase())}"><button type="button" role="menuitem" data-lb="${b.id}">${b.id === p.link_board ? '✓ ' : ''}${esc(b.name)}</button></li>`)}`);
+    ${folderList('linkpick', inOrder(others), boardFolder, b => `<li data-name="${esc(b.name.toLowerCase())}"><button type="button" role="menuitem" data-lb="${b.id}">${b.id === p.link_board ? '✓ ' : ''}${esc(b.name)}</button></li>`)}`);
   wireFolders(m, $('input', m)); place(m, cx, cy); ($('input', m) || $('[data-lb]', m))?.focus();
   $$('[data-lb]', m).forEach(btn => btn.onclick = async () => {
     closeMenu();
@@ -984,7 +986,7 @@ function linkPicker(cx, cy, p) {
   });
 }
 const modelShort = n => n.replace(/^.{1,40}? - (?=.)/, '');
-function refreshPanel() { if (st.gm) for (const t of ['boards', 'tokens', 'models', 'enc', 'sea']) panel(t); }
+function refreshPanel() { if (st.gm) { for (const t of ['boards', 'tokens', 'models', 'enc', 'sea']) panel(t); livePanel('guide'); } }
 
 // The DM's models, by folder, to place one where they right-clicked.
 function modelPicker(cx, cy, at) {
@@ -1298,7 +1300,7 @@ function boardsPanel(el) {
   const onTable = st.state.board_id;
   el.innerHTML = `<button class="primary small" id="nb" style="width:100%">➕ New board</button>
     ${st.boards.length > 8 ? '<input type="search" id="bfind" placeholder="Find a board…" aria-label="Find a board" style="margin-top:6px">' : ''}
-    ${folderList('boards', st.boards, boardFolder, b => `<li class="${b.id === st.editId ? 'sel' : ''}" data-name="${esc(b.name.toLowerCase())}"><a href="#" class="main" data-b="${b.id}">${fightOn(b.id) ? '⚔️ ' : ''}${esc(b.name)}${b.id === onTable ? ' <span class="tag ok">on the table</span>' : ''}</a></li>`, { empty: 'No boards yet.', open: b => b.id === st.editId || b.id === onTable })}
+    ${folderList('boards', inOrder(st.boards), boardFolder, b => { const x = fightOn(b.id); return `<li class="${b.id === st.editId ? 'sel' : ''}" data-name="${esc((b.name + ' ' + (x?.scene || '')).toLowerCase())}"><a href="#" class="main" data-b="${b.id}">${x ? `⚔️ ${x.n}. ${esc(b.name.replace(/^Encounters - /, ''))}` : esc(b.name)}${b.id === onTable ? ' <span class="tag ok">on the table</span>' : ''}${x ? `<span class="note" style="display:block">${esc(x.scene)}${x.page ? `, page ${esc(x.page)}` : ''}</span>` : ''}</a></li>`; }, { empty: 'No boards yet.', open: b => b.id === st.editId || b.id === onTable })}
     ${st.board ? `<div class="card" style="padding:10px"><h3 style="margin-top:0">${esc(st.board.name)}</h3>
       ${fightOn(st.board.id) ? `<button class="primary" id="brun" style="width:100%;margin-bottom:6px" ${st.fight?.running() ? 'disabled title="A fight is already running"' : ''}>⚔️ Run this encounter</button><p class="note" style="margin:0 0 6px">Starts the fight with the foes already standing here, hidden until you show them. Players see the board once you put it on the table, and the party arrives in its starting place.</p>` : ''}
       ${st.board.id === onTable ? '<button class="small" id="offt" style="width:100%">Take off the table</button>' : '<button class="small primary" id="ont" style="width:100%">🎲 Put on the table</button>'}
@@ -1445,6 +1447,11 @@ const seaTable = my => ({
 // board when it is put on the table, which also brings the party to its starting place.
 async function loadFights() { const my = st, list = await storyFights(); if (st !== my) return; my.fights = list; drawTitle(); livePanel('boards'); }
 const fightOn = id => st.fights?.find(x => x.e.board?.id === id && st.boards.some(b => b.id === id)) || null;
+// Boards made for fights, in the order the fights come in the adventure. Other boards keep their places.
+function inOrder(boards) {
+  const fights = boards.filter(b => fightOn(b.id)).sort((a, b) => fightOn(a.id).n - fightOn(b.id).n);
+  return boards.map(b => fightOn(b.id) ? fights.shift() : b);
+}
 async function runFight(x) {
   const my = st;
   for (let i = 0; !my.fight && i < 50; i++) await new Promise(r => setTimeout(r, 100)); // the turn order is still loading
@@ -1481,6 +1488,11 @@ const guideTable = {
   putBoard,
   putParty: b => addParty(b.start ? turnSpot(b.start, st.board.rotation) : null),
   openScene: () => openTab('scene'),
+  // An encounter's own board: 'gone', 'shut', 'open' (only the DM sees it) or 'live' (on the table).
+  state: id => !st.boards.some(b => b.id === id) ? 'gone' : id === st.state.board_id ? 'live' : id === st.board?.id ? 'open' : 'shut',
+  openBoard,
+  async show(id) { if (!st.fights) await loadFights(); await goToBoard(id); },
+  async run(id) { if (!st.fights) await loadFights(); const x = fightOn(id); if (x) await runFight(x); return !!x; },
   async showHandout(id) { await q(sb.rpc('vtt_spotlight', { p_campaign: S.camp.id, p_handout: id })); toast('Showing it to the table.'); showHandout(id); await reload(['state']); livePanel('handouts'); },
 };
 

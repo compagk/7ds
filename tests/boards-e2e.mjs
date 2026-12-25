@@ -27,7 +27,7 @@ const map = `${cid}/gm/map-${run}.jpg`;
 ok(await gm.sb.storage.from('files').upload(map, new Blob([fs.readFileSync(new URL('../assets/art/map.jpg', import.meta.url))], { type: 'image/jpeg' }), { contentType: 'image/jpeg' }));
 const board = async (name, sort) => ok(await gm.sb.from('vtt_boards').insert({ campaign_id: cid, name, map_path: map, grid: 20, fog: false, reveals: [], sort }).select('id').single()).id;
 // The fight's board comes first in the list, so finding a map by its picture has to pass over it.
-const arena = await board('Encounters - Thugs on the pier', 0), second = await board('Encounters - The lookout', 1), town = await board('Cities - Testport', 2);
+const arena = await board('Encounters - Thugs on the pier', 1), second = await board('Encounters - The lookout', 0), town = await board('Cities - Testport', 2);
 const token = (board_id, label, x, y, more = {}) => ({ board_id, campaign_id: cid, label, kind: 'monster', color: '#a03030', x, y, size: 1, hidden: true, ...more });
 ok(await gm.sb.from('vtt_tokens').insert([1, 2, 3].map(i => token(arena, `Thug ${i}`, 0.2 + i / 20, 0.33))));
 ok(await gm.sb.from('vtt_tokens').insert([token(arena, 'Thug captain', 0.6, 0.33), token(arena, 'Bystander', 0.7, 0.4, { kind: 'npc' }), token(second, 'Masked figure 1', 0.31, 0.41, { size: 2 }), token(second, 'Masked figure 2', 0.51, 0.41, { size: 2 })]));
@@ -35,7 +35,7 @@ const node = async (parent_id, sort, kind, title, content = {}) => ok(await gm.s
 const pier = { name: 'The pier', path: map, crop: null, grid: 20, fog: false, start: [0.5, 0.6] };
 const root = await node(null, 0, 'adventure', 'Test voyage'), act1 = await node(root, 0, 'chapter', 'Act one');
 await node(act1, 0, 'scene', 'The pier', { page: 1, source: 'test',
-  run: { steps: [{ title: 'Walk the town', do: 'Look around.', board: pier }], off: [], next: [] },
+  run: { steps: [{ title: 'Walk the town', do: 'Look around.', board: pier }, { title: 'They step out', do: 'Blades.', fight: 'Thugs on the pier' }], off: [], next: [] },
   encounters: [
     { name: 'Thugs on the pier', text: '', board: { ...pier, id: arena }, foes: [{ name: 'Thug', count: 3, ac: 12, hp: 20, cr: 1, init: 1, text: 'Club +4', at: [[0.2, 0.2]], size: { 3: { count: 2 } } }] },
     { name: 'The lookout', text: '', board: { ...pier, id: second }, foes: [{ name: 'Spy', public_name: 'Masked figure', count: 2, ac: 12, hp: 20, cr: 1, init: 1, text: 'Knife +4', at: [[0.2, 0.2]], size: { 3: { count: 1 } } }] },
@@ -65,6 +65,16 @@ await step('the boards list marks a fight’s board, and opening it shows only t
   await G.waitForSelector(`[data-b="${arena}"]`, { state: 'attached' }); await G.waitForFunction(id => document.querySelector(`[data-b="${id}"]`).textContent.includes('⚔️'), arena);
   await G.evaluate(id => document.querySelector(`[data-b="${id}"]`).click(), arena); await G.waitForSelector('#brun'); await G.waitForSelector('#vrun:visible');
   assert.equal(await live(), town); await G.screenshot({ path: `${SHOTS}/boards-panel.png` });
+  // In the order of the adventure, whatever order they were made in, with the scene and page.
+  assert.deepEqual(await G.locator('li [data-b]').evaluateAll(l => l.map(x => x.textContent.trim()).filter(t => t.includes('⚔️'))), ['⚔️ 1. Thugs on the pierThe pier, page 1', '⚔️ 2. The lookoutThe pier, page 1']);
+});
+await step('the guided run opens the scene’s encounter from any step, for the DM only', async () => {
+  await go(G, 'guided'); await G.waitForSelector('.gr-enc'); await G.screenshot({ path: `${SHOTS}/boards-guide-page.png` });
+  await G.locator('.gr-enc .row:has-text("The lookout") [data-openb]').click(); await G.waitForSelector('#vtitle:text-is("Encounters - The lookout")'); assert.equal(await live(), town);
+  await G.waitForSelector('.vguide .gr-enc .row:has-text("The lookout") [data-showb]'); // the guide is beside it, ready to put it on the table
+  await G.click('.vguide [data-next]'); await G.click('.vguide .gr-fight [data-openb]'); await G.waitForSelector('#vtitle:text-is("Encounters - Thugs on the pier")');
+  await G.waitForSelector('.vguide .gr-fight [data-showb]'); assert.equal(await live(), town); assert.equal(await P.textContent('#vtitle'), 'Testport'); await G.screenshot({ path: `${SHOTS}/boards-guide-table.png` });
+  await G.click('[data-tab=boards]'); await G.waitForSelector('#brun');
 });
 await step('running it opens the board for the DM only', async () => {
   await G.click('#brun'); await G.waitForSelector('#lff'); await G.waitForTimeout(500); assert.equal(await live(), town);
