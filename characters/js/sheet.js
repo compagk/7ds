@@ -2,7 +2,7 @@
 import { $, $$, esc, md, facts, plus, roll, mode, setMode, toast, act, confirmBox, EMBED, CAMP, store } from './all.js';
 import { byName, byId } from './engine.js';
 import { gearCard, wireGear } from './gear.js';
-import { brewRest } from '../../campaigns/js/rules.js';
+import { restPatch } from './rest.js';
 
 const TABS = [['play', 'Play'], ['learn', 'Features'], ['tech', 'Spells'], ['gear', 'Gear'], ['notes', 'Notes']];
 const die = (label, r, extra = '') => r ? `data-roll="${esc(r)}" data-label="${esc(label)}" ${extra}` : 'disabled';
@@ -47,13 +47,7 @@ const val = s => s.text ?? (s.plus || s.roll ? plus(s.value) : s.value) + (s.uni
 
 async function rest(C, r) {
   if (r.note) toast(esc(r.note), { ms: 6000 });
-  C.set(ch => {
-    for (const t of C.D.tracks) if ((r.reset || []).includes(t.reset)) delete ch.tracks[t.id];
-    for (const c of C.D.casts) if ((r.reset || []).includes(c.reset || 'long')) for (const s of c.slots) delete ch.tracks[s.id];
-    if (r.hp) { ch.hp = null; ch.temp = 0; delete ch.death; } if (r.hpGain) { const h = Math.min(C.D.hpMax, C.D.hp + Math.max(0, C.D.get('level') * Math.max(1, C.D.get('CON')))); ch.hp = h >= C.D.hpMax ? null : h; }
-    if (r.hd) { const t = C.D.tracks.find(x => x.id === 'hd'); if (t) { const left = r.hd === 'all' ? 0 : Math.max(0, t.used - Math.max(1, Math.floor(t.max / 2))); if (left) ch.tracks.hd = left; else delete ch.tracks.hd; } if (ch.exhaustion) ch.exhaustion--; }
-    if (r.reset?.includes('long') && ch.homebrew?.length) ch.hbState = brewRest(ch);
-  }); toast(`${esc(r.label)} taken.`);
+  const p = restPatch(C.R, C.ch, r); C.set(ch => { Object.assign(ch, p); }); toast(`${esc(r.label)} taken.`);
 }
 
 function play(C) {

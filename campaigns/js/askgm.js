@@ -68,7 +68,7 @@ const each = (list, f) => list.map(x => `- ${f(x)}`).join('\n');
 function sailor(p, d) {
   if (!d) return p.char_name || 'A player without a character yet';
   const ds = (d.disciplines || []).map(x => x.name).join(', '), cs = [...(d.conditions || []), d.exhaustion && `Exhaustion ${d.exhaustion}`].filter(Boolean).join(', ');
-  return `${d.name} (${[d.people, 'level ' + d.level, d.crewRole].filter(Boolean).join(', ')}): ${hp(d)}/${hpMax(d)} HP, AC ${ac(d)}, Resolve ${d.resolve ?? 0}/${rCap(d)}${ds ? `, disciplines ${ds}` : ''}${d.godshard?.bound ? `, Godshard ${d.godshard.relic || d.godshard.domain || ''}` : ''}${cs ? `, ${cs}` : ''}`;
+  return `${d.name} (${[d.people, 'level ' + d.level, d.crewRole].filter(Boolean).join(', ')}): ${hp(d)}/${hpMax(d)} HP, AC ${ac(d) ?? 'none'}${d.system ? '' : `, Resolve ${d.resolve ?? 0}/${rCap(d)}`}${ds ? `, disciplines ${ds}` : ''}${d.godshard?.bound ? `, Godshard ${d.godshard.relic || d.godshard.domain || ''}` : ''}${cs ? `, ${cs}` : ''}`;
 }
 function sceneText(n, max) {
   const c = n?.content || {}, names = (l, f) => (l || []).map(f).filter(Boolean).join('; ');

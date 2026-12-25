@@ -34,7 +34,7 @@ await step('landing renders', async () => { await gm.goto(BASE + '/campaigns/');
 await step('DM signs up and sees dashboard', async () => { await signUp(gm, 'Captain'); await gm.waitForSelector('text=Create a campaign'); await shot(gm, '02-dashboard-empty'); });
 let cid;
 await step('DM creates campaign', async () => {
-  await gm.click('#newc'); await gm.fill('#cf input[name=name]', 'The Dawning Sea'); await gm.fill('#cf textarea[name=description]', 'A voyage beyond the Great Divide.');
+  await gm.click('#newc'); await gm.fill('#cf input[name=name]', 'The Dawning Sea'); await gm.selectOption('#cf [name=game]', '7ds'); await gm.fill('#cf textarea[name=description]', 'A voyage beyond the Great Divide.');
   await gm.click('#cf button.primary'); await gm.waitForURL(/#\/c\/[^/]+\/home/); cid = gm.url().split('/c/')[1].split('/')[0];
   await gm.waitForSelector('.banner h1'); await shot(gm, '03-gm-overview');
 });

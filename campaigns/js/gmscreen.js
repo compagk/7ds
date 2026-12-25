@@ -374,11 +374,14 @@ const KINDS = {
   note: { icon: '📝', title: 'Note', max: 9, draw: noteCard },
 };
 
+// "Fortitude +5 · Reflex +3" for a character of another game
+const otherLine = l => (l || []).map(x => `${esc(x[0])} <b>${esc(typeof x[1] === 'number' && x[2] ? sg(x[1]) : x[1])}</b>`).join(' · ');
 async function partyCard(el, ctx) {
   const draw = async () => {
     const players = activePlayers(), sheets = await loadSheets(players); if (!ctx.alive()) return;
     el.innerHTML = players.map(p => {
       const d = sheets.get(p.user_id); if (!d) return `<div class="gs-pc"><b>${esc(p.display_name)}</b> <span class="note">no character yet</span></div>`;
+      if (d.system) return `<div class="gs-pc"><div class="row"><b class="gs-n">${esc(d.name)}</b><span class="note">${esc(p.display_name)} · ${esc(d.people)}${d.sum?.level ? ' ' + esc(d.sum.level) : ''}</span><span class="spacer"></span><span><b>${hp(d)}</b>/${hpMax(d)}${d.temp ? ` <span class="note">+${esc(d.temp)}</span>` : ''}</span></div>${bar(hp(d), hpMax(d))}<div class="note">${otherLine(d.sum?.stats)}</div>${d.sum?.saves?.length ? `<div class="note">Saves: ${otherLine(d.sum.saves)}</div>` : ''}${conds([...(d.conditions || []), ...(d.exhaustion ? ['Exhaustion ' + d.exhaustion] : [])])}</div>`;
       const sk = n => 10 + skillBonus(d, SKILLS.find(s => s[0] === n));
       return `<div class="gs-pc"><div class="row"><b class="gs-n">${esc(d.name)}</b><span class="note">${esc(p.display_name)}</span><span class="spacer"></span><span>AC <b>${ac(d)}</b></span><span><b>${hp(d)}</b>/${hpMax(d)}${d.temp ? ` <span class="note">+${esc(d.temp)}</span>` : ''}</span></div>${bar(hp(d), hpMax(d))}
         <div class="note">Passive: Perception <b>${passive(d)}</b> · Insight <b>${sk('Insight')}</b> · Investigation <b>${sk('Investigation')}</b></div>
@@ -398,6 +401,14 @@ async function charCard(el, ctx) {
     const p = S.party.find(x => x.user_id === u), d = p && (await loadSheets([p])).get(u); if (!ctx.alive()) return;
     if (!d) { el.innerHTML = '<p class="muted">This player has no character in the campaign right now.</p>'; return; }
     ctx.title(d.name); const g = d.godshard;
+    if (d.system) {
+      const s = d.sum || {};
+      el.innerHTML = `<p class="note">${esc(p.display_name)} · ${esc(d.people)}${s.level ? ' level ' + esc(s.level) : ''} · ${esc(s.g || '')}</p><div class="row"><span>${esc(s.hpLabel || 'HP')} <b>${hp(d)}</b>/${hpMax(d)}</span></div>${bar(hp(d), hpMax(d))}${conds(d.conditions)}
+        <p>${otherLine(s.stats)}</p>${s.abilities?.length ? `<div class="gs-abil">${s.abilities.map(a => `<span><small>${esc(a[0])}</small><b>${sg(a[3])}</b></span>`).join('')}</div>` : ''}${s.saves?.length ? `<p><b>Saves:</b> ${otherLine(s.saves)}</p>` : ''}
+        ${s.skills?.length ? `<p><b>Skills:</b> ${s.skills.map(x => `<span class="${x[3] ? 'gs-prof' : ''}">${esc(x[0])} ${sg(x[1])}</span>`).join(', ')}</p>` : ''}${s.attacks?.length ? `<p><b>Attacks:</b> ${s.attacks.map(a => `${esc(a[0])}${a[2] ? ' ' + sg(a[1]) : ''}, ${esc(a[3])} ${esc(a[4])}`).join('; ')}</p>` : ''}
+        ${s.casts?.length ? `<p><b>Spells:</b> ${s.casts.map(c => `${esc(c[0])}: DC ${esc(c[1])}`).join('; ')}</p>` : ''}${(d.gear || []).length ? `<p><b>Gear:</b> ${esc(d.gear.map(x => x.item + (+x.qty > 1 ? ' ×' + x.qty : '')).join(', '))}</p>` : ''}`;
+      return ctx.fit();
+    }
     el.innerHTML = `<p class="note">${esc(p.display_name)} · ${esc(d.people)} level ${esc(d.level)} · proficiency ${sg(PB(d.level))}</p>
       <div class="row"><span>AC <b>${ac(d)}</b></span><span>HP <b>${hp(d)}</b>/${hpMax(d)}</span><span>Resolve <b>${d.resolve ?? 0}/${rCap(d)}</b></span>${g?.bound ? `<span>Reserve <b>${d.reserve ?? 0}/${dCap(d)}</b></span>` : ''}</div>${bar(hp(d), hpMax(d))}${conds(d.conditions)}
       <div class="gs-abil">${ABIL.map(a => `<span><small>${a}</small><b>${sg(M(d, a))}</b><small>save ${sg(saveBonus(d, a))}</small></span>`).join('')}</div>

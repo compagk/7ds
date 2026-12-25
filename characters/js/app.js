@@ -15,7 +15,8 @@ async function show() {
   if (!page && P.get('new') && P.get('game') && !hash) { page = 'new'; a = P.get('game'); }
   try {
     if (C && (C.ch.id !== a || !['build', 'sheet'].includes(page))) { await C.close(); C = null; }
-    if (page === 'new') { const R = await rulesFor(a), c = await open(null, { fresh: newCharacter(R) }); await c.close(); location.replace('#/build/' + c.ch.id); return; }
+    if (page === 'new') { const R = await rulesFor(a), fresh = newCharacter(R); const lv = +P.get('level'); if (lv) fresh.level = R.level ? Math.max(R.level.min || 1, Math.min(R.level.max || 20, lv)) : lv; // (a game without levels still passes the campaign's level check)
+      const c = await open(null, { fresh }); await c.close(); location.replace('#/build/' + c.ch.id); return; }
     if (page === 'build' || page === 'sheet') {
       if (!C) { m.innerHTML = '<div class="loading">Opening the character…</div>'; const c = await open(a); if (me !== turn) return c.close(); C = c; }
       document.title = `${C.ch.name || 'Character'} · Plot & Party`;

@@ -7,7 +7,9 @@ import { FORMAT } from './rulesfile.js';
 const GUEST = 'pp-chars', LOCAL_RULES = 'pp-rules', UNSAVED = 'pp-unsaved';
 const read = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } };
 const put = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch { return false; } };
-const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+// (the database hands back the same thing with its keys in another order)
+const plain = x => Array.isArray(x) ? x.map(plain) : x && typeof x === 'object' ? Object.fromEntries(Object.keys(x).sort().map(k => [k, plain(x[k])])) : x;
+export const same = (a, b) => a === b || JSON.stringify(plain(a)) === JSON.stringify(plain(b));
 export const guest = () => !S.user;
 
 /* What this device changed since it last heard from the server, over everything the server has (such as hit points
@@ -24,17 +26,19 @@ export async function start() {
 }
 
 /* ---------- characters ---------- */
-const bases = new Map();
+// What the server had when this page last heard from it, and which version of the character that was.
+const bases = new Map(), seen = new Map();
+const heard = (id, r) => { bases.set(id, structuredClone(r.data)); seen.set(id, r.version); };
 export async function list() {
   if (guest()) return Object.values(read(GUEST, {})).map(row).sort((a, b) => (b.at || '').localeCompare(a.at || ''));
-  const rows = await q(sb.from('characters').select('id,name,updated_at,system:data->>system,people:data->>people,level:data->>level,portrait:data->>portrait,lost:data->sum->>g').order('updated_at', { ascending: false }));
+  const rows = await q(sb.from('characters').select('id,name,updated_at,system:data->>system,people:data->>people,level:data->>level,portrait:data->>portrait,lost:data->sum->>g').eq('owner', S.user.id).order('updated_at', { ascending: false }));
   return rows.map(r => ({ id: r.id, name: r.name, system: r.system || '7ds', people: r.people, level: +r.level || null, portrait: r.portrait, game: r.lost, at: r.updated_at }));
 }
 const row = c => ({ id: c.id, name: c.name, system: c.system, people: c.people, level: c.level, portrait: c.portrait, game: c.sum?.g, at: c.at });
 export async function load(id) {
   if (guest()) return read(GUEST, {})[id] || null;
-  const r = await q(sb.from('characters').select('data').eq('owner', S.user.id).eq('id', id).maybeSingle()), kept = read(UNSAVED, {})[S.user.id + id];
-  if (r) bases.set(id, r.data);
+  const r = await q(sb.from('characters').select('data,version').eq('owner', S.user.id).eq('id', id).maybeSingle()), kept = read(UNSAVED, {})[S.user.id + id];
+  if (r) heard(id, r);
   if (kept) return r ? merge3(kept.base, kept.data, r.data) : kept.data;
   return r?.data || null;
 }
@@ -45,10 +49,15 @@ export async function save(ch) {
   const key = S.user.id + ch.id, wait = read(UNSAVED, {}), base = bases.get(ch.id) || wait[key]?.base || null;
   const rest = u => { const w = read(UNSAVED, {}); if (u) w[key] = u; else delete w[key]; put(UNSAVED, w); };
   try {
-    const now = await q(sb.from('characters').select('data').eq('owner', S.user.id).eq('id', ch.id).maybeSingle());
-    const out = now ? merge3(base, data, now.data) : data;
-    await q(sb.from('characters').upsert({ owner: S.user.id, id: ch.id, name: out.name || '', data: out, updated_at: new Date().toISOString() }, { onConflict: 'owner,id' }));
-    bases.set(ch.id, out); if (wait[key]) rest(null); return out;
+    let out, done = null;
+    for (let i = 0; !done; i++) {
+      if (i > 6) throw new Error('Someone else keeps changing this character. Try again in a moment.');
+      const mine = () => sb.from('characters'), now = await q(mine().select('data,version').eq('owner', S.user.id).eq('id', ch.id).maybeSingle());
+      out = now ? merge3(base, data, now.data) : data; const v = { name: out.name || '', data: out, updated_at: new Date().toISOString() };
+      // Only over the version just read: a change by the GM in between is read again, never lost.
+      done = await q(now ? mine().update(v).eq('owner', S.user.id).eq('id', ch.id).eq('version', now.version).select('version').maybeSingle() : mine().insert({ owner: S.user.id, id: ch.id, ...v }).select('version').maybeSingle());
+    }
+    heard(ch.id, { data: out, version: done.version }); if (wait[key]) rest(null); return out;
   } catch (e) { rest({ base, data }); throw e; }
 }
 async function retry() { for (const [k, u] of Object.entries(read(UNSAVED, {}))) if (k.startsWith(S.user.id)) { const now = await q(sb.from('characters').select('data').eq('owner', S.user.id).eq('id', u.data.id).maybeSingle()); if (now) bases.set(u.data.id, u.base || now.data); await save(u.data); } }
@@ -60,7 +69,8 @@ export async function remove(id) {
 export function watch(id, fn) {
   if (guest()) return () => {};
   const c = sb.channel('char-' + id).on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'characters', filter: 'owner=eq.' + S.user.id }, p => {
-    if (p.new?.id !== id || !p.new.data || same(p.new.data, bases.get(id))) return; const base = bases.get(id); bases.set(id, p.new.data); fn(mine => merge3(base, mine, p.new.data));
+    // News can be late: anything not newer than what this page saved or read last is old.
+    if (p.new?.id !== id || !p.new.data || p.new.version <= (seen.get(id) || 0)) return; const base = bases.get(id); heard(id, p.new); if (same(base, p.new.data)) return; fn(mine => merge3(base, mine, p.new.data));
   }).subscribe();
   return () => sb.removeChannel(c);
 }

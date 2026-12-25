@@ -42,6 +42,7 @@ def words(h, short=0):
     h = re.sub(r'<span class="action-glyph">\s*(.*?)\s*</span>', lambda m: {'1': '(1 action)', '2': '(2 actions)', '3': '(3 actions)', 'r': '(reaction)', 'R': '(reaction)', 'f': '(free action)', 'F': '(free action)', 'A': '(1 action)', 'D': '(2 actions)', 'T': '(3 actions)'}.get(m[1], ''), h)
     t = re.sub(r'@Localize\[[^\]]*\]|@\w+\[[^\]]*\](\{[^}]*\})?', '', text(h))
     t = '\n'.join(' '.join(s for s in re.split(r'(?<=[.!?])\s+', line) if not BAD.search(s)) for line in t.split('\n'))
+    t = re.sub(r' ?\([^()]*(?:\([^()]*@actor[^()]*\)|@actor)[^()]*\)', '', t) # a sum left over beside its own words
     t = re.sub(r'\n{3,}', '\n\n', t).strip()
     return t
 

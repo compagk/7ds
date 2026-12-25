@@ -77,7 +77,7 @@ await step('the DM (an administrator) installs the adventures and the handout im
   }
 });
 await step('the DM creates a campaign and two players join', async () => {
-  await gm.goto(BASE + '/campaigns/#/'); await gm.click('#newc'); await gm.fill('#cf input[name=name]', 'Table voyage'); await gm.click('#cf button.primary');
+  await gm.goto(BASE + '/campaigns/#/'); await gm.click('#newc'); await gm.fill('#cf input[name=name]', 'Table voyage'); await gm.selectOption('#cf [name=game]', '7ds'); await gm.click('#cf button.primary');
   await gm.waitForURL(/#\/c\/[^/]+\/home/); cid = gm.url().split('/c/')[1].split('/')[0];
 });
 const players = [];

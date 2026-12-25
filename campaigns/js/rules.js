@@ -24,27 +24,36 @@ export function brewRest(c) {
   return st;
 }
 
+// Characters of other games (c.system) carry their worked-out numbers in c.sum, written by the builder in
+// characters/ with every save. Everything below answers from there for them.
+const SAVE_OF = { CON: 'Fortitude', DEX: 'Reflex', WIS: 'Will' };
+const named = (list, n) => (list || []).find(x => x[0] === n)?.[1] || 0;
+export const attacksOf = c => c?.system ? (c.sum?.attacks || []).map(([name, hit, roll, dmg, type]) => ({ name, hit, roll, dmg, type }))
+  : [...(c?.weapons || []), ...brewWeapons(c)].map(w => { const a = weaponAttack(c, w); return { name: w.name, hit: a.hit, roll: '1d20' + (a.hit ? sgn(a.hit) : ''), dmg: a.dmg, type: a.type }; });
+
 const mod = s => Math.floor(((+s || 0) - 10) / 2);
 export const PB = l => l < 5 ? 2 : l < 9 ? 3 : l < 13 ? 4 : l < 17 ? 5 : 6;
-export const M = (c, a) => mod(c?.abilities?.[a]);
+export const M = (c, a) => c?.system ? (c.sum?.abilities || []).find(x => x[0] === a)?.[3] || 0 : mod(c?.abilities?.[a]);
 export function hpMax(c) {
+  if (c.system) return c.sum?.hpMax || 1;
   const con = M(c, 'CON'); let h = 10 + con + ((+c.level || 1) - 1) * Math.max(1, 6 + con); h = Math.max(1, h);
   if ((+c.exhaustion || 0) >= 4) h = Math.floor(h / 2); return h;
 }
 export function ac(c) {
+  if (c.system) return c.sum?.ac ?? null;
   const a = ARMOR[c.armor] || ARMOR.none; const d = M(c, 'DEX'); let base = a[1] + Math.min(d, a[2]);
   if (c.armor === 'none' && c.people === 'Drakekin' && c.giftChoice === 'Protective Scales') base = 12 + d;
   return base + (c.shield ? 2 : 0) + (+c.acBonus || 0) + brewSum(c, 'ac');
 }
 export const hp = c => c.hp == null ? hpMax(c) : +c.hp;
-export const saveBonus = (c, a) => M(c, a) + ((c.saves || []).includes(a) ? PB(c.level) : 0) + brewSum(c, 'save');
-export const skillBonus = (c, s) => { const [n, a] = s; return M(c, a) + (c.skills?.[n] ? PB(c.level) * c.skills[n] : 0); };
+export const saveBonus = (c, a) => c?.system ? named(c.sum?.saves, ABNAME[a]) || named(c.sum?.saves, SAVE_OF[a]) : M(c, a) + ((c.saves || []).includes(a) ? PB(c.level) : 0) + brewSum(c, 'save');
+export const skillBonus = (c, s) => { const [n, a] = s; if (c?.system) return named(c.sum?.skills, n); return M(c, a) + (c.skills?.[n] ? PB(c.level) * c.skills[n] : 0); };
 export const uRank = c => Math.max(0, ...(c.disciplines || []).map(d => +d.rank || 0));
 export const rCap = c => POOLCAP[uRank(c)];
 export const dCap = c => c.godshard?.bound ? POOLCAP[+c.godshard.rank || 1] : 0;
-export const passive = c => 10 + skillBonus(c, SKILLS[12]);
+export const passive = c => c?.system ? c.sum?.passive ?? null : 10 + skillBonus(c, SKILLS[12]);
 export const wealth = co => (((+co?.star || 0) * 1000 + (+co?.crown || 0) * 100 + (+co?.sail || 0) * 10 + (+co?.shell || 0)) / 100);
-export const initBonus = c => M(c, 'DEX');
+export const initBonus = c => c?.system ? +c.sum?.init || 0 : M(c, 'DEX');
 export function weaponAttack(c, w) {
   const ab = w.ability === 'DEX' ? 'DEX' : w.ability === 'STR' ? 'STR' : (M(c, 'DEX') > M(c, 'STR') ? 'DEX' : 'STR');
   const hit = PB(c.level) + M(c, ab) + (+w.bonus || 0); const dm = Math.max(0, M(c, ab)) + (+w.bonus || 0);

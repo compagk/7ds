@@ -12,7 +12,7 @@ export async function open(id, { fresh } = {}) {
   C.stamp = () => { C.ch.people = C.D.people; C.ch.sum = summary(R, C.ch, C.D); if (R.level) C.ch.level = C.D.level; };
   const flush = async () => {
     clearTimeout(timer); timer = null; if (busy) { await busy; return dirty ? flush() : undefined; } if (!dirty) return; dirty = false; C.stamp(); const sent = JSON.parse(JSON.stringify(C.ch));
-    busy = (async () => { try { const out = await store.save(sent); C.state = 'saved'; if (JSON.stringify(out) !== JSON.stringify(sent)) { C.ch = store.merge3(sent, C.ch, out); C.work(); C.draw(); } } catch (e) { console.warn(e); C.state = 'error'; toast(`Not saved yet: ${esc(e.message)}`, { err: true }); } finally { busy = null; C.status(); } })();
+    busy = (async () => { try { const out = await store.save(sent); C.state = 'saved'; if (!store.same(out, sent)) { C.ch = store.merge3(sent, C.ch, out); C.work(); C.draw(); } } catch (e) { console.warn(e); C.state = 'error'; toast(`Not saved yet: ${esc(e.message)}`, { err: true }); } finally { busy = null; C.status(); } })();
     await busy; if (dirty) return flush();
   };
   C.flush = flush;

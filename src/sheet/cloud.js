@@ -28,7 +28,7 @@ async function authChanged(ev,ses){const u=ses?.user||null;
  if(u)cloudLive();cbtn();}
 function saveSynced(){try{localStorage.setItem(KEY+'-synced',JSON.stringify(cloud.synced));}catch(e){}}
 async function cpull(first){if(!cloud.user)return;setState('saving');
- const {data,error}=await cloud.sb.from('characters').select('id,data,updated_at');
+ const {data,error}=await cloud.sb.from('characters').select('id,data,updated_at').is('data->>system',null);
  if(error){setState(navigator.onLine?'error':'offline');return;}
  const remote=new Map(data.map(r=>[r.id,r.data]));const out=[];const toPush=[];
  for(const [id,rd] of remote){const loc=db.chars.find(c=>c.id===id);const rh=hsh(cjson(rd));

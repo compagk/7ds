@@ -23,6 +23,6 @@ export const campGame = c => c?.settings?.game || '7ds';
 export const isSeas = c => campGame(c) === '7ds';
 export const charGame = c => c?.system || '7ds';
 export const sheetUrl = (system, id, opts = {}) => {
-  const p = new URLSearchParams(); if (opts.embed) p.set('embed', '1'); if (opts.campaign) p.set('campaign', opts.campaign); if (id) p.set('char', id); if (opts.fresh) { p.set('new', '1'); if (system && system !== '7ds') p.set('game', system); }
+  const p = new URLSearchParams(); if (opts.embed) p.set('embed', '1'); if (opts.campaign) p.set('campaign', opts.campaign); if (id) p.set('char', id); if (opts.fresh) { p.set('new', '1'); if (system && system !== '7ds') { p.set('game', system); if (opts.level) p.set('level', opts.level); } }
   return (system === '7ds' || !system ? '../builder/' : '../characters/') + (p.size ? '?' + p : '') + (opts.tab ? '#' + opts.tab : '');
 };

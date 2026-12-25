@@ -5,6 +5,7 @@ import { alertsOn, setAlerts, pushOff, alertsHelp } from './dock.js';
 import { reportDialog, waiting } from './bugs.js';
 import { watchAsk } from './askgm.js';
 import { lookPicker, tileColors } from './lookpick.js';
+import { gamePick, wireGamePick } from './gamepick.js';
 
 const PENDING = '7ds-pending-invite';
 const back = () => location.origin + location.pathname;
@@ -238,25 +239,26 @@ function createDialog() {
   const d = dialog(`<form id="cf"><h2>Create a campaign</h2>
    <label class="fld"><span>Campaign name</span><input name="name" maxlength="120" required placeholder="The Long Winter"></label>
    <label class="fld"><span>Description for your players</span><textarea name="description" maxlength="4000" placeholder="What kind of story is this?"></textarea></label>
+   ${gamePick('dnd5e-2024')}
    <div class="grid2"><label class="fld"><span>Starting level</span><input name="starting_level" type="number" min="1" max="20" value="3"></label>
    <label class="fld"><span>Highest level allowed</span><input name="max_level" type="number" min="1" max="20" value="20"></label></div>
    <label class="check"><input type="checkbox" name="require_approval"> Approve players before they join</label>
    <label class="check"><input type="checkbox" name="allow_import" checked> Players may bring an existing character</label>
-   <label class="check"><input type="checkbox" name="godshards" checked> Use Godshards</label>
+   <label class="check" data-seas><input type="checkbox" name="godshards" checked> Use Godshards</label>
    <fieldset class="lk-set"><legend>Colors</legend><div id="clook"></div></fieldset>
-   <p class="note">You can change all of this later, and load The Dawning Sea adventure from the Adventure Guide.</p>
+   <p class="note">You can change all of this later, and add an adventure from the Adventure guide.</p>
    <p class="err" id="cerr"></p>
    <div class="row end"><button type="button" onclick="this.closest('dialog').close()">Cancel</button><button class="primary">Create campaign</button></div></form>`);
-  const look = lookPicker($('#clook', d), { fresh: true });
+  const look = lookPicker($('#clook', d), { fresh: true }); wireGamePick($('#cf', d), 'dnd5e-2024');
   $('#cf', d).onsubmit = async e => {
     e.preventDefault();
     const f = e.target, v = Object.fromEntries(new FormData(f));
     try {
       if (!v.name.trim()) throw new Error('Give the campaign a name.');
       const settings = { starting_level: Math.max(1, Math.min(20, +v.starting_level || 3)), max_level: Math.max(1, Math.min(20, +v.max_level || 20)),
-        require_approval: !!v.require_approval, allow_import: !!v.allow_import, godshards: !!v.godshards, theme: look() };
+        require_approval: !!v.require_approval, allow_import: !!v.allow_import, godshards: !!v.godshards, theme: look(), ...(v.game === '7ds' ? {} : { game: v.game }) };
       const id = await q(sb.rpc('create_campaign', { p_name: v.name.trim(), p_description: v.description || '', p_settings: settings }));
-      closeDialog(); toast('Campaign created. Invite your players from <b>Crew & invites</b>.');
+      closeDialog(); toast('Campaign created. Invite your players from <b>Crew & invitations</b>.');
       location.hash = '#/c/' + id + '/home';
     } catch (x) { $('#cerr').textContent = x.message; }
   };
