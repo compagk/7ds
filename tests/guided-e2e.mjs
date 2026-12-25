@@ -134,16 +134,16 @@ const fresh = async (page = 'guided') => { const p = await G.context().newPage()
 await step('End session keeps the page; opened anew, the guide goes back to it', async () => {
   await G.click('[data-prev]'); await at(G, 'Win the crowd'); await G.click('[data-end]'); await G.waitForSelector('.gr-kept'); await G.screenshot({ path: `${SHOTS}/guided-ended.png` });
   await G.click('[data-next]'); await at(G, 'Thugs step out'); await G.waitForTimeout(500);
-  await G.reload(); await at(G, 'Thugs step out'); // a reload is the same sitting,
-  let H = await fresh(); await at(H, 'Thugs step out'); await shut(H); // and so is a second window
-  await go(G, 'home'); await G.waitForTimeout(300); await go(G, 'guided'); await at(G, 'Thugs step out');
+  let H = await fresh(); await at(H, 'Thugs step out'); await shut(H); // a second window is the same sitting,
+  await go(G, 'home'); await G.waitForTimeout(300); await go(G, 'guided'); await at(G, 'Thugs step out'); // and so is another page
+  H = await fresh(); await at(H, 'Thugs step out'); await G.reload(); await at(G, 'Win the crowd'); await shut(H); // a reload is not, whatever else is open
   await G.goto('about:blank'); H = await fresh(); await at(H, 'Win the crowd'); assert.match(await H.textContent('.gr-bar'), /gone on to The pier, step 3/); await H.screenshot({ path: `${SHOTS}/guided-reopened.png` });
-  await H.reload(); await at(H, 'Win the crowd'); await H.click('[data-goon]'); await at(H, 'Thugs step out'); await H.waitForTimeout(500); await H.reload(); await at(H, 'Thugs step out');
+  await H.reload(); await at(H, 'Win the crowd'); await H.click('[data-goon]'); await at(H, 'Thugs step out'); await H.waitForTimeout(500); await H.reload(); await at(H, 'Win the crowd');
   await shut(H); H = await fresh(); await at(H, 'Win the crowd'); await shut(H);
 });
 await step('left open since the last session, it goes back too', async () => {
   const H = await fresh(); await at(H, 'Win the crowd'); await H.click('[data-next]'); await at(H, 'Thugs step out'); await H.waitForTimeout(500);
-  await H.evaluate(() => { for (const k of Object.keys(sessionStorage)) if (k.startsWith('7ds-guide-')) sessionStorage.setItem(k, Date.now() - 7 * 3600e3); document.dispatchEvent(new Event('visibilitychange')); });
+  await H.evaluate(() => { const now = Date.now; Date.now = () => now() + 7 * 3600e3; document.dispatchEvent(new Event('visibilitychange')); });
   await at(H, 'Win the crowd'); await shut(H);
 });
 await step('with a session running, either End session keeps the page and opens the recap', async () => {
@@ -153,7 +153,12 @@ await step('with a session running, either End session keeps the page and opens 
   await H.click('.grun [data-next]'); await at(H, 'Win the crowd'); await H.click('.grun [data-next]'); await at(H, 'Thugs step out');
   await H.screenshot({ path: `${SHOTS}/guided-table-end.png` }); await H.click('[data-tab=party]'); await H.click('#vsession'); await H.waitForSelector('#esf'); await H.click('#esf button.primary'); await H.waitForSelector('#esf', { state: 'hidden' });
   assert.equal((await state()).saved.at.step, 2); assert.equal(ok(await gm.sb.from('campaign_sessions').select('status').eq('id', s.id).single()).status, 'ended'); await shut(H);
-  H = await fresh(); await at(H, 'Thugs step out'); await shut(H);
+  // A reload at the table goes back there too, and ending from the bar then does not lose the page they had got to.
+  ok(await gm.sb.from('campaign_sessions').update({ status: 'live' }).eq('id', s.id));
+  const guide = async () => { await H.waitForSelector('#vmap'); await H.waitForTimeout(1500); if (!await H.locator('.vguide').count()) await H.click('[data-tab=guide]'); };
+  H = await fresh('table'); await guide(); await at(H, 'Thugs step out'); await H.click('.grun [data-prev]'); await at(H, 'Win the crowd'); await H.waitForTimeout(500); await H.reload(); await guide(); await at(H, 'Thugs step out');
+  await H.click('#vsession'); await H.waitForSelector('#esf'); await H.click('#esf button.primary'); await H.waitForSelector('#esf', { state: 'hidden' });
+  assert.equal((await state()).at.step, 1); await H.click('[data-goon]'); await at(H, 'Win the crowd'); await shut(H);
 });
 await step('it fits a phone', async () => {
   const P = await open(gm, { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
