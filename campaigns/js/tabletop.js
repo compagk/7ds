@@ -309,7 +309,7 @@ async function connect() {
     .on('broadcast', { event: 'film' }, ({ payload }) => { if (st === my) filmIn(payload); })
     .on('broadcast', { event: 'ping' }, ({ payload }) => showPing(payload))
     .on('broadcast', { event: 'cursor' }, ({ payload }) => cursorIn(payload))
-    .on('broadcast', { event: 'drag' }, ({ payload }) => { const tk = st.tokens.find(x => x.id === payload.id); if (tk && st.drag?.id !== tk.id) { tk.x = payload.x; tk.y = payload.y; drawTokens(); } });
+    .on('broadcast', { event: 'drag' }, ({ payload }) => { const tk = st.tokens.find(x => x.id === payload.id); if (tk && st.drag?.id !== tk.id) { tk.x = payload.x; tk.y = payload.y; moveMarker(tk); st.t3?.move('token', tk); } });
   if (sea) st.rt.on('postgres_changes', { event: '*', schema: 'public', table: 'sea_boards', filter: `campaign_id=eq.${cid}` }, p => { if (st === my) my.sea?.rowIn(p); });
   st.rt.subscribe(status => { if (status === 'SUBSCRIBED') { clearTimeout(t); t = setTimeout(catchUp, 2000); } });
   on('handouts', () => { livePanel('handouts'); });
@@ -487,6 +487,11 @@ function drawTokens() {
   st.tokKey = key; st.fight.redraw(); fightLit(); // the turn order offers to show hidden foes, so it follows the tokens
 }
 // (drawTokens ends by refreshing the 3D pieces too)
+// One token on its way somewhere: only its own marker moves, instead of drawing them all again.
+function moveMarker(t) {
+  const b = st.sea?.state() ? null : $(`#vtokens [data-tok="${t.id}"]`, st.m); if (!b) { drawTokens(); return; }
+  const { w, h } = mapSize(), d = Math.max(18, t.size * cell()); b.style.left = t.x * w - d / 2 + 'px'; b.style.top = t.y * h - d / 2 + 'px';
+}
 const initials = n => String(n).split(/\s+/).map(x => x[0]).join('').slice(0, 3).toUpperCase();
 
 // ------------------------------------------------------------------ live pointers
@@ -594,7 +599,7 @@ function wireBoard() {
       e.preventDefault(); board.setPointerCapture(e.pointerId);
       st.drag = { id: t.id, sent: 0, moved: false, x0: t.x, y0: t.y, cx: e.clientX, cy: e.clientY };
       board.onpointermove = ev => { if (!st.drag.moved && ev.pointerType === 'touch' && Math.hypot(ev.clientX - st.drag.cx, ev.clientY - st.drag.cy) < 8) return;
-        const q2 = snap({ ...pos(ev), size: t.size }); t.x = q2.x; t.y = q2.y; st.drag.moved = true; drawTokens(); // (tokens hop from square to square)
+        const q2 = snap({ ...pos(ev), size: t.size }); t.x = q2.x; t.y = q2.y; st.drag.moved = true; moveMarker(t); // (tokens hop from square to square)
         if (Date.now() - st.drag.sent > 120) { st.drag.sent = Date.now(); st.rt?.send({ type: 'broadcast', event: 'drag', payload: { id: t.id, x: t.x, y: t.y } }); } };
       board.onpointerup = async () => { board.onpointermove = st.gm ? brushCursor : null; board.onpointerup = null; const moved = st.drag.moved; st.drag = null;
         if (!moved) { if (st.gm) tapToken(t); return; }
@@ -755,14 +760,15 @@ function ctx3d() {
     dragToken(t, x, y, onDeck) {
       st.drag = st.drag || { id: t.id, sent: 0, moved: true };
       if (onDeck) t.onDeck = true; else { delete t.onDeck; ({ x, y } = snap({ x, y, size: t.size })); }
-      t.x = x; t.y = y; drawTokens();
+      t.x = x; t.y = y; moveMarker(t);
       if (Date.now() - st.drag.sent > 120) { st.drag.sent = Date.now(); st.rt?.send({ type: 'broadcast', event: 'drag', payload: { id: t.id, x, y } }); }
     },
     dropToken(t) { st.drag = null; saveMove(t); },
     clickToken(t) { st.drag = null; if (st.gm && !st.preview) tapToken(t); },
-    selectProp(id) {
+    // how: 'held' = just taken hold of, 'dropped' = put down after a move (which opens no list), or a click.
+    selectProp(id, how = '') {
       st.selProp = id; st.t3?.update('pieces');
-      if (!st.gm) return;
+      if (!st.gm || how === 'held' || (how === 'dropped' && !isOpen('models') && !isOpen('sea'))) return;
       if (id && st.sea?.isShip(id)) { st.sea.select(id); if (isOpen('sea')) panel('sea'); else openTab('sea'); return; }
       if (id && !isOpen('models')) openTab('models'); else panel('models');
     },
