@@ -25,7 +25,7 @@ export async function open3d(wrap, ctx) {
   renderer.domElement.className = 'v3d-canvas';
   wrap.append(renderer.domElement);
   const ui = document.createElement('div'); ui.className = 'v3d-ui';
-  ui.innerHTML = '<button class="small" data-v3="left" title="Turn your own view (nobody else\'s)" aria-label="Turn my view left">↶</button><button class="small" data-v3="right" title="Turn your own view (nobody else\'s)" aria-label="Turn my view right">↷</button><button class="small" data-v3="reset" title="Back to the starting view">⟲ View</button><button class="small" data-v3="top" title="Look straight down">⬇ Top</button><span class="seg v3d-sea" hidden role="group" aria-label="Views of the sea"><button class="small" data-v3="ships" title="Both ships in the picture">⛵ Ships</button><button class="small" data-v3="deck" title="Close to your own deck">🧍 Deck</button><button class="small" data-v3="film" title="The view turns to the action by itself, unless you are moving it">🎬 Follow</button></span><span class="v3d-hint">Your view is your own: drag or Q E to turn · W A S D or right-drag to move · Z up, X down · scroll to zoom</span>';
+  ui.innerHTML = '<button class="small" data-v3="left" title="Turn your own view (nobody else\'s)" aria-label="Turn my view left">↶</button><button class="small" data-v3="right" title="Turn your own view (nobody else\'s)" aria-label="Turn my view right">↷</button><button class="small" data-v3="reset" title="Back to the starting view">⟲ View</button><button class="small" data-v3="top" title="Look straight down">⬇ Top</button><span class="seg v3d-sea" hidden role="group" aria-label="Views of the sea"><button class="small" data-v3="ships" title="Both ships in the picture">⛵ Ships</button><button class="small" data-v3="deck" title="Close to your own deck">🧍 Deck</button><button class="small" data-v3="film" title="The view turns to the action by itself, unless you are moving it">🎬 Follow</button></span><span class="v3d-hint">Your view is your own: drag or Q E to turn · W A S D or right-drag to move · Z up, X down · scroll to zoom · R turns the piece you point at</span>';
   wrap.append(ui);
 
   const scene = new T.Scene(); scene.background = new T.Color('#0b1620');
@@ -352,8 +352,9 @@ export async function open3d(wrap, ctx) {
         if (t.model_id) placeModel(t.model_id, across * 0.9, see).then(m => { if (m && tokObjs.get(t.id) === o) { o.add(m); const h = new T.Box3().setFromObject(m).getSize(new T.Vector3()).y; tag.position.y = h + across * 0.4; arrived(); } else if (!m && tokObjs.get(t.id) === o) { o.add(standee(t, across, see)); tag.position.y = across * 1.45; redraw(); } });
         else { o.add(standee(t, across, see)); tag.position.y = across * 1.45; }
       }
+      o.userData.turn = -(t.turn || 0) * Math.PI / 180; if (!sea) o.rotation.y = o.userData.turn; // (a ship's deck turns too: sea3d.js adds the two)
       if (sea) { const [x, z] = toWorld(t.x, t.y); o.position.x = x; o.position.z = z; } // (elsewhere it is put in place below, once the scenery is)
-      o.visible = inCrop(t); cast.push(sig, o.visible);
+      o.visible = inCrop(t); cast.push(sig, o.visible, t.turn);
     }
     for (const [id, o] of tokObjs) if (!seen.has(id)) { tokensG.remove(o); tokObjs.delete(id); freePiece(o); }
     applyLit();
@@ -487,6 +488,12 @@ export async function open3d(wrap, ctx) {
   const pointer = e => { const r = renderer.domElement.getBoundingClientRect(); v2.set((e.clientX - r.left) / r.width * 2 - 1, -(e.clientY - r.top) / r.height * 2 + 1); ray.setFromCamera(v2, camera); };
   const owner = o => { while (o && !o.userData?.kind) o = o.parent; return o; };
   let drag = null;
+  const itemOf = h => { const u = owner(h.object).userData; return (u.kind === 'token' ? ctx.tokens() : ctx.props()).find(x => x.id === u.id); };
+  // A mast or rail that can't be moved doesn't get in the way of the token just behind it.
+  function past(hits) {
+    const h = hits[0]; if (!h || owner(h.object).userData.kind !== 'prop' || !itemOf(h)?.locked) return h;
+    return hits.find(x => owner(x.object).userData.kind === 'token' && x.distance < h.distance + cellW * 3) || h;
+  }
   // The DM's Reveal / Hide tools paint fog where the pointer meets the board or a piece of scenery
   // (the deck of a ship, not the ground under it).
   const bodies = () => { const out = []; for (const o of propObjs.values()) if (o.visible) for (const c of o.children) if (c.userData.body) out.push(c); return out; };
@@ -527,10 +534,8 @@ export async function open3d(wrap, ctx) {
     if (painting) return;
     pointer(e);
     const hits = ray.intersectObjects(ctx.canEditProps() ? [tokensG, propsG] : [tokensG], true).filter(h => owner(h.object)?.visible);
-    const itemOf = h => { const u = owner(h.object).userData; return (u.kind === 'token' ? ctx.tokens() : ctx.props()).find(x => x.id === u.id); };
     let h = hits[0]; if (!h) { if (ctx.canEditProps()) ctx.selectProp(null); return; }
-    // A mast or rail that can't be moved doesn't get in the way of the token just behind it.
-    if (owner(h.object).userData.kind === 'prop' && itemOf(h)?.locked) h = hits.find(x => owner(x.object).userData.kind === 'token' && x.distance < h.distance + cellW * 3) || h;
+    h = past(hits);
     const o = owner(h.object), k = o.userData.kind, item = itemOf(h);
     if (!item) return;
     if (k === 'token' && !ctx.canMoveToken(item)) return;
@@ -588,13 +593,17 @@ export async function open3d(wrap, ctx) {
   function pick(cx, cy) {
     pointer({ clientX: cx, clientY: cy });
     const hits = ray.intersectObjects(ctx.canEditProps() ? [tokensG, propsG] : [tokensG], true).filter(h => owner(h.object)?.visible);
-    const o = hits.length && owner(hits[0].object);
+    const o = hits.length && owner(past(hits).object);
     let at = null;
     if (sea && ray.ray.intersectPlane(plane, hit)) { const [x, y] = toMap(Math.max(-W / 2, Math.min(W / 2, hit.x)), Math.max(-D / 2, Math.min(D / 2, hit.z))); at = { x, y }; } // (far out counts as the edge)
     else if (ground.visible && floor(hit) && Math.abs(hit.x) <= W / 2 && Math.abs(hit.z) <= D / 2) { const [x, y] = toMap(hit.x, hit.z); at = { x, y }; }
     if (o) return { kind: o.userData.kind, id: o.userData.id, at };
     return at ? { kind: 'map', at } : null;
   }
+  // Where this person's pointer is, for the key that turns the piece under it.
+  let over = null;
+  renderer.domElement.addEventListener('pointermove', e => { over = { x: e.clientX, y: e.clientY }; });
+  renderer.domElement.addEventListener('pointerleave', () => { over = null; });
   // A right-click that doesn't move opens the menu; a right-drag still pans the camera.
   let rdown = null;
   renderer.domElement.addEventListener('pointerdown', e => { rdown = e.button === 2 || (e.button === 0 && e.ctrlKey) ? { x: e.clientX, y: e.clientY } : null; });
@@ -774,7 +783,7 @@ export async function open3d(wrap, ctx) {
     async update(what = 'all') { if (dead) return; castKey = what === 'pieces' ? castKey : ''; if (what === 'fog') { drawFog(); syncPieces(); return; } if (what === 'pieces') { syncPieces(); return; } if (!ctx.board()) { leaveSea(); ground.visible = fog.visible = false; setLand(null); mapKey = ''; tableFits(); syncPieces(); return; } ground.visible = !ctx.sea?.(); await buildGround(); drawFog(); syncPieces(); },
     // Someone moved one piece.
     move(kind, item) { if (!dead) moved(kind, item); },
-    ping, pick, cursors, mapAt, sea: () => sea,
+    ping, pick, under: () => over && pick(over.x, over.y), cursors, mapAt, sea: () => sea,
     cursorCount: () => curObjs.size, // (used by the browser tests)
     highlight(m) { lit = m; applyLit(); },
     // The keys held down: x = right, y = forward, r = turn (1 as the ↷ button), h = up, each -1 to 1.
@@ -783,6 +792,8 @@ export async function open3d(wrap, ctx) {
     tokenY: id => { const o = tokObjs.get(id); return (o && sliding.has(o) ? o.userData.goal.y : o?.position.y) ?? null; },
     // This person's camera (used by the browser tests).
     camPos: () => camera.position.toArray().map(v => Math.round(v * 100) / 100),
+    // Which way a token faces, in degrees (used by the browser tests).
+    tokenTurn: id => { const o = tokObjs.get(id); return o ? Math.round(-o.rotation.y * 180 / Math.PI) : null; },
     // Where a piece is on screen (used by the browser tests).
     screenOf(kind, id) {
       const o = (kind === 'token' ? tokObjs : propObjs).get(id); if (!o) return null;
