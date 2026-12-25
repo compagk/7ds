@@ -61,7 +61,28 @@ await step('a new upload is made lighter on the way in', async () => {
   const r = (await rows()).find(x => x.name === 'Planet' || x.name === 'Nature - Planet'); assert.match(r.path, /\.slim\.glb$/); assert.ok(r.bytes < data.length * 0.6);
 });
 await step('turning the view leaves the shadows as they are; moving a piece draws them again', async () => {
-  await show(one); await G.waitForTimeout(1500); await drawn(G, 1); const tri = f => G.evaluate(async f => { const t = document.querySelector('#v3dwrap').__t3; if (f === 'turn') document.querySelector('[data-v3=left]').click(); else await t.update('pieces'); await new Promise(r => setTimeout(r, 90)); return t.stats().triangles; }, f);
+  await show(one); await G.waitForTimeout(1500); await drawn(G, 1); const tri = f => G.evaluate(async f => { const t = document.querySelector('#v3dwrap').__t3; if (f === 'turn') document.querySelector('[data-v3=left]').click(); else await t.update(); await new Promise(r => setTimeout(r, 90)); return t.stats().triangles; }, f);
   const moved = await tri('piece'), turned = await tri('turn'); assert.ok(turned < moved, `${turned} should be under ${moved}`);
+});
+// Holds a piece a little off its middle and moves it about.
+const hold = async (p, kind, id, dx, dy, held) => {
+  const at = () => p.evaluate(([k, i]) => document.querySelector('#v3dwrap').__t3.screenOf(k, i), [kind, id]), a = await at(), x = a.x + 6, y = a.y - 10;
+  await p.mouse.move(x, y); await p.mouse.down(); await p.mouse.move(x + dx / 2, y + dy / 2, { steps: 4 }); await held?.(); await p.mouse.move(x + dx, y + dy, { steps: 4 }); await p.waitForTimeout(700);
+  const b = await at(), tri = (await stats(p)).triangles; await p.mouse.up(); await p.waitForTimeout(700); return { off: Math.hypot(b.x - a.x - dx, b.y - a.y - dy), tri, after: (await stats(p)).triangles, x: b.x - a.x };
+};
+await step('a dragged piece stays under the pointer, spares the shadows, and is not lost when the lists are fetched again', async () => {
+  await G.click('[data-v3=reset]'); if (await G.locator('.vtt-tabs [data-tab=models].on').count()) await G.click('[data-tab=models]'); await G.waitForTimeout(500); const piece = ok(await gm.sb.from('vtt_props').select('*').eq('board_id', one)).find(p => p.x < 0.5), mine = ok(await gm.sb.from('vtt_props').update({ locked: false, lift: 0 }).eq('id', piece.id).select().single()); await G.waitForTimeout(900);
+  const r = await hold(G, 'prop', mine.id, 60, 30, async () => { ok(await gm.sb.from('vtt_props').update({ size: 4.01 }).eq('id', mine.id)); await G.waitForTimeout(900); });
+  assert.ok(r.off < 12, `${r.off} pixels away from the pointer`); assert.ok(r.tri < r.after, `${r.tri} drawn on the way, ${r.after} once down`);
+  assert.equal(await G.locator('.vtt-tabs [data-tab=models].on').count(), 0, 'no list opens over the board after a move');
+  await G.waitForTimeout(600); const now = ok(await gm.sb.from('vtt_props').select('*').eq('id', mine.id).single()); assert.ok(Math.hypot(now.x - mine.x, now.y - mine.y) > 0.05, `saved at ${now.x}, ${now.y}`);
+});
+await step('a token dragged onto solid scenery climbs it, and another person sees it arrive', async () => {
+  const p = ok(await gm.sb.from('vtt_props').select('*').eq('board_id', one)).find(p => p.x > 0.6); ok(await gm.sb.from('vtt_props').update({ solid: true }).eq('id', p.id));
+  const t = ok(await gm.sb.from('vtt_tokens').insert({ board_id: one, campaign_id: cid, label: 'Pim', x: 0.525, y: 0.525, size: 1, color: '#2b6cb0' }).select().single()), high = (q, i) => q.evaluate(i => document.querySelector('#v3dwrap').__t3.tokenY(i), i);
+  await show(one); await drawn(M, 1); await G.waitForTimeout(1200); assert.ok(await high(G, t.id) < 0.5);
+  const s = k => G.evaluate(([k, i]) => document.querySelector('#v3dwrap').__t3.screenOf(k, i), [k, k === 'token' ? t.id : p.id]), a = await s('token'), b = await s('prop');
+  await G.mouse.move(a.x, a.y - 8); await G.mouse.down(); await G.mouse.move(b.x, b.y - 60, { steps: 8 }); await G.waitForTimeout(500); const up = await high(G, t.id); await G.mouse.up(); await G.waitForTimeout(1500);
+  assert.ok(up > 3, `stands at ${up}`); assert.ok(Math.abs(await high(G, t.id) - await high(M, t.id)) < 0.01, 'both see it at the same height'); assert.ok(await high(M, t.id) > 3);
 });
 await browser.close(); assert.deepEqual(errors, []); console.log('all ok');

@@ -4,6 +4,7 @@
 // tabletop (ctx) and changes nothing itself: moves go back through ctx, which saves them the same
 // way the 2D view does, so the server's rules still decide who may move what.
 import { readHeights, makeLand } from './land3d.js';
+import { quicken } from './pointfind.js';
 let T = null;
 
 const TOUCHES = ['pointermove', 'pointerdown', 'wheel', 'keydown'];
@@ -251,9 +252,9 @@ export async function open3d(wrap, ctx) {
     const obj = src.clone(true);
     const box = new T.Box3().setFromObject(obj), size = box.getSize(new T.Vector3()), mid = box.getCenter(new T.Vector3());
     const k = across / Math.max(size.x, size.z, 1e-6);
-    const holder = new T.Group(); holder.userData.model = true; obj.position.set(-mid.x, -box.min.y, -mid.z); holder.add(obj); holder.scale.setScalar(k);
+    const holder = new T.Group(); holder.userData.model = true; holder.userData.foot = [size.x * k, size.z * k]; obj.position.set(-mid.x, -box.min.y, -mid.z); holder.add(obj); holder.scale.setScalar(k);
     if (see < 1) holder.traverse(o => { if (o.isMesh) { o.material = (Array.isArray(o.material) ? o.material : [o.material]).map(mt => { const c = mt.clone(); c.transparent = true; c.opacity = see; return c; }); if (o.material.length === 1) o.material = o.material[0]; } });
-    return holder;
+    quicken(T, holder); return holder;
   }
   // The piece's biggest flat top: upward-facing faces grouped by height, the height with the most
   // area wins, and its outline (in the piece's own frame) sets the squares: as many whole squares as
@@ -309,7 +310,9 @@ export async function open3d(wrap, ctx) {
 
   // ---------------------------------------------------------------- tokens and scenery
   async function syncPieces() {
-    const sel = ctx.selectedProp();
+    const sel = ctx.selectedProp(), cast = []; // cast: all that decides where the shadows fall
+    // A piece being dragged stays in hand, also when a fresh list brings its old place.
+    const held = drag?.at && heldItem(); if (held) Object.assign(held, drag.at);
     // tokens
     const toks = ctx.tokens(), seen = new Set();
     for (const t of toks) {
@@ -326,8 +329,8 @@ export async function open3d(wrap, ctx) {
         if (t.model_id) placeModel(t.model_id, across * 0.9, see).then(m => { if (m && tokObjs.get(t.id) === o) { o.add(m); const h = new T.Box3().setFromObject(m).getSize(new T.Vector3()).y; tag.position.y = h + across * 0.4; redraw(); } else if (!m && tokObjs.get(t.id) === o) { o.add(standee(t, across, see)); tag.position.y = across * 1.45; redraw(); } });
         else { o.add(standee(t, across, see)); tag.position.y = across * 1.45; }
       }
-      const [x, z] = toWorld(t.x, t.y); o.position.x = x; o.position.z = z; // (its height is set below, once scenery is in place)
-      o.visible = t.x >= crop.x - 1e-6 && t.x <= crop.x + crop.w + 1e-6 && t.y >= crop.y - 1e-6 && t.y <= crop.y + crop.h + 1e-6;
+      if (sea) { const [x, z] = toWorld(t.x, t.y); o.position.x = x; o.position.z = z; } // (elsewhere it is put in place below, once the scenery is)
+      o.visible = inCrop(t); cast.push(sig, o.visible);
     }
     for (const [id, o] of tokObjs) if (!seen.has(id)) { tokensG.remove(o); tokObjs.delete(id); freePiece(o); }
     applyLit();
@@ -352,17 +355,64 @@ export async function open3d(wrap, ctx) {
           const dg = o.userData.deck = deckOf(p.model_id, m, across); pu.u.uLO.value.set(dg.ox, dg.oz); pu.u.uLS.value.set(dg.sx, dg.sz);
           m.traverse(c => { if (c.isMesh) { c.material = Array.isArray(c.material) ? c.material.map(fix) : fix(c.material); if (mode === 'hide') { c.userData.fogHide = true; c.castShadow = !noShadow(); } } }); o.add(m); if (o.userData.solid) syncPieces(); redraw(); } });
       }
-      const [x, z] = toWorld(p.x, p.y);
-      o.position.set(x, (land && !sea ? land.stand(x, z, p.size * cellW * 0.35) : 0) + p.lift * cellW, z); o.rotation.y = -p.turn * Math.PI / 180; o.userData.solid = !!p.solid;
-      if (o.userData.pu) { o.userData.pu.u.uLP.value.set(x, z); o.userData.pu.u.uLR.value.set(Math.cos(o.rotation.y), Math.sin(o.rotation.y)); }
+      o.userData.solid = !!p.solid; putProp(o, p); cast.push(sig, p.x, p.y, p.turn, p.lift);
       const pad = o.children.find(c => c.userData.pad); if (pad) { pad.visible = sel === p.id; pad.material.opacity = 0.45; } // (clicks find it even when it isn't drawn)
     }
     for (const [id, o] of propObjs) if (!seenP.has(id)) { propsG.remove(o); propObjs.delete(id); freePiece(o); }
     dropUnused();
     // Scenery is in place now, so set how high each token stands.
     if (sea) sea.placed(); // (ships and whoever is aboard ride the water)
-    else for (const t of toks) { const o = tokObjs.get(t.id); if (o) o.position.y = standY(o.position.x, o.position.z, Math.max(0.6, t.size * cellW) * 0.35); }
-    redraw();
+    else for (const t of toks) { const o = tokObjs.get(t.id); if (o) putToken(o, t); }
+    const key = cast.join('|'); if (sea || key !== castKey) { castKey = key; redraw(); } else look();
+  }
+  let castKey = '';
+  const inCrop = t => t.x >= crop.x - 1e-6 && t.x <= crop.x + crop.w + 1e-6 && t.y >= crop.y - 1e-6 && t.y <= crop.y + crop.h + 1e-6;
+  function putProp(o, p) {
+    const [x, z] = toWorld(p.x, p.y);
+    o.position.set(x, (land && !sea ? land.stand(x, z, p.size * cellW * 0.35) : 0) + p.lift * cellW, z); o.rotation.y = -p.turn * Math.PI / 180;
+    if (o.userData.pu) { o.userData.pu.u.uLP.value.set(x, z); o.userData.pu.u.uLR.value.set(Math.cos(o.rotation.y), Math.sin(o.rotation.y)); }
+  }
+  function putToken(o, t) { const [x, z] = toWorld(t.x, t.y); slide(o, x, standY(x, z, Math.max(0.6, t.size * cellW) * 0.35), z); }
+
+  // ---------------------------------------------------------------- pieces on the move
+  // Tokens hop from square to square and other people's moves arrive a few times a second, so a token
+  // slides to its new place instead of jumping there.
+  const sliding = new Set(), calm = matchMedia('(prefers-reduced-motion: reduce)'); let slidT = 0;
+  function slide(o, x, y, z) {
+    const p = o.position, u = o.userData, d = Math.hypot(p.x - x, p.y - y, p.z - z);
+    if (!u.placed || calm.matches || d < 1e-3) { if (d > 1e-3) redraw(); p.set(x, y, z); u.placed = true; if (sliding.delete(o)) settle(o); return; }
+    u.goal = { x, y, z }; if (!sliding.size) slidT = performance.now(); if (!sliding.has(o)) { sliding.add(o); raise(o); } look();
+  }
+  function slideOn(now) {
+    const k = 1 - Math.exp(-(now - slidT) / 65); slidT = now;
+    for (const o of sliding) {
+      if (tokObjs.get(o.userData.id) !== o) { sliding.delete(o); continue; }
+      const p = o.position, g = o.userData.goal; p.x += (g.x - p.x) * k; p.y += (g.y - p.y) * k; p.z += (g.z - p.z) * k;
+      if (Math.hypot(p.x - g.x, p.y - g.y, p.z - g.z) < 0.01) { p.set(g.x, g.y, g.z); sliding.delete(o); settle(o); }
+    }
+    look();
+  }
+  // All shadows on the board are drawn together, which takes as long as the picture itself. So a piece
+  // on the move gives up its shadow for a soft dark spot under it, and the shadows are drawn once more
+  // when it is put down.
+  let spotTex = null;
+  function raise(o) {
+    const u = o.userData; if (u.aloft || sea) return; u.aloft = []; o.traverse(c => { if (c.castShadow) { u.aloft.push(c); c.castShadow = false; } });
+    if (!spotTex) { const cv = Object.assign(document.createElement('canvas'), { width: 64, height: 64 }), g = cv.getContext('2d'), f = g.createRadialGradient(32, 32, 8, 32, 32, 32); f.addColorStop(0, 'rgba(0,0,0,.6)'); f.addColorStop(1, 'rgba(0,0,0,0)'); g.fillStyle = f; g.fillRect(0, 0, 64, 64); spotTex = new T.CanvasTexture(cv); }
+    const foot = o.children.find(c => c.userData.foot)?.userData.foot || [cellW, cellW], s = new T.Mesh(new T.PlaneGeometry(foot[0] * 1.3, foot[1] * 1.3), new T.MeshBasicMaterial({ map: spotTex, transparent: true, depthWrite: false }));
+    s.rotation.x = -Math.PI / 2; s.position.y = cellW * 0.03; s.raycast = () => {}; o.add(s); u.spot = s; redraw();
+  }
+  function settle(o) {
+    const u = o.userData; if (!u.aloft || (drag?.moved && drag.id === u.id)) return;
+    for (const c of u.aloft) c.castShadow = !c.userData.fogHide || !noShadow(); u.aloft = null;
+    o.remove(u.spot); u.spot.geometry.dispose(); u.spot.material.dispose(); u.spot = null; redraw();
+  }
+  // One piece moved: only what that changes is worked out again.
+  function moved(kind, item) {
+    const o = (kind === 'token' ? tokObjs : propObjs).get(item.id); if (sea || !o) { syncPieces(); return; }
+    if (kind === 'token') { o.visible = inCrop(item); putToken(o, item); }
+    else { putProp(o, item); if (item.solid) for (const t of ctx.tokens()) { const k = tokObjs.get(t.id); if (k) putToken(k, t); } }
+    look();
   }
 
   // ---------------------------------------------------------------- solid scenery
@@ -454,26 +504,43 @@ export async function open3d(wrap, ctx) {
     if (painting) return;
     pointer(e);
     const hits = ray.intersectObjects(ctx.canEditProps() ? [tokensG, propsG] : [tokensG], true).filter(h => owner(h.object)?.visible);
-    const o = hits.length && owner(hits[0].object); if (!o) { if (ctx.canEditProps()) ctx.selectProp(null); return; }
-    const k = o.userData.kind, item = k === 'token' ? ctx.tokens().find(t => t.id === o.userData.id) : ctx.props().find(p => p.id === o.userData.id);
+    const itemOf = h => { const u = owner(h.object).userData; return (u.kind === 'token' ? ctx.tokens() : ctx.props()).find(x => x.id === u.id); };
+    let h = hits[0]; if (!h) { if (ctx.canEditProps()) ctx.selectProp(null); return; }
+    // A mast or rail that can't be moved doesn't get in the way of the token just behind it.
+    if (owner(h.object).userData.kind === 'prop' && itemOf(h)?.locked) h = hits.find(x => owner(x.object).userData.kind === 'token' && x.distance < h.distance + cellW * 3) || h;
+    const o = owner(h.object), k = o.userData.kind, item = itemOf(h);
     if (!item) return;
     if (k === 'token' && !ctx.canMoveToken(item)) return;
     if (k === 'prop' && (!ctx.canEditProps() || item.locked)) return;
-    if (k === 'prop') ctx.selectProp(item.id);
+    if (k === 'prop') ctx.selectProp(item.id, 'held'); // (its list opens on letting go: opening now would shift the view under the pointer)
     controls.enabled = false; renderer.domElement.setPointerCapture(e.pointerId);
-    drag = { k, item, moved: false, x0: e.clientX, y0: e.clientY };
+    // grip: from where the piece stands to the spot that was taken hold of. That spot stays under the pointer.
+    const base = o.getWorldPosition(new T.Vector3()); if (k === 'prop') base.y = sea ? 0 : base.y - item.lift * cellW;
+    drag = { k, id: item.id, item, moved: false, x0: e.clientX, y0: e.clientY, grip: h.point.clone().sub(base), next: null, at: null };
     e.stopPropagation();
   }, { capture: true });
+  // The list can be fetched afresh during a drag, so the piece is looked up by its id.
+  const heldItem = () => (drag.k === 'token' ? ctx.tokens() : ctx.props()).find(x => x.id === drag.id);
+  // Some mice and trackpads report more often than the screen is drawn: only the last spot before each
+  // picture counts.
   renderer.domElement.addEventListener('pointermove', e => {
-    if (!drag) return;
-    if (!drag.moved && Math.hypot(e.clientX - drag.x0, e.clientY - drag.y0) < 4) return;
-    drag.moved = true; pointer(e);
-    const onTop = drag.k === 'token' && ray.intersectObjects(solidBodies(), true)[0];
-    if (onTop) hit.copy(onTop.point); else if (!floor(hit)) return;
-    const deck = onTop && gridU.uGridOn.value > 0.5 && onDeck(owner(onTop.object), hit, drag.item.size);
-    const [x, y] = toMap(hit.x, hit.z);
-    if (drag.k === 'token') ctx.dragToken(drag.item, x, y, !!deck); else { const at = ctx.snapProp ? ctx.snapProp(drag.item, x, y) : { x, y }; drag.item.x = at.x; drag.item.y = at.y; syncPieces(); }
+    if (!drag || (!drag.moved && Math.hypot(e.clientX - drag.x0, e.clientY - drag.y0) < 4)) return;
+    drag.next = { clientX: e.clientX, clientY: e.clientY };
   });
+  function dragOn() {
+    const e = drag.next; drag.next = null; if (!e) return; const item = heldItem(); if (!item) return;
+    if (!drag.moved) { drag.moved = true; const o = (drag.k === 'token' ? tokObjs : propObjs).get(drag.id); if (o) raise(o); }
+    drag.item = item; pointer(e); ray.ray.origin.sub(drag.grip);
+    // Tokens go on top of solid scenery: the first surface that can be stood on,
+    // past a mast or rail, or else the wall that was pointed at.
+    const onGround = floor(hit), far = onGround ? hit.distanceTo(ray.ray.origin) : Infinity;
+    const met = drag.k === 'token' ? ray.intersectObjects(solidBodies(), true).filter(h => h.distance < far && h.face) : [], onTop = met.find(h => nrm.copy(h.face.normal).transformDirection(h.object.matrixWorld).y > 0.5) || met[0];
+    if (onTop) hit.copy(onTop.point); else if (!onGround) return;
+    const deck = onTop && gridU.uGridOn.value > 0.5 && onDeck(owner(onTop.object), hit, item.size);
+    const [x, y] = toMap(hit.x, hit.z);
+    if (drag.k === 'token') ctx.dragToken(item, x, y, !!deck); else Object.assign(item, ctx.snapProp ? ctx.snapProp(item, x, y) : { x, y });
+    drag.at = { x: item.x, y: item.y }; if (!sea || drag.k === 'prop') moved(drag.k, item);
+  }
   // A token over a piece's top snaps to that piece's own squares (moves `at` in place).
   function onDeck(o, at, size) {
     const g = o?.userData.deck, pu = o?.userData.pu; if (!g || !pu || o.userData.grid === false) return false;
@@ -485,9 +552,10 @@ export async function open3d(wrap, ctx) {
     return true;
   }
   const up = () => {
-    if (!drag) return; const d = drag; drag = null; controls.enabled = true;
+    if (!drag) return; dragOn(); const d = drag; drag = null; controls.enabled = true;
     if (d.k === 'token') { if (d.moved) ctx.dropToken(d.item); else ctx.clickToken(d.item); }
-    else if (d.moved) ctx.dropProp(d.item);
+    else { if (d.moved) ctx.dropProp(d.item); ctx.selectProp(d.id, d.moved ? 'dropped' : ''); }
+    const o = d.moved && (d.k === 'token' ? tokObjs : propObjs).get(d.id); if (o && !sliding.has(o)) settle(o);
   };
   renderer.domElement.addEventListener('pointerup', up);
   renderer.domElement.addEventListener('pointercancel', up);
@@ -608,20 +676,20 @@ export async function open3d(wrap, ctx) {
   let slowN = 0, slowT = 0, sharp = Math.min(2, devicePixelRatio || 1);
   function easeOff() { const n = performance.now(), d = n - slowT; slowT = n; if (d > 500) return; slowN = d > 38 ? slowN + 1 : Math.max(0, slowN - 0.5); if (slowN > 45 && sharp > 0.6) { slowN = 0; sharp = Math.max(0.6, sharp * 0.72); renderer.setPixelRatio(sharp); resize(); } }
   // On a flat board the same happens only while the view moves: once it rests it is drawn sharp again.
-  let soft = false, coarse = sharp, slowM = 0, lastMove = 0;
+  let soft = false, coarse = sharp, slowM = 0, lastMove = 0, drew = false;
   function pace(quiet) {
-    if (quiet) return; const n = performance.now(), d = n - lastMove; lastMove = n; if (d > 200) { slowM = 0; return; }
-    slowM = d > 40 ? slowM + 1 : Math.max(0, slowM - 0.5);
-    if (slowM > 6 && coarse > 0.6) { slowM = 0; coarse = Math.max(0.6, coarse * 0.72); soft = false; }
+    if (quiet) return; const n = performance.now(), d = n - lastMove; lastMove = n; if (d > 1000 || !drew) return; // (a rest between two moves says nothing about speed)
+    slowM = d > 26 ? slowM + 1 : Math.max(0, slowM - 0.5);
+    if (slowM > 6 && coarse > (d > 40 ? 0.6 : 1)) { slowM = 0; coarse = Math.max(0.6, coarse * 0.72); soft = false; }
     if (coarse < sharp && !soft) { soft = true; renderer.setPixelRatio(coarse); size(); }
   }
   // Nobody has touched this window for a while: the room's fire rests, and so does the graphics card.
   let touched = performance.now(); const touch = () => { touched = performance.now(); }; for (const k of TOUCHES) addEventListener(k, touch, { passive: true });
-  const loop = () => { raf = requestAnimationFrame(loop); if (pings.length) stepPings(performance.now()); if (sea && !document.hidden && wrap.isConnected) { easeOff(); sea.step(performance.now()); dirty = true; }
+  const loop = () => { raf = requestAnimationFrame(loop); if (drag?.next) dragOn(); if (sliding.size) slideOn(performance.now()); if (pings.length) stepPings(performance.now()); if (sea && !document.hidden && wrap.isConnected) { easeOff(); sea.step(performance.now()); dirty = true; }
     // The room's fire and hologram move on their own; nothing else did, so the shadows stay as they are.
-    if (soft && !dirty && !sea && performance.now() - lastMove > 220) { soft = false; renderer.setPixelRatio(sharp); resize(); }
-    const quiet = !dirty && !sea && performance.now() - touched < 20000 && !!room?.tick(performance.now()); if (!dirty && !quiet) return;
-    room?.look(); if (!sea) pace(quiet); renderer.shadowMap.autoUpdate = shade || !!sea; dirty = shade = false; renderer.render(scene, camera); };
+    if (soft && !dirty && !sea && !drag && performance.now() - lastMove > 220) { soft = false; renderer.setPixelRatio(sharp); resize(); }
+    const quiet = !dirty && !sea && performance.now() - touched < 20000 && !!room?.tick(performance.now()); if (!dirty && !quiet) { drew = false; return; }
+    room?.look(); if (!sea) pace(quiet); renderer.shadowMap.autoUpdate = shade || !!sea; drew = dirty; dirty = shade = false; renderer.render(scene, camera); };
   resize(); home(); loop();
   // The board comes first; the room follows as soon as the browser has a moment.
   import('./room3d.js').then(m => { if (dead) return; room = m.openRoom({ T, scene, camera, redraw, anisotropy: renderer.capabilities.getMaxAnisotropy() }); roomFits(); redraw(); }).catch(e => console.warn('The game room could not be drawn:', e.message));
@@ -629,7 +697,9 @@ export async function open3d(wrap, ctx) {
   return {
     // What the last picture took (used by the browser tests).
     stats: () => ({ calls: renderer.info.render.calls, triangles: renderer.info.render.triangles, textures: renderer.info.memory.textures, geometries: renderer.info.memory.geometries, models: models.size }),
-    async update(what = 'all') { if (dead) return; if (what === 'fog') { drawFog(); syncPieces(); return; } if (what === 'pieces') { syncPieces(); return; } if (!ctx.board()) { leaveSea(); ground.visible = fog.visible = false; setLand(null); mapKey = ''; roomFits(); syncPieces(); return; } ground.visible = !ctx.sea?.(); await buildGround(); drawFog(); syncPieces(); },
+    async update(what = 'all') { if (dead) return; castKey = what === 'pieces' ? castKey : ''; if (what === 'fog') { drawFog(); syncPieces(); return; } if (what === 'pieces') { syncPieces(); return; } if (!ctx.board()) { leaveSea(); ground.visible = fog.visible = false; setLand(null); mapKey = ''; roomFits(); syncPieces(); return; } ground.visible = !ctx.sea?.(); await buildGround(); drawFog(); syncPieces(); },
+    // Someone moved one piece.
+    move(kind, item) { if (!dead) moved(kind, item); },
     ping, pick, cursors, mapAt, sea: () => sea, room: () => room,
     cursorCount: () => curObjs.size, // (used by the browser tests)
     highlight(m) { lit = m; applyLit(); },
@@ -646,13 +716,13 @@ export async function open3d(wrap, ctx) {
       camera.position.add(move); controls.target.add(move); controls.update(); look();
     },
     // How high a token stands (used by the browser tests).
-    tokenY: id => tokObjs.get(id)?.position.y ?? null,
+    tokenY: id => { const o = tokObjs.get(id); return (o && sliding.has(o) ? o.userData.goal.y : o?.position.y) ?? null; },
     // This person's camera (used by the browser tests).
     camPos: () => camera.position.toArray().map(v => Math.round(v * 100) / 100),
     // Where a piece is on screen (used by the browser tests).
     screenOf(kind, id) {
       const o = (kind === 'token' ? tokObjs : propObjs).get(id); if (!o) return null;
-      const v = o.position.clone(); v.y += 0.1; v.project(camera); const r = renderer.domElement.getBoundingClientRect();
+      const v = o.position.clone(); if (sliding.has(o)) v.copy(o.userData.goal); v.y += 0.1; v.project(camera); const r = renderer.domElement.getBoundingClientRect();
       return { x: r.left + (v.x + 1) / 2 * r.width, y: r.top + (1 - v.y) / 2 * r.height };
     },
     // The colour drawn at a spot of the map (x, y = 0..1), for the browser tests.
