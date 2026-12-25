@@ -512,8 +512,45 @@ await step('right-click in 3D: the DM turns a scenery piece, a player gets only 
   const r = await mara.locator('canvas.v3d-canvas').boundingBox();
   await mara.mouse.click(r.x + r.width * 0.5, r.y + r.height * 0.55, { button: 'right' }); await mara.waitForSelector('#vctx');
   const got = await mara.$$eval('#vctx [role=menuitem]', b => b.map(x => x.textContent.trim()));
-  if (got.some(x => /Turn|Remove|Hide|Place|Add|Reveal/.test(x))) throw new Error('player got DM actions in 3D: ' + got.join(', '));
+  if (got.some(x => /^↻ Turn (?!45° \(R)|Remove|Hide|Place|Add|Reveal/.test(x))) throw new Error('player got DM actions in 3D: ' + got.join(', '));
   await mara.click('#vctx [role=menuitem]:text("Ping here")');
+});
+await step('tokens turn and change size on the board: right-click, R, and a player with their own token only', async () => {
+  const id = psql(`select id from vtt_tokens where campaign_id = '${cid}' and label = 'Mara'`), col = c => psql(`select ${c} from vtt_tokens where id = '${id}'`);
+  const until = async (c, v, what) => { for (let i = 0; i < 40 && col(c) !== v; i++) await gm.waitForTimeout(150); if (col(c) !== v) throw new Error(`${what}: ${c} is ${col(c)}, not ${v}`); };
+  const at = p => p.evaluate(i => document.querySelector('#v3dwrap').__t3.screenOf('token', i), id);
+  const [x0, y0] = col("x || ',' || y").split(','); // (away from the scenery meanwhile)
+  psql(`update vtt_tokens set turn = 0, size = 1, x = 0.7, y = 0.8 where id = '${id}'`); await gm.waitForTimeout(1500);
+  let s = await at(gm); await gm.mouse.click(s.x, s.y, { button: 'right' }); await gm.waitForSelector('#vctx');
+  await gm.click('#vctx [role=menuitem]:text("Turn 45°")'); await until('turn', '45', 'turn from the menu');
+  await gm.keyboard.press('r'); await until('turn', '90', 'R with the menu open');
+  await gm.click('#vctx [role=menuitem]:text("Bigger")'); await until('size', '1.25', 'bigger');
+  await gm.click('#vctx [role=menuitem]:text("Smaller")'); await until('size', '1', 'smaller');
+  await gm.keyboard.press('Escape');
+  s = await at(gm); await gm.mouse.move(s.x + 2, s.y); await gm.mouse.move(s.x, s.y);
+  await gm.keyboard.press('r'); await gm.keyboard.press('r'); await until('turn', '180', 'two quick R');
+  await gm.keyboard.press('Shift+R'); await until('turn', '135', 'Shift+R'); await shot(gm, 'token-turned');
+  await gm.keyboard.press('Control+Shift+KeyX'); if (col('turn') !== '135') throw new Error('another key turned it');
+  await mara.waitForFunction(i => document.querySelector('#v3dwrap').__t3.tokenTurn(i) === 135, id, { timeout: 8000 });
+  // The player turns their own token, and no one else's.
+  s = await at(mara); await mara.mouse.click(s.x, s.y, { button: 'right' }); await mara.waitForSelector('#vctx');
+  const got = await mara.$$eval('#vctx [role=menuitem]', b => b.map(x => x.textContent.trim())); if (!got.some(x => /Turn 45/.test(x)) || got.some(x => /Bigger|Edit|Remove/.test(x))) throw new Error('player token menu: ' + got.join(', '));
+  await mara.keyboard.press('Escape'); await mara.keyboard.press('r'); await until('turn', '180', 'a player presses R');
+  const other = psql(`select id from vtt_tokens where campaign_id = '${cid}' and member_user is null limit 1`), { error } = await (await asPlayer(mara)).rpc('vtt_turn', { p_token: other, p_turn: 90 });
+  if (!error) throw new Error("a player turned someone else's token");
+  await gm.waitForFunction(i => document.querySelector('#v3dwrap').__t3.tokenTurn(i) === 180, id, { timeout: 8000 });
+  psql(`update vtt_tokens set x = ${x0}, y = ${y0} where id = '${id}'`); await gm.waitForTimeout(1500);
+});
+await step('R turns unlocked scenery and leaves locked scenery alone', async () => {
+  const id = psql(`select id from vtt_props where campaign_id = '${cid}' order by created_at desc limit 1`), turn = () => +psql(`select turn from vtt_props where id = '${id}'`), t0 = turn();
+  // (the tokens step aside: one just behind locked scenery would be turned instead)
+  const was = psql(`select id || ',' || x || ',' || y from vtt_tokens where campaign_id = '${cid}'`).split('\n').map(l => l.split(','));
+  psql(`update vtt_tokens set x = 0.7, y = 0.8 where campaign_id = '${cid}'`); await gm.waitForTimeout(1500);
+  const s = await gm.evaluate(i => document.querySelector('#v3dwrap').__t3.screenOf('prop', i), id); await gm.mouse.move(s.x + 2, s.y); await gm.mouse.move(s.x, s.y);
+  await gm.keyboard.press('r'); for (let i = 0; i < 40 && turn() === t0; i++) await gm.waitForTimeout(150); if (turn() !== (t0 + 45) % 360) throw new Error('R did not turn the scenery');
+  psql(`update vtt_props set locked = true where id = '${id}'`); await gm.waitForTimeout(1200);
+  await gm.keyboard.press('r'); await gm.waitForSelector('text=That piece is locked'); await gm.waitForTimeout(600); if (turn() !== (t0 + 45) % 360) throw new Error('locked scenery turned');
+  psql(`update vtt_props set locked = false, turn = ${t0} where id = '${id}'`); for (const [i, x, y] of was) psql(`update vtt_tokens set x = ${x}, y = ${y} where id = '${i}'`); await gm.waitForTimeout(1500);
 });
 await step('a player drags their token in 3D and it moves for everyone', async () => {
   const id = psql(`select id from vtt_tokens where campaign_id = '${cid}' and label = 'Mara'`);
