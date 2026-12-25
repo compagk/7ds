@@ -1,58 +1,134 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Book reader · Plot &amp; Party</title>
+<title>Reader · Plot &amp; Party</title><meta name="robots" content="noindex"><meta name="theme-color" content="#0f3347">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;700&family=Alegreya+Sans:ital,wght@0,400;0,500;0,700;1,400&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../campaigns/css/platform.css">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='15' fill='%230f3347'/%3E%3Cpath d='M16 3 L19 16 L16 29 L13 16Z' fill='%23e0b24f'/%3E%3C/svg%3E">
+<script src="../campaigns/js/look.js"></script><script>Looks.campaign(new URLSearchParams(location.search).get('c') || '');</script>
+<script defer src="../vendor/supabase.js"></script>
 <style>
-/* A PDF reader that works the same on every phone, tablet and computer: some phone browsers
-   only download PDFs, and others struggle with a large one. Pages are drawn as you reach them,
-   and only the parts of the file those pages need are downloaded. */
-*{box-sizing:border-box}
-html,body{margin:0;min-height:100%;background:#2b3a44;color:#f6ecd3;font:16px/1.4 "Alegreya Sans",system-ui,sans-serif}
-header{position:sticky;top:0;z-index:2;display:flex;align-items:center;gap:6px;padding:6px 8px;background:#0f3347;border-bottom:3px solid #c8962f;flex-wrap:wrap}
-header b{flex:1 1 120px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-family:Cinzel,Georgia,serif}
-button,a.btn,input{font:inherit;color:#f6ecd3;background:transparent;border:1px solid #3d6880;border-radius:8px;min-height:40px;padding:4px 12px;text-decoration:none;display:inline-flex;align-items:center}
-button:hover,a.btn:hover{border-color:#e0b24f}
-input{width:64px;text-align:center;background:#0a2534;padding:4px}
+/* The reading window: books, handouts, maps and chat files, in a window of their own beside the game.
+     ?doc=<book>#page=<page of its PDF>   ?handout=<id>   ?file=<stored path>&title=…
+     &c=<campaign> colors it and offers the rest of what that campaign shares;  &embed=1 shows it inside another page
+   It opens only what the signed-in person may open: the server decides. Nothing here saves a file. Pages
+   are drawn as pictures when you reach them, and only those parts of a book are fetched. */
+html,body{height:auto;min-height:100%}body{overflow-x:auto}
+#bar{gap:6px;padding:6px 8px;flex-wrap:wrap;left:0;min-height:0}
+#title{flex:1 1 120px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-family:Cinzel,Georgia,serif}
+#bar #more{flex:0 1 210px;width:auto}
+#pno{width:60px;color:var(--ink);min-height:40px;text-align:center;padding:4px}
 .pg{display:inline-flex;align-items:center;gap:4px}
-#pages{padding:10px 0 40px;display:flex;flex-direction:column;align-items:center;gap:10px}
-.page{background:#fff;box-shadow:0 2px 12px #0008;position:relative;max-width:none}
+#pages{padding:10px 0 40px;display:flex;flex-direction:column;align-items:safe center;gap:10px}
+.page{background:#fff;box-shadow:var(--shadow);position:relative;max-width:none;flex:none}
 .page canvas{display:block;width:100%;height:100%}
 .page a{position:absolute;border-radius:3px}
-.page a:hover,.page a:focus-visible{background:#c8962f33;outline:2px solid #c8962f}
-#msg{padding:40px 20px;text-align:center}
-#bar{height:4px;background:#c8962f;width:0;transition:width .2s}
+.page a:hover,.page a:focus-visible{background:color-mix(in srgb,var(--gold) 20%,transparent);outline:2px solid var(--gold)}
+.pic{position:relative;flex:none;overflow:hidden}
+.pic img{position:absolute;left:50%;top:50%;max-width:none;pointer-events:none}
+#pages .card{width:min(760px,calc(100vw - 20px));margin:0}
+#msg{padding:40px 20px;text-align:center;max-width:520px}
+#load{height:4px;background:var(--gold);width:0;transition:width .2s}
+#pages,.pic img{-webkit-touch-callout:none;user-select:none;-webkit-user-select:none}
+@media print{body{display:none}}
 </style></head><body>
-<header><button id="back" aria-label="Back">‹ Back</button><b id="title">Book</b>
-  <span class="pg"><input id="pno" inputmode="numeric" aria-label="Page number" value="1"><span id="pcount">/ …</span></span>
-  <button id="zout" aria-label="Smaller">−</button><button id="zin" aria-label="Bigger">+</button>
-  <a class="btn" id="dl" download>⬇<span class="sr" style="position:absolute;left:-9999px">Download</span></a></header>
-<div id="bar"></div>
-<main id="pages"><div id="msg">Opening the book…</div></main>
+<header id="bar"><button id="back" hidden aria-label="Back to the page before">‹ Back</button><b id="title">Opening…</b>
+  <select id="more" aria-label="Open something else" hidden></select>
+  <span class="pg" id="pg" hidden><input id="pno" inputmode="numeric" aria-label="Page number" value="1"><span id="pcount">/ …</span></span>
+  <button id="zout" aria-label="Smaller" hidden>−</button><button id="zin" aria-label="Bigger" hidden>+</button></header>
+<div id="load"></div>
+<main id="pages"><div id="msg">Opening…</div></main><div id="toasts" hidden></div>
 <script type="module">
-import * as pdfjs from '../vendor/pdfjs/pdf.min.mjs';
-pdfjs.GlobalWorkerOptions.workerSrc = new URL('../vendor/pdfjs/pdf.worker.min.mjs', import.meta.url).href;
-const $ = s => document.querySelector(s);
-const qs = new URLSearchParams(location.search);
-const msg = t => { $('#pages').innerHTML = `<div id="msg"></div>`; $('#msg').textContent = t; };
-// Only this site's own files and its book storage can be opened here.
-let src;
-try { src = new URL(qs.get('file') || '', location.href); } catch { src = null; }
-const ok = src && (src.origin === location.origin || /\.supabase\.co$/.test(src.hostname) || ['127.0.0.1', 'localhost'].includes(src.hostname));
-$('#back').onclick = () => { if (history.length > 1) history.back(); else window.close(); };
-if (!ok) msg('This book link is not valid.');
-else {
-  const name = qs.get('title') || decodeURIComponent(src.pathname.split('/').pop()).replace(/\.pdf$/i, '');
-  $('#title').textContent = name; document.title = name + ' · Plot & Party';
-  $('#dl').href = src.href;
-  open().catch(e => msg('The book could not be opened: ' + (e?.message || e)));
+import { sb, SB_URL, S, $, esc, q, fmt, keptFile } from '../campaigns/js/core.js';
+const qs = new URLSearchParams(location.search), camp = qs.get('c') || '', embed = qs.has('embed');
+// Links from before the handbook moved behind sign-in still open it.
+const want = { doc: qs.get('doc') || (/handbook\.pdf$/.test(qs.get('file') || '') ? 'player-handbook' : ''), handout: qs.get('handout'), file: qs.get('file') };
+const say = html => { $('#pages').innerHTML = `<div id="msg">${html}</div>`; };
+const name = t => { $('#title').textContent = t; document.title = t + ' · Plot & Party'; };
+const show = (...ids) => ids.forEach(i => $(i).hidden = false);
+const isPdf = p => /\.pdf$/i.test(p || '');
+class Closed extends Error {}
+
+document.addEventListener('contextmenu', e => { if (e.target.closest('#pages')) e.preventDefault(); });
+document.addEventListener('dragstart', e => e.preventDefault());
+document.addEventListener('keydown', e => { if ((e.ctrlKey || e.metaKey) && /^[sp]$/i.test(e.key)) e.preventDefault(); });
+
+start().catch(e => { if (!(e instanceof Closed)) console.warn(e); name('Not available'); say(e instanceof Closed ? e.message : 'This could not be opened: ' + esc(e?.message || e)); });
+
+async function start() {
+  const { data: { session } } = await sb.auth.getSession();
+  if (!session) {
+    name('Sign in to read'); say('<p>Sign in to open this. Then come back to this window.</p><p><a class="btn primary" href="../campaigns/" target="_blank" rel="opener">Sign in</a></p>');
+    const again = async () => { if ((await sb.auth.getSession()).data.session) location.reload(); };
+    addEventListener('focus', again); sb.auth.onAuthStateChange((ev, s) => { if (s) location.reload(); }); return;
+  }
+  S.user = session.user;
+  if (!embed && camp) others().catch(e => console.warn(e));
+  if (want.doc) {
+    const d = await q(sb.from('library_docs').select('title,pdf_path').eq('doc', want.doc).maybeSingle());
+    if (!d) throw new Closed('<p>This book opens for players in a campaign run by its owner. Ask your Dungeon Master for an invitation.</p>');
+    name(d.title); if (!d.pdf_path) throw new Closed(`<p>The printed pages of this book are not here yet.</p><p><a class="btn primary" href="../campaigns/#/library/${esc(encodeURIComponent(want.doc))}">Read its text in the library</a></p>`);
+    return pdf('library', d.pdf_path);
+  }
+  if (want.handout) {
+    const h = await q(sb.from('handouts').select('*').eq('id', want.handout).maybeSingle()).catch(() => null);
+    if (!h) throw new Closed('<p>This handout is not shared with you, or it is not there any more.</p>');
+    name(h.title); return stored(h.file_path, h.rotation || 0, h.body);
+  }
+  if (want.file) { name(qs.get('title') || 'File'); return stored(want.file, 0, ''); }
+  throw new Closed('<p>This link is not complete.</p>');
 }
-async function open() {
-  const task = pdfjs.getDocument({ url: src.href, disableAutoFetch: true, disableStream: true, rangeChunkSize: 262144 });
-  task.onProgress = p => { if (p.total) $('#bar').style.width = Math.min(100, p.loaded / p.total * 100) + '%'; };
-  const doc = await task.promise;
-  $('#bar').style.width = '0';
+
+// The other things to read in this campaign, so one window can move between them.
+async function others() {
+  const [books, hands] = await Promise.all([q(sb.from('library_docs').select('doc,title').not('pdf_path', 'is', null).order('sort')), q(sb.from('handouts').select('id,title').eq('campaign_id', camp).order('title'))]);
+  if (books.length + hands.length < 2) return;
+  const opt = (k, v, t) => `<option value="${k}=${esc(encodeURIComponent(v))}">${esc(t)}</option>`, group = (t, l) => l.length ? `<optgroup label="${t}">${l.join('')}</optgroup>` : '';
+  $('#more').innerHTML = '<option value="">Open…</option>' + group('Books', books.map(b => opt('doc', b.doc, b.title))) + group('Handouts and maps', hands.map(h => opt('handout', h.id, h.title)));
+  $('#more').onchange = e => { if (e.target.value) location.href = '?' + e.target.value + '&c=' + encodeURIComponent(camp); };
+  $('#back').onclick = () => history.back(); show('#more'); if (history.length > 1) show('#back');
+}
+
+async function stored(path, rot, body) {
+  const box = $('#pages'), words = body ? `<section class="card"><div class="prose">${fmt(body)}</div></section>` : '';
+  if (!path) { box.innerHTML = words || '<div id="msg">There is nothing written here.</div>'; return; }
+  const lib = path.startsWith('lib:');
+  if (isPdf(path)) { await pdf(lib ? 'library' : 'files', lib ? path.slice(4) : path); if (words) box.insertAdjacentHTML('beforeend', words); return; }
+  const url = await keptFile(path); if (!url) throw new Closed('<p>This picture is not shared with you, or it is not there any more.</p>');
+  const img = new Image(); img.alt = $('#title').textContent; img.src = url; await img.decode();
+  const pic = document.createElement('div'); pic.className = 'pic'; pic.append(img); box.innerHTML = words; box.prepend(pic);
+  let zoom = 1; const W = img.naturalWidth, H = img.naturalHeight, side = rot % 180 !== 0, w = side ? H : W, h = side ? W : H;
+  const lay = () => { // at first the whole picture, as big as the window lets it be
+    const top = embed ? 20 : $('#bar').offsetHeight + 28, k = Math.min((innerWidth - 16) / w, Math.max(200, innerHeight - top) / h) * zoom;
+    Object.assign(pic.style, { width: w * k + 'px', height: h * k + 'px' }); Object.assign(img.style, { width: W * k + 'px', height: H * k + 'px', transform: `translate(-50%,-50%) rotate(${rot}deg)` });
+  };
+  lay(); addEventListener('resize', lay); zooms(f => { zoom = Math.min(8, Math.max(.5, zoom * f)); lay(); });
+}
+function zooms(fn) { $('#zin').onclick = () => fn(1.25); $('#zout').onclick = () => fn(1 / 1.25); show('#zin', '#zout'); }
+
+// A PDF, read piece by piece with the person's own sign-in. There is no link to the file that would work elsewhere.
+async function pdf(bucket, path) {
+  const pdfjs = await import('../vendor/pdfjs/pdf.min.mjs');
+  pdfjs.GlobalWorkerOptions.workerSrc = new URL('../vendor/pdfjs/pdf.worker.min.mjs', import.meta.url).href;
+  const at = `${SB_URL}/storage/v1/object/authenticated/${bucket}/${path.split('/').map(encodeURIComponent).join('/')}`;
+  const { data: info, error } = await sb.storage.from(bucket).info(path);
+  if (error || !info?.size) throw new Closed('<p>This file is not shared with you, or it is not there any more.</p>');
+  const piece = async (a, b) => {
+    for (let go = 0; ; go++) try {
+      const { data: { session } } = await sb.auth.getSession(); // (renews the sign-in when it has run out)
+      const r = await fetch(at, { headers: { Authorization: 'Bearer ' + session?.access_token, apikey: sb.supabaseKey, Range: `bytes=${a}-${b - 1}` } });
+      if (!r.ok) throw new Error(r.status === 400 || r.status > 400 && r.status < 500 ? 'you can no longer open this file.' : 'the server did not answer.');
+      const all = new Uint8Array(await r.arrayBuffer()); return r.status === 206 ? all : all.slice(a, b);
+    } catch (e) { if (go > 1) throw e; await new Promise(f => setTimeout(f, 600 * (go + 1))); }
+  };
+  const CHUNK = 262144, n0 = Math.min(CHUNK, info.size), from = new pdfjs.PDFDataRangeTransport(info.size, await piece(0, n0));
+  let bad; const broke = new Promise((_, no) => bad = no); broke.catch(() => {});
+  let got = n0; from.requestDataRange = (a, b) => piece(a, b).then(d => { got += d.length; $('#load').style.width = Math.min(100, got / info.size * 100) + '%'; from.onDataRange(a, d); }, bad);
+  const doc = await Promise.race([pdfjs.getDocument({ range: from, disableAutoFetch: true, disableStream: true, rangeChunkSize: CHUNK }).promise, broke]);
+  broke.catch(e => { $('#title').textContent = 'Connection lost: ' + e.message; });
+  $('#load').style.width = '0';
   const n = doc.numPages, first = await doc.getPage(1), base = first.getViewport({ scale: 1 });
-  $('#pcount').textContent = '/ ' + n;
+  $('#pcount').textContent = '/ ' + n; show('#pg');
   const box = $('#pages'); box.innerHTML = '';
   let zoom = 1;
   const width = () => Math.min(innerWidth - 16, 1000) * zoom;
@@ -103,13 +179,12 @@ async function open() {
   }, { rootMargin: '600px 0px' });
   els.forEach(d => io.observe(d));
   addEventListener('scroll', () => { const mid = innerHeight / 2; for (const d of els) { const r = d.getBoundingClientRect(); if (r.top <= mid && r.bottom >= mid) { current = +d.dataset.n; if (document.activeElement !== $('#pno')) $('#pno').value = current; break; } } }, { passive: true });
-  const go = p => { p = Math.max(1, Math.min(n, p | 0)); scrollTo(0, els[p - 1].getBoundingClientRect().top + scrollY - document.querySelector('header').offsetHeight - 8); };
+  const go = p => { p = Math.max(1, Math.min(n, p | 0)); scrollTo(0, els[p - 1].getBoundingClientRect().top + scrollY - $('#bar').offsetHeight - 8); };
   // After following a link, Back returns to the page you were reading.
-  const visit = p => { history.replaceState({ p: current }, ''); history.pushState({ p }, '', '#page=' + p); go(p); };
+  const visit = p => { history.replaceState({ p: current }, ''); history.pushState({ p }, '', '#page=' + p); go(p); $('#back').onclick = () => history.back(); show('#back'); };
   addEventListener('popstate', e => go(e.state?.p || +(location.hash.match(/page=(\d+)/) || [])[1] || 1));
   const relayout = () => { const keep = current; els.forEach(d => { size(d); drawing.delete(+d.dataset.n); }); go(keep); els.forEach(d => { if (Math.abs(+d.dataset.n - keep) <= 2) draw(d); }); };
-  $('#zin').onclick = () => { zoom = Math.min(3, zoom * 1.25); relayout(); };
-  $('#zout').onclick = () => { zoom = Math.max(0.5, zoom / 1.25); relayout(); };
+  zooms(f => { zoom = Math.min(3, Math.max(.5, zoom * f)); relayout(); });
   $('#pno').onchange = e => go(+e.target.value);
   $('#pno').onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); go(+e.target.value); e.target.blur(); } };
   let rt; addEventListener('resize', () => { clearTimeout(rt); rt = setTimeout(relayout, 250); });

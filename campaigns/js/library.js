@@ -2,6 +2,7 @@
 import { sb, S, $, $$, esc, q, toast, fail, act, clean, isGM, keptFile } from './core.js';
 import { pinButton } from './screenwin.js';
 import { walk, walkBar } from './walk.js';
+import { readLink } from './popout.js';
 import { markPages, markMaterial, landOn } from './refs.js';
 
 export const QUICK = {
@@ -36,7 +37,7 @@ export async function page(m, parts, cid) {
   m.classList.remove('full');
   const [docId, secId] = parts;
   const all = await loadDocs();
-  if (!all.length) { m.innerHTML = `<div class="pagehead"><div><h1>Reference library</h1></div></div><div class="empty"><p>The books have not been installed on this site yet.</p><p class="note">A platform administrator loads them from the Administration page. Until then, the <a href="../handbook.pdf" target="_blank" rel="noopener">Player Handbook PDF</a> is available.</p></div>`; return; }
+  if (!all.length) { m.innerHTML = `<div class="pagehead"><div><h1>Reference library</h1></div></div><div class="empty"><p>There are no books here for you.</p><p class="note">The 7 Deadly Seas books open for players in a campaign run by their owner. Ask your Dungeon Master for an invitation.</p></div>`; return; }
   if (docId === 'search') return searchPage(m, decodeURIComponent(parts[1] || ''), cid);
   if (!docId) return shelf(m, all, cid);
   const doc = all.find(d => d.doc === docId);
@@ -68,7 +69,7 @@ export async function page(m, parts, cid) {
   const body = $('#docbody', m);
   const sec = await q(sb.from('library_sections').select('*').eq('doc', docId).eq('id', cur.id).single());
   body.innerHTML = `<div class="row"><span class="note">${esc(doc.title)}${sec.page ? ' · page ' + sec.page : ''}</span><span class="spacer"></span>
-    <button class="small" id="bmk">${marked ? '🔖 Bookmarked' : '🔖 Bookmark'}</button>${cid && isGM() ? '<button class="small" id="pin" title="Keep this page on your GM screen">🖥 Add to GM screen</button>' : ''}${doc.pdf_path ? `<button class="small" id="orig">📄 Original page</button>` : docId === 'player-handbook' ? `<a class="btn small" href="../handbook.pdf#page=${sec.pdf_page || sec.page || 1}" target="_blank" rel="noopener">📄 Original page</a>` : ''}</div>
+    <button class="small" id="bmk">${marked ? '🔖 Bookmarked' : '🔖 Bookmark'}</button>${cid && isGM() ? '<button class="small" id="pin" title="Keep this page on your GM screen">🖥 Add to GM screen</button>' : ''}${doc.pdf_path ? readLink({ doc: docId, page: sec.pdf_page || sec.page || 1 }, '🗗 Open the book in its own window') : ''}</div>
     <h2>${esc(sec.title)}</h2>${sec.html ? dropTitle(clean(sec.html), sec.title) : `<p class="prose">${esc(sec.body)}</p>`}
     <div class="row" style="justify-content:space-between;margin-top:20px">${i > 0 ? `<a class="btn" href="${link(cid, docId, sections[i - 1].id)}">‹ ${esc(sections[i - 1].title)}</a>` : '<span></span>'}${i < sections.length - 1 ? `<a class="btn primary" href="${link(cid, docId, sections[i + 1].id)}">${esc(sections[i + 1].title)} ›</a>` : ''}</div>`;
   body.dataset.sec = cur.id;
@@ -80,18 +81,6 @@ export async function page(m, parts, cid) {
     else await q(sb.from('library_bookmarks').insert({ doc: docId, section: cur.id, title: cur.title }));
     page(m, parts, cid);
   });
-  // Opens in the site's own reader (phones often won't show a PDF themselves). The tab is opened
-  // straight away, while the tap still counts, because phones block tabs opened after a wait.
-  const orig = $('#orig', body);
-  if (orig) orig.onclick = async () => {
-    const w = window.open('about:blank', '_blank'); if (w) w.opener = null;
-    try {
-      const { data, error } = await sb.storage.from('library').createSignedUrl(doc.pdf_path, 3600);
-      if (error) throw error;
-      const url = `../reader/?file=${encodeURIComponent(data.signedUrl)}&title=${encodeURIComponent(doc.title || 'Book')}#page=${sec.pdf_page || sec.page || 1}`;
-      if (w) w.location.href = url; else location.href = url;
-    } catch (x) { w?.close(); fail(x); }
-  };
   body.focus?.();
   scrollTo(0, 0);
 }
@@ -129,7 +118,7 @@ async function enhance(el, docId, cid, all) {
 }
 
 function shelf(m, all, cid) {
-  m.innerHTML = `<div class="pagehead"><div><h1>Reference library</h1><p>The official books, searchable and cross-linked. GM books appear for people who run a campaign.</p></div></div>
+  m.innerHTML = `<div class="pagehead"><div><h1>Reference library</h1><p>The official books, searchable and cross-linked.</p></div><div class="row">${all.filter(d => d.pdf_path && d.audience === 'player').map(d => readLink({ doc: d.doc }, '🗗 ' + esc(d.title) + ' in its own window', 'btn')).join('')}</div></div>
    <form id="sf" class="row" style="margin-bottom:16px"><input id="sq" type="search" placeholder="Search every book: grappled, Resolve, Bellhaven, DC 15…" aria-label="Search the library" style="flex:1"><button class="primary">Search</button></form>
    <div class="cards">${all.map(d => `<a class="ctile" href="${link(cid, d.doc)}"><div class="top" style="background-image:url(../assets/art/${d.kind === 'adventure' ? 'map' : d.audience === 'gm' ? 'relics' : 'hero'}.jpg)"><h2>${esc(d.title)}</h2>${d.audience === 'gm' ? '<span class="tag gm" style="position:absolute;top:10px;right:10px">GM only</span>' : ''}</div><div class="body"><p>${esc(d.summary || '')}</p></div></a>`).join('')}</div>`;
   $('#sf', m).onsubmit = e => { e.preventDefault(); const v = $('#sq', m).value.trim(); if (v) location.hash = link(cid, 'search', v); };

@@ -377,7 +377,7 @@ test('removing a player cuts their access', async () => {
   denied(await U.p1.sb.rpc('manage_member', { p_campaign: A, p_user: U.gmB.id, p_action: 'remove' }));
 });
 
-test('library: GM books and adventures stay with DMs, only admins install', async () => {
+test('library: books stay with the owner and people let in by name, only admins install', async () => {
   const { execFileSync } = await import('node:child_process');
   const admin = U.admin = await user('admin');
   execFileSync('psql', [process.env.SB_DB || 'postgresql://postgres:postgres@127.0.0.1:54322/postgres', '-qc', `insert into public.platform_admins (user_id) values ('${admin.id}') on conflict do nothing`]);
@@ -395,12 +395,31 @@ test('library: GM books and adventures stay with DMs, only admins install', asyn
     { id: 'l', parent: 'c', kind: 'location', title: 'Loc', sort: 0, content: {} },
     { id: 's1', parent: 'l', kind: 'scene', title: 'One', sort: 0, content: { decisions: [{ option: 'Go on', next: 's2' }] } },
     { id: 's2', parent: 'l', kind: 'scene', title: 'Two', sort: 1, content: {} }] }));
-  // a player who runs no campaign sees the player book only
-  const pDocs = ok(await U.p3.sb.from('library_docs').select('doc')).map(d => d.doc);
+  // running a campaign, or playing in one whose owner has no right to the books, opens nothing
+  for (const u of [U.gmA, U.gmB, U.p1, U.p3]) {
+    assert.equal(ok(await u.sb.from('library_docs').select('doc')).length, 0);
+    assert.equal(ok(await u.sb.from('library_sections').select('id').in('doc', [pdoc, gdoc])).length, 0);
+    assert.equal(ok(await u.sb.from('library_adventure').select('id')).length, 0);
+    assert.equal(ok(await u.sb.rpc('library_adventures')).length, 0);
+    assert.equal(ok(await u.sb.rpc('library_search', { p_query: 'zebrafish', p_doc: null })).length, 0);
+    assert.equal(ok(await u.sb.rpc('library_pdf', { p_doc: gdoc })), null);
+  }
+  denied(await U.gmA.sb.rpc('import_adventure', { p_campaign: A, p_doc: adoc }));
+  // only an administrator lets people in, and nobody can write the list directly
+  denied(await U.gmA.sb.rpc('admin_library_people')); denied(await U.gmA.sb.rpc('admin_library_grant', { p_user: U.gmA.id, p_on: true }));
+  denied(await U.gmA.sb.from('library_access').insert({ user_id: U.gmA.id })); denied(await U.gmA.sb.from('library_access').select('*'));
+  denied(await U.gmA.sb.rpc('holds_library', { p_user: U.admin.id })); denied(await U.anon.sb.rpc('has_library'));
+  ok(await admin.sb.rpc('admin_library_grant', { p_user: U.gmA.id, p_on: true }));
+  const ppl = ok(await admin.sb.rpc('admin_library_people')); assert.equal(ppl.find(p => p.user_id === U.gmA.id).holds, true); assert.equal(ppl.find(p => p.user_id === U.gmB.id).holds, false);
+  // GM B runs campaign B and plays in A: the player book only. Someone in no such campaign: nothing.
+  assert.deepEqual(ok(await U.gmB.sb.from('library_docs').select('doc').in('doc', [pdoc, gdoc, adoc])).map(d => d.doc), [pdoc]);
+  denied(await U.gmB.sb.rpc('import_adventure', { p_campaign: B, p_doc: adoc }));
+  // a player of a campaign whose owner was let in sees the player book only
+  const pDocs = ok(await U.p1.sb.from('library_docs').select('doc')).map(d => d.doc);
   assert.ok(pDocs.includes(pdoc)); assert.ok(!pDocs.includes(gdoc)); assert.ok(!pDocs.includes(adoc));
-  assert.equal(ok(await U.p3.sb.from('library_sections').select('id').eq('doc', gdoc)).length, 0);
-  assert.equal(ok(await U.p3.sb.from('library_adventure').select('id').eq('doc', adoc)).length, 0);
-  const hits = ok(await U.p3.sb.rpc('library_search', { p_query: 'zebrafish', p_doc: null }));
+  assert.equal(ok(await U.p1.sb.from('library_sections').select('id').eq('doc', gdoc)).length, 0);
+  assert.equal(ok(await U.p1.sb.from('library_adventure').select('id').eq('doc', adoc)).length, 0);
+  const hits = ok(await U.p1.sb.rpc('library_search', { p_query: 'zebrafish', p_doc: null }));
   assert.ok(hits.some(h => h.doc === pdoc)); assert.ok(!hits.some(h => h.doc === gdoc));
   // a DM sees both and can load the adventure into their campaign, but not into someone else's
   assert.equal(ok(await U.gmA.sb.from('library_sections').select('id').eq('doc', gdoc)).length, 1);
@@ -416,9 +435,21 @@ test('library: GM books and adventures stay with DMs, only admins install', asyn
   denied(await U.gmA.sb.storage.from('library').upload(`${pdoc}/img/x.jpg`, blob));
   ok(await admin.sb.storage.from('library').upload(`${pdoc}/img/x.jpg`, blob, { upsert: true }));
   ok(await admin.sb.storage.from('library').upload(`${gdoc}/img/x.jpg`, blob, { upsert: true }));
-  ok(await U.p3.sb.storage.from('library').createSignedUrl(`${pdoc}/img/x.jpg`, 60));
-  denied(await U.p3.sb.storage.from('library').createSignedUrl(`${gdoc}/img/x.jpg`, 60));
+  ok(await U.p1.sb.storage.from('library').createSignedUrl(`${pdoc}/img/x.jpg`, 60));
+  denied(await U.p1.sb.storage.from('library').createSignedUrl(`${gdoc}/img/x.jpg`, 60));
   ok(await U.gmA.sb.storage.from('library').createSignedUrl(`${gdoc}/img/x.jpg`, 60));
+  // a GM without the books can't unlock a picture by naming it in a handout or board of their own
+  const sneak = ok(await U.gmB.sb.from('handouts').insert({ campaign_id: B, kind: 'image', title: 'x', file_path: `lib:${gdoc}/img/x.jpg` }).select().single());
+  ok(await U.gmB.sb.rpc('reveal_handout', { p_handout: sneak.id, p_audience: 'party', p_users: [], p_announce: false }));
+  const sb2 = ok(await U.gmB.sb.from('vtt_boards').insert({ campaign_id: B, name: 'x', map_path: `lib:${gdoc}/img/x.jpg` }).select().single());
+  ok(await U.gmB.sb.from('vtt_state').upsert({ campaign_id: B, board_id: sb2.id }));
+  denied(await U.gmB.sb.storage.from('library').createSignedUrl(`${gdoc}/img/x.jpg`, 60)); denied(await U.gmB.sb.storage.from('library').download(`${gdoc}/img/x.jpg`));
+  ok(await U.gmB.sb.from('vtt_boards').delete().eq('id', sb2.id)); ok(await U.gmB.sb.from('handouts').delete().eq('id', sneak.id));
+  // taking the right back closes the books again, for their players too
+  ok(await admin.sb.rpc('admin_library_grant', { p_user: U.gmA.id, p_on: false }));
+  assert.equal(ok(await U.gmA.sb.from('library_docs').select('doc')).length, 0); assert.equal(ok(await U.p1.sb.from('library_docs').select('doc')).length, 0);
+  denied(await U.gmA.sb.storage.from('library').createSignedUrl(`${gdoc}/img/x.jpg`, 60));
+  ok(await admin.sb.rpc('admin_library_grant', { p_user: U.gmA.id, p_on: true })); // (the tabletop test below shares book pictures)
   // overview is admin only
   denied(await U.gmA.sb.rpc('admin_overview'));
   for (const d of [pdoc, gdoc, adoc]) execFileSync('psql', [process.env.SB_DB || 'postgresql://postgres:postgres@127.0.0.1:54322/postgres', '-qc', `delete from public.library_docs where doc = '${d}'`]);

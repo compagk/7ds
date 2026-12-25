@@ -1,6 +1,7 @@
 // Campaign chat (channels) and private messages.
 import { sb, S, $, $$, esc, q, toast, fail, act, dialog, closeDialog, fmt, on, isGM, nameOf, route, avatar, uploadFile, hydrateFiles, timeOnly, confirmBox } from './core.js';
 import { rollCard } from './dice.js';
+import { readHref, popOut } from './popout.js';
 import { loadUnread, refreshNav } from './campaign.js';
 import { nick, chatName, subName, nickDialog, onNicks } from './nicks.js';
 
@@ -195,7 +196,7 @@ class MessageView {
         ${m.pinned ? '<div class="pin">📌 Pinned</div>' : ''}
         ${roll ? rollCard(roll) : `<div class="txt">${fmt(m.body, names)}${m.edited_at ? ' <small class="note">(edited)</small>' : ''}</div>`}
         ${m.handout_id ? `<a class="btn small" href="${route('handouts', m.handout_id)}">Open handout</a>` : ''}
-        ${m.attachment_path ? (/\.pdf$/i.test(m.attachment_path) ? `<a class="btn small" data-file="${esc(m.attachment_path)}" target="_blank" rel="noopener">📄 Open PDF</a>` : `<img class="att" data-file="${esc(m.attachment_path)}" alt="Shared picture">`) : ''}
+        ${m.attachment_path ? (/\.pdf$/i.test(m.attachment_path) ? `<a class="btn small" data-read href="${esc(readHref({ file: m.attachment_path, title: 'Shared in chat' }))}">📄 Open PDF</a>` : `<img class="att" data-file="${esc(m.attachment_path)}" alt="Shared picture">`) : ''}
         ${groups ? `<div class="reacts">${groups}</div>` : ''}</div>
         <div class="tools">${this.reactions ? EMOJI.slice(0, 4).map(e => `<button data-react="${e}" data-id="${m.id}" aria-label="React ${e}">${e}</button>`).join('') + `<button data-more="${m.id}" aria-label="More reactions">＋</button>` : ''}<button data-reply="${m.id}" aria-label="Reply">↪</button>
         ${this.canPin ? `<button data-pin="${m.id}" aria-label="${m.pinned ? 'Unpin' : 'Pin'}">📌</button>` : ''}${m.author === S.user.id && !m.roll_id ? `<button data-edit="${m.id}" aria-label="Edit">✎</button>` : ''}${(m.author === S.user.id && !m.roll_id) || isGM() ? `<button data-del="${m.id}" aria-label="Delete">🗑</button>` : ''}</div></div>`;
@@ -205,7 +206,7 @@ class MessageView {
     html += '<button type="button" class="jumpnow" hidden></button>';
     this.el.innerHTML = html;
     hydrateFiles(this.el);
-    $$('img.att', this.el).forEach(i => i.onclick = () => window.open(i.src, '_blank', 'noopener'));
+    $$('img.att', this.el).forEach(i => i.onclick = () => popOut(/^(giphy|site):/.test(i.dataset.file) ? i.src : { file: i.dataset.file, title: 'Shared in chat' }));
     if (toBottom) this.follow = true;
     if (this.follow) { this.unseen = 0; this.bottom(); }
     this.jump();
