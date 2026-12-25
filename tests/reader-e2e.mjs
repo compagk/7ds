@@ -69,6 +69,13 @@ await step('the owner lets another DM in by name, and closes the books again', a
   let w = await read(R, 'doc=gm-manual'); await w.waitForSelector('canvas'); await w.close();
   await box.click(); await O.waitForSelector('.toast:has-text("are closed for")'); w = await read(R, 'doc=gm-manual'); await w.waitForFunction(() => document.querySelector('#title').textContent === 'Not available');
 });
+await step('the owner uploads several book PDFs at once, told apart by their names', async () => {
+  sql(`update public.library_docs set pdf_path = null where doc in ('player-handbook','gm-manual')`); await O.reload(); await O.waitForSelector('#pdf');
+  const f = name => ({ name, mimeType: 'application/pdf', buffer: PDF });
+  await O.setInputFiles('#pdf', [f('gm-manual (1).pdf'), f('notes.pdf')]); await O.click('#uppdf'); await O.waitForSelector('.toast.err:has-text("notes.pdf")');
+  await O.setInputFiles('#pdf', [f('gm-manual (1).pdf'), f('player-handbook.pdf')]); await O.click('#uppdf'); await O.waitForSelector('.toast:has-text("2 PDFs uploaded")');
+  const rows = ok(await owner.sb.from('library_docs').select('doc,pdf_path').in('doc', ['player-handbook', 'gm-manual'])); for (const r of rows) assert.equal(r.pdf_path, `${r.doc}/${r.doc}.pdf`);
+});
 await step('the character builder opens the handbook in the same way', async () => {
   const B = await M.context().newPage(); await B.goto(BASE + '/builder/'); await B.waitForSelector('#bbook:visible'); const w = await pop(B, '#bbook'); await w.waitForSelector('canvas'); await w.close();
 });

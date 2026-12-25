@@ -15,8 +15,8 @@ export async function page(m) {
      <button class="primary" id="install">Install</button><pre id="log" class="note" style="white-space:pre-wrap;max-height:260px;overflow:auto"></pre></section>
     <section class="card"><h2>Book images</h2><p>Choose the <span class="kbd">images</span> folder that came with the bundles (or one book's folder inside it). Files go to private storage that only that book's readers can open.</p>
      <label class="fld"><span>Images folder</span><input type="file" id="imgs" webkitdirectory multiple></label><button id="upimgs">Upload images</button><p class="note" id="imglog"></p></section>
-    <section class="card"><h2>Original PDFs</h2><p>Upload the web-sized PDF for a book so readers can open the original page. Up to 50 MB each.</p>
-     <div class="grid2"><label class="fld"><span>Book</span><select id="pdfdoc">${o.docs.map(d => `<option value="${d.doc}">${esc(d.title)}</option>`).join('')}</select></label><label class="fld"><span>PDF</span><input type="file" id="pdf" accept="application/pdf"></label></div>
+    <section class="card"><h2>Original PDFs</h2><p>Upload the web-sized PDF for a book so readers can open the original page. Up to 50 MB each. Choose several at once if each is named after its book: ${o.docs.filter(d => d.kind === 'book').map(d => `<span class="kbd">${esc(d.doc)}.pdf</span>`).join(', ')}.</p>
+     <div class="grid2"><label class="fld"><span>Book (for one file with another name)</span><select id="pdfdoc">${o.docs.map(d => `<option value="${d.doc}">${esc(d.title)}</option>`).join('')}</select></label><label class="fld"><span>PDFs</span><input type="file" id="pdf" accept="application/pdf" multiple></label></div>
      <button id="uppdf">Upload PDF</button><p class="note" id="pdflog"></p></section>
    </div><div>
     <section class="card"><h2>Who can open your GM books</h2><p>Only you, and the people you switch on here. They can read every GM book and load the adventures into campaigns of their own, so do this only for someone you have given the game to.</p>
@@ -64,12 +64,19 @@ export async function page(m) {
     toast(failed ? `${failed} images did not upload. Run it again to retry.` : 'Images uploaded.', { err: !!failed });
   });
   act($('#uppdf'), async () => {
-    const f = $('#pdf').files[0], doc = $('#pdfdoc').value; if (!f || !doc) { toast('Choose a book and a PDF.', { err: true }); return; }
-    if (f.size > 50 * 1024 * 1024) { toast('That PDF is over 50 MB. Use the web-sized version.', { err: true }); return; }
-    $('#pdflog').textContent = 'Uploading…';
-    const path = `${doc}/${doc}.pdf`;
-    await q(sb.storage.from('library').upload(path, f, { upsert: true, contentType: 'application/pdf' }));
-    await q(sb.rpc('admin_set_pdf', { p_doc: doc, p_path: path }));
-    $('#pdflog').textContent = 'Uploaded.'; toast('PDF uploaded.');
+    const files = [...$('#pdf').files], picked = $('#pdfdoc').value; if (!files.length) { toast('Choose the PDFs first.', { err: true }); return; }
+    // "gm-manual.pdf", or "gm-manual (1).pdf" when it was downloaded twice, belongs to the book gm-manual.
+    const list = files.map(f => { const n = f.name.replace(/( ?\(\d+\))?\.pdf$/i, '').toLowerCase(); return [f, o.docs.find(d => d.doc === n)?.doc || (files.length === 1 ? picked : '')]; });
+    const lost = list.find(x => !x[1]), big = files.find(f => f.size > 50 * 1024 * 1024);
+    if (lost) { toast(`“${esc(lost[0].name)}” isn’t named after a book. Upload it on its own and pick its book.`, { err: true }); return; }
+    if (big) { toast(`“${esc(big.name)}” is over 50 MB. Use the web-sized version.`, { err: true }); return; }
+    for (const [k, [f, doc]] of list.entries()) {
+      $('#pdflog').textContent = `Uploading ${k + 1} of ${list.length}: ${f.name}…`;
+      const path = `${doc}/${doc}.pdf`;
+      await q(sb.storage.from('library').upload(path, f, { upsert: true, contentType: 'application/pdf' }));
+      await q(sb.rpc('admin_set_pdf', { p_doc: doc, p_path: path }));
+    }
+    (await import('./library.js').catch(() => ({}))).resetLibraryCache?.();
+    $('#pdflog').textContent = 'Uploaded.'; toast(list.length > 1 ? `${list.length} PDFs uploaded.` : 'PDF uploaded.');
   });
 }
