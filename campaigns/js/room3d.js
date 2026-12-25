@@ -403,12 +403,12 @@ export function openRoom({ T, scene, camera, redraw, anisotropy = 4 }) {
   // ---- a little life: fire flickers and the hologram turns, ten times a second at most, and only
   // while this computer keeps up easily.
   const still = matchMedia('(prefers-reduced-motion: reduce)').matches || matchMedia('(pointer: coarse)').matches;
+  const v = new T.Vector3(), inView = o => { for (let p = o; p; p = p.parent) if (!p.visible) return false; o.getWorldPosition(v).project(camera); return v.z < 1 && Math.abs(v.x) < 1.05 && Math.abs(v.y) < 1.1; };
   let next = 0, drew = 0, slow = 0, off = still;
   function tick(now) {
     if (off || !root.visible) return false;
-    if (drew) { const d = now - drew; drew = 0; if (d < 500) slow = d > 45 ? slow + 1 : Math.max(0, slow - 0.25); if (slow > 8) { off = true; return false; } }
-    if (now < next || document.hidden) return false;
-    next = now + 100; const t = now / 1000;
+    if (drew) { const d = now - drew; drew = 0; if (d < 500) slow = d > 30 ? slow + 1 : Math.max(0, slow - 0.25); if (slow > 8) { off = true; return false; } }
+    if (now < next || document.hidden) return false; next = now + 100; if (![...moving, ...(holo ? [holo] : [])].some(inView)) return false; const t = now / 1000;
     for (const m of moving) { const p = m.userData.p; m.scale.set(1 + Math.sin(t * 7 + p) * 0.1, 1 + Math.sin(t * 9.1 + p * 2) * 0.13 + Math.sin(t * 5.3 + p) * 0.08, 1); }
     if (holo) holo.rotation.y = t * 0.35;
     drew = now; return true;

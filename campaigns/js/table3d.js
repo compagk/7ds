@@ -5,6 +5,7 @@
 // way the 2D view does, so the server's rules still decide who may move what.
 import { readHeights, makeLand } from './land3d.js';
 import { quicken } from './pointfind.js';
+import { graphics, howToDraw } from './gfx3d.js';
 let T = null;
 
 const TOUCHES = ['pointermove', 'pointerdown', 'wheel', 'keydown'];
@@ -13,13 +14,19 @@ const W = 100; // world width of the visible part of the map
 export async function open3d(wrap, ctx) {
   T = T || await import('../../vendor/three-3d.js');
   const loader = await modelLoader(T);
-  const renderer = new T.WebGLRenderer({ antialias: true });
-  renderer.setPixelRatio(Math.min(2, devicePixelRatio || 1));
+  // lean: this device has modest graphics, so the picture is made with less work: plainer light on the
+  // pieces, no smoothing of edges, and only as many dots as an ordinary screen while things move.
+  const how = howToDraw(), lean = how.lean;
+  const renderer = new T.WebGLRenderer({ antialias: !lean, powerPreference: 'high-performance' }); // (a computer with two graphics cards uses the fast one)
+  renderer.setPixelRatio(Math.min(lean ? 1.5 : 2, devicePixelRatio || 1));
   renderer.shadowMap.enabled = true;
+  // Near things first, then the ground, then the room, so that what is hidden behind is never coloured in.
+  const depth = r => r.object === ground ? 1 : r.material.isMeshBasicMaterial ? 2 : 0;
+  renderer.setOpaqueSort((a, b) => a.groupOrder - b.groupOrder || a.renderOrder - b.renderOrder || depth(a) - depth(b) || a.z - b.z || a.id - b.id);
   renderer.domElement.className = 'v3d-canvas';
   wrap.append(renderer.domElement);
   const ui = document.createElement('div'); ui.className = 'v3d-ui';
-  ui.innerHTML = '<button class="small" data-v3="left" title="Turn your own view (nobody else\'s)" aria-label="Turn my view left">↶</button><button class="small" data-v3="right" title="Turn your own view (nobody else\'s)" aria-label="Turn my view right">↷</button><button class="small" data-v3="reset" title="Back to the starting view">⟲ View</button><button class="small" data-v3="top" title="Look straight down">⬇ Top</button><button class="small" data-v3="room" title="Sit down at the table and look around the game room. ↶ and ↷ turn you to the other walls">🏰 Room</button><span class="seg v3d-sea" hidden role="group" aria-label="Views of the sea"><button class="small" data-v3="ships" title="Both ships in the picture">⛵ Ships</button><button class="small" data-v3="deck" title="Close to your own deck">🧍 Deck</button><button class="small" data-v3="film" title="The view turns to the action by itself, unless you are moving it">🎬 Follow</button></span><span class="v3d-hint">Your view is your own: drag to turn · right-drag or two fingers to pan · scroll to zoom</span>';
+  ui.innerHTML = '<button class="small" data-v3="left" title="Turn your own view (nobody else\'s)" aria-label="Turn my view left">↶</button><button class="small" data-v3="right" title="Turn your own view (nobody else\'s)" aria-label="Turn my view right">↷</button><button class="small" data-v3="reset" title="Back to the starting view">⟲ View</button><button class="small" data-v3="top" title="Look straight down">⬇ Top</button><button class="small" data-v3="room" title="Sit down at the table and look around the game room. ↶ and ↷ turn you to the other walls">🏰 Room</button><span class="seg v3d-sea" hidden role="group" aria-label="Views of the sea"><button class="small" data-v3="ships" title="Both ships in the picture">⛵ Ships</button><button class="small" data-v3="deck" title="Close to your own deck">🧍 Deck</button><button class="small" data-v3="film" title="The view turns to the action by itself, unless you are moving it">🎬 Follow</button></span><span class="v3d-hint">Your view is your own: drag or Q E to turn · W A S D or right-drag to move · Z up, X down · scroll to zoom</span>';
   wrap.append(ui);
 
   const scene = new T.Scene(); scene.background = new T.Color('#0b1620');
@@ -32,7 +39,7 @@ export async function open3d(wrap, ctx) {
   const controls = new T.OrbitControls(camera, renderer.domElement);
   controls.maxPolarAngle = Math.PI / 2 - 0.04; controls.minDistance = 5; controls.maxDistance = 600; controls.screenSpacePanning = false;
 
-  const ground = new T.Mesh(new T.PlaneGeometry(1, 1), new T.MeshStandardMaterial({ color: 0xffffff, roughness: 0.95 }));
+  const ground = new T.Mesh(new T.PlaneGeometry(1, 1), lean ? new T.MeshLambertMaterial({ color: 0xffffff }) : new T.MeshStandardMaterial({ color: 0xffffff, roughness: 0.95 }));
   ground.rotation.x = -Math.PI / 2; ground.receiveShadow = true; scene.add(ground);
   let fogCv = document.createElement('canvas'), fogTex = null;
   const fog = new T.Mesh(ground.geometry, new T.MeshBasicMaterial({ transparent: true, depthWrite: false }));
@@ -58,7 +65,8 @@ export async function open3d(wrap, ctx) {
   const tokObjs = new Map(), propObjs = new Map(), models = new Map();
   let sea = null, seaMod = null; // a board at sea: moving water and ships (sea3d.js)
   let room = null; // the game room the table stands in (room3d.js); a board at sea has the open water instead
-  const roomFits = () => { if (!room) return; room.show(!sea); room.fit(W, D); room.board(ground.visible); if (!sea) controls.maxDistance = 300 * room.scale(); };
+  const dense = Math.min(lean ? 1.5 : 2, devicePixelRatio || 1), gfx = graphics({ wrap, ui, renderer, how, reopen: () => ctx.reopen(), apply: () => useGfx(), tryOut: how => tryOut(how) });
+  const roomFits = () => { if (!room) return; room.show(!sea && gfx.room); if (!gfx.room) return; room.fit(W, D); room.board(ground.visible); if (!sea) controls.maxDistance = 300 * room.scale(); };
 
   // map fraction (0..1 of the whole map) <-> world
   const toWorld = (x, y) => [((x - crop.x) / crop.w - 0.5) * W, ((y - crop.y) / crop.h - 0.5) * D];
@@ -90,10 +98,11 @@ export async function open3d(wrap, ctx) {
 
   // ---------------------------------------------------------------- ground and fog
   // Gives the ground its hills, or makes it flat again. The fog lies over the same shape.
+  let simp = null; // leaves out the points of the land that make no difference
   function setLand(l) {
     for (const m of [...landG.children]) { landG.remove(m); m.geometry.dispose(); m.material.dispose(); }
     if (ground.geometry !== flat) ground.geometry.dispose();
-    land = l; heights.clear(); wallU.uCourse.value = l ? cellW * 0.32 : 0; ground.geometry = l ? l.surface() : flat; ground.castShadow = !!l;
+    land = l; heights.clear(); wallU.uCourse.value = l ? cellW * 0.32 : 0; ground.geometry = l ? l.surface(simp) : flat; ground.castShadow = !!l;
     fog.geometry = ground.geometry; if (!l) return;
     for (const g of l.sides()) { const m = new T.Mesh(g, new T.MeshStandardMaterial({ map: ground.material.map, color: 0x8d8478, roughness: 1, side: T.DoubleSide })); m.receiveShadow = true; landG.add(m); }
   }
@@ -116,7 +125,7 @@ export async function open3d(wrap, ctx) {
     controls.minDistance = 5; controls.maxDistance = 600; camera.near = 0.5; camera.far = 6000; camera.updateProjectionMatrix();
     for (const o of propObjs.values()) { propsG.remove(o); freePiece(o); } propObjs.clear(); for (const o of tokObjs.values()) { tokensG.remove(o); freePiece(o); } tokObjs.clear();
   }
-  function seaUi(on) { ui.querySelector('.v3d-sea').hidden = !on; ui.querySelector('[data-v3=room]').hidden = on; ui.classList.toggle('sea', on); if (on) { const f = ui.querySelector('[data-v3=film]'); f.classList.toggle('on', sea.filming()); f.setAttribute('aria-pressed', sea.filming()); } }
+  function seaUi(on) { ui.querySelector('.v3d-sea').hidden = !on; ui.querySelector('[data-v3=room]').hidden = on || !gfx.room; ui.classList.toggle('sea', on); if (on) { const f = ui.querySelector('[data-v3=film]'); f.classList.toggle('on', sea.filming()); f.setAttribute('aria-pressed', sea.filming()); } }
   ui.querySelector('[data-v3=ships]').onclick = () => sea?.whole();
   ui.querySelector('[data-v3=deck]').onclick = () => sea?.deck();
   ui.querySelector('[data-v3=film]').onclick = () => { if (!sea) return; sea.film(!sea.filming()); seaUi(true); };
@@ -155,10 +164,11 @@ export async function open3d(wrap, ctx) {
         g.strokeStyle = 'rgba(255,255,255,.22)'; g.lineWidth = lw * 2.4; g.stroke();
         g.strokeStyle = 'rgba(0,0,0,.5)'; g.lineWidth = lw; g.stroke();
       }
-      const tex = new T.CanvasTexture(cv); tex.colorSpace = T.SRGBColorSpace; tex.anisotropy = renderer.capabilities.getMaxAnisotropy();
+      const tex = new T.CanvasTexture(cv); tex.colorSpace = T.SRGBColorSpace; tex.anisotropy = Math.min(lean ? 4 : 16, renderer.capabilities.getMaxAnisotropy());
       ground.material.map?.dispose(); ground.material.map = tex; ground.material.color.set(0xffffff);
     } else { ground.material.map = null; ground.material.color.set('#c8b88f'); }
     ground.material.needsUpdate = true;
+    if (high && !simp) { simp = await import('../../vendor/meshopt/simplifier.js').then(async m => { await m.MeshoptSimplifier.ready; return m.MeshoptSimplifier; }).catch(() => null); if (dead) return; }
     setLand(img && high && !rot ? makeLand(T, readHeights(high), { W, D, cell: cellW, crop }) : null);
     sun.shadow.camera.left = -W * 0.7; sun.shadow.camera.right = W * 0.7; sun.shadow.camera.top = D * 0.7; sun.shadow.camera.bottom = -D * 0.7; sun.shadow.camera.updateProjectionMatrix();
     roomFits(); if (first) home();
@@ -225,7 +235,7 @@ export async function open3d(wrap, ctx) {
   // grid: uLP its centre on the table, uLR its turn (cos, sin), uLO where its squares start and uLS
   // the square size, both in the piece's own frame.
   function patched(mt, grid, mode, pu) {
-    if (!mt || !mt.isMeshStandardMaterial) return mt;
+    if (!mt || !(mt.isMeshStandardMaterial || mt.isMeshLambertMaterial)) return mt;
     const key = (grid ? 'g' : '') + mode;
     let cache = pu.mats.get(mt); if (!cache) pu.mats.set(mt, cache = {});
     if (cache[key]) return cache[key];
@@ -254,7 +264,15 @@ export async function open3d(wrap, ctx) {
     const k = across / Math.max(size.x, size.z, 1e-6);
     const holder = new T.Group(); holder.userData.model = true; holder.userData.foot = [size.x * k, size.z * k]; obj.position.set(-mid.x, -box.min.y, -mid.z); holder.add(obj); holder.scale.setScalar(k);
     if (see < 1) holder.traverse(o => { if (o.isMesh) { o.material = (Array.isArray(o.material) ? o.material : [o.material]).map(mt => { const c = mt.clone(); c.transparent = true; c.opacity = see; return c; }); if (o.material.length === 1) o.material = o.material[0]; } });
+    if (lean) holder.traverse(o => { if (o.isMesh) o.material = Array.isArray(o.material) ? o.material.map(plainer) : plainer(o.material); });
     quicken(T, holder); return holder;
+  }
+  // The same surface without the costly shine.
+  const plain = new WeakMap();
+  function plainer(m) {
+    if (!m?.isMeshStandardMaterial) return m; let p = plain.get(m); if (p) return p;
+    p = new T.MeshLambertMaterial({ color: m.color, map: m.map, emissive: m.emissive, emissiveMap: m.emissiveMap, emissiveIntensity: m.emissiveIntensity, side: m.side, transparent: m.transparent, opacity: m.opacity, alphaTest: m.alphaTest, vertexColors: m.vertexColors, flatShading: m.flatShading });
+    p.name = m.name; plain.set(m, p); return p;
   }
   // The piece's biggest flat top: upward-facing faces grouped by height, the height with the most
   // area wins, and its outline (in the piece's own frame) sets the squares: as many whole squares as
@@ -673,26 +691,76 @@ export async function open3d(wrap, ctx) {
   // ---------------------------------------------------------------- loop
   let raf = 0;
   // Water is drawn all the time, so a slow device gets a coarser picture rather than a jerky one.
-  let slowN = 0, slowT = 0, sharp = Math.min(2, devicePixelRatio || 1);
+  let slowN = 0, slowT = 0, sharp = dense;
   function easeOff() { const n = performance.now(), d = n - slowT; slowT = n; if (d > 500) return; slowN = d > 38 ? slowN + 1 : Math.max(0, slowN - 0.5); if (slowN > 45 && sharp > 0.6) { slowN = 0; sharp = Math.max(0.6, sharp * 0.72); renderer.setPixelRatio(sharp); resize(); } }
-  // On a flat board the same happens only while the view moves: once it rests it is drawn sharp again.
-  let soft = false, coarse = sharp, slowM = 0, lastMove = 0, drew = false;
+  // On a flat board the same happens only while things move, and more so on a slow device: once they
+  // rest it is drawn sharp again. A very fine screen has four times the pixels of an ordinary one, more
+  // than anyone sees in a moving picture.
+  const MOVING = Math.min(dense, lean ? 1 : 1.5); let soft = false, coarse = MOVING, slowM = 0, lastMove = 0, drew = false;
   function pace(quiet) {
     if (quiet) return; const n = performance.now(), d = n - lastMove; lastMove = n; if (d > 1000 || !drew) return; // (a rest between two moves says nothing about speed)
     slowM = d > 26 ? slowM + 1 : Math.max(0, slowM - 0.5);
-    if (slowM > 6 && coarse > (d > 40 ? 0.6 : 1)) { slowM = 0; coarse = Math.max(0.6, coarse * 0.72); soft = false; }
+    if (gfx.q !== 'full' && slowM > 6 && coarse > (d > 40 ? 0.6 : 1)) { slowM = 0; coarse = Math.max(0.6, coarse * 0.72); soft = false; if (coarse < 1 && !lean) gfx.tooSlow(); }
     if (coarse < sharp && !soft) { soft = true; renderer.setPixelRatio(coarse); size(); }
   }
   // Nobody has touched this window for a while: the room's fire rests, and so does the graphics card.
   let touched = performance.now(); const touch = () => { touched = performance.now(); }; for (const k of TOUCHES) addEventListener(k, touch, { passive: true });
-  const loop = () => { raf = requestAnimationFrame(loop); if (drag?.next) dragOn(); if (sliding.size) slideOn(performance.now()); if (pings.length) stepPings(performance.now()); if (sea && !document.hidden && wrap.isConnected) { easeOff(); sea.step(performance.now()); dirty = true; }
+  // Moving and turning with the keys: the view picks up speed and comes to rest softly, and goes as far
+  // in a second on a slow computer as on a fast one. Uneven waits between pictures are evened out.
+  const want = { x: 0, y: 0, r: 0, h: 0 }, speed = { x: 0, y: 0, r: 0, h: 0 }; let glideT = 0, beat = 1 / 60;
+  function glide(now) {
+    const d = glideT ? Math.min(0.25, Math.max(0, (now - glideT) / 1000)) : beat; glideT = now; beat += (d - beat) * 0.3;
+    const k = 1 - Math.exp(-beat / 0.08); let going = false;
+    for (const a in want) { speed[a] += (want[a] - speed[a]) * k; if (!want[a] && Math.abs(speed[a]) < 0.01) speed[a] = 0; going ||= !!speed[a] || !!want[a]; }
+    if (!going) { glideT = 0; return; }
+    if (speed.h) rise(speed.h * beat); if (speed.r) spin(speed.r * 100 * beat); if (speed.x || speed.y) pan(speed.x, speed.y, beat);
+  }
+  // Raises or lowers the camera, still looking at the same spot, down to just above the table.
+  function rise(k) {
+    const c = controls.target, p = camera.position, flat = Math.hypot(p.x - c.x, p.z - c.z);
+    p.y = Math.max(c.y + flat * 0.06 + 1, p.y + p.distanceTo(c) * 0.8 * k); controls.update(); look();
+  }
+  // Slides this person's view across the table. x = right, y = forward, in screen terms; the step
+  // grows with how far the camera is from what it looks at.
+  function pan(x, y, dt) {
+    const fwd = new T.Vector3().subVectors(controls.target, camera.position).setY(0);
+    if (fwd.lengthSq() < 1e-6) fwd.set(0, 0, -1); else fwd.normalize(); // looking straight down: forward is up the screen
+    const right = new T.Vector3(-fwd.z, 0, fwd.x), k = camera.position.distanceTo(controls.target) * 0.9 * dt;
+    const move = right.multiplyScalar(x * k).add(fwd.multiplyScalar(y * k)), lim = Math.max(W, D) * 0.75;
+    move.x = Math.max(-lim, Math.min(lim, controls.target.x + move.x)) - controls.target.x;
+    move.z = Math.max(-lim, Math.min(lim, controls.target.z + move.z)) - controls.target.z;
+    camera.position.add(move); controls.target.add(move); controls.update(); look();
+  }
+  const loop = (now = performance.now()) => { raf = requestAnimationFrame(loop); if (glideT || want.x || want.y || want.r || want.h) glide(now); if (drag?.next) dragOn(); if (sliding.size) slideOn(performance.now()); if (pings.length) stepPings(performance.now()); if (sea && !document.hidden && wrap.isConnected) { easeOff(); sea.step(performance.now()); dirty = true; }
     // The room's fire and hologram move on their own; nothing else did, so the shadows stay as they are.
-    if (soft && !dirty && !sea && !drag && performance.now() - lastMove > 220) { soft = false; renderer.setPixelRatio(sharp); resize(); }
-    const quiet = !dirty && !sea && performance.now() - touched < 20000 && !!room?.tick(performance.now()); if (!dirty && !quiet) { drew = false; return; }
-    room?.look(); if (!sea) pace(quiet); renderer.shadowMap.autoUpdate = shade || !!sea; drew = dirty; dirty = shade = false; renderer.render(scene, camera); };
+    if (soft && !dirty && !sea && !drag && performance.now() - lastMove > (lean ? 450 : 220)) { soft = false; renderer.setPixelRatio(sharp); resize(); }
+    const quiet = !dirty && !sea && performance.now() - touched < 20000 && gfx.room && !lean && !!room?.tick(performance.now()); if (!dirty && !quiet) { drew = false; return; }
+    if (gfx.room) room?.look(); if (!sea) pace(quiet); const going = drew; renderer.shadowMap.autoUpdate = shade || !!sea; drew = dirty; dirty = shade = false; renderer.render(scene, camera); if (!quiet) gfx.drawn(performance.now(), going, renderer.info); };
+  // The ⚙️ Graphics box: what this person chose for this device.
+  let asked = null;
+  const loadRoom = () => asked ||= import('./room3d.js').then(m => { if (dead) return; room = m.openRoom({ T, scene, camera, redraw, anisotropy: renderer.capabilities.getMaxAnisotropy() }); roomFits(); redraw(); }).catch(e => { asked = null; console.warn('The game room could not be drawn:', e.message); });
+  function draws(q, moving) { sun.castShadow = q !== 'light'; renderer.setPixelRatio(q === 'light' ? Math.min(1, dense) : moving && q === 'auto' ? MOVING : dense); }
+  function useGfx() {
+    draws(gfx.q); sharp = renderer.getPixelRatio(); coarse = gfx.q === 'auto' ? MOVING : sharp; soft = false; slowM = slowN = 0;
+    ui.querySelector('[data-v3=room]').hidden = !!sea || !gfx.room; if (gfx.room) loadRoom(); roomFits(); resize(); redraw();
+  }
+  // Draws this board a while in one way, turning the view, and says how long one picture takes.
+  // Reading a dot back makes the browser wait until the graphics card is really done.
+  async function tryOut(how) {
+    if (how.room) await loadRoom(); await new Promise(r => setTimeout(r, 60)); if (dead) throw new Error('the table was closed');
+    const p = camera.position.clone(), q = camera.quaternion.clone(), gl = renderer.getContext(), dot = new Uint8Array(4), took = [], c = controls.target;
+    const once = () => { const t = performance.now(); if (how.room) room?.look(); renderer.render(scene, camera); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, dot); return performance.now() - t; };
+    try {
+      room?.show(how.room && !sea); draws(how.q, true); size(); renderer.shadowMap.autoUpdate = true; once(); renderer.shadowMap.autoUpdate = !!sea; once();
+      const t0 = performance.now(), dx = p.x - c.x, dz = p.z - c.z;
+      for (let i = 1; i <= 36 && (i < 6 || performance.now() - t0 < 1500); i++) { const a = i / 36 * Math.PI * 2; camera.position.set(c.x + dx * Math.cos(a) - dz * Math.sin(a), p.y, c.z + dx * Math.sin(a) + dz * Math.cos(a)); camera.lookAt(c); took.push(once()); }
+    } finally { camera.position.copy(p); camera.quaternion.copy(q); useGfx(); }
+    return took.reduce((a, b) => a + b, 0) / took.length;
+  }
+  if (gfx.q !== 'auto') useGfx(); ui.querySelector('[data-v3=room]').hidden = !gfx.room;
   resize(); home(); loop();
   // The board comes first; the room follows as soon as the browser has a moment.
-  import('./room3d.js').then(m => { if (dead) return; room = m.openRoom({ T, scene, camera, redraw, anisotropy: renderer.capabilities.getMaxAnisotropy() }); roomFits(); redraw(); }).catch(e => console.warn('The game room could not be drawn:', e.message));
+  if (gfx.room) loadRoom();
 
   return {
     // What the last picture took (used by the browser tests).
@@ -703,18 +771,8 @@ export async function open3d(wrap, ctx) {
     ping, pick, cursors, mapAt, sea: () => sea, room: () => room,
     cursorCount: () => curObjs.size, // (used by the browser tests)
     highlight(m) { lit = m; applyLit(); },
-    // Slide this person's view across the table (keyboard panning). x = right, y = forward, in
-    // screen terms; the step grows with how far the camera is from what it looks at.
-    pan(x, y, dt) {
-      const fwd = new T.Vector3().subVectors(controls.target, camera.position).setY(0);
-      if (fwd.lengthSq() < 1e-6) fwd.set(0, 0, -1); else fwd.normalize(); // looking straight down: forward is up the screen
-      const right = new T.Vector3(-fwd.z, 0, fwd.x), k = camera.position.distanceTo(controls.target) * 0.9 * dt;
-      const move = right.multiplyScalar(x * k).add(fwd.multiplyScalar(y * k));
-      const lim = Math.max(W, D) * 0.75;
-      move.x = Math.max(-lim, Math.min(lim, controls.target.x + move.x)) - controls.target.x;
-      move.z = Math.max(-lim, Math.min(lim, controls.target.z + move.z)) - controls.target.z;
-      camera.position.add(move); controls.target.add(move); controls.update(); look();
-    },
+    // The keys held down: x = right, y = forward, r = turn (1 as the ↷ button), h = up, each -1 to 1.
+    steer(x, y, r, h) { Object.assign(want, { x, y, r, h }); },
     // How high a token stands (used by the browser tests).
     tokenY: id => { const o = tokObjs.get(id); return (o && sliding.has(o) ? o.userData.goal.y : o?.position.y) ?? null; },
     // This person's camera (used by the browser tests).

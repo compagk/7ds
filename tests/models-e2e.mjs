@@ -85,4 +85,19 @@ await step('a token dragged onto solid scenery climbs it, and another person see
   await G.mouse.move(a.x, a.y - 8); await G.mouse.down(); await G.mouse.move(b.x, b.y - 60, { steps: 8 }); await G.waitForTimeout(500); const up = await high(G, t.id); await G.mouse.up(); await G.waitForTimeout(1500);
   assert.ok(up > 3, `stands at ${up}`); assert.ok(Math.abs(await high(G, t.id) - await high(M, t.id)) < 0.01, 'both see it at the same height'); assert.ok(await high(M, t.id) > 3);
 });
+await step('the graphics box: a speed test, and choices that stay on this device', async () => {
+  await show(two); await M.waitForTimeout(1500); await drawn(M, 1); const shot = async () => { await M.evaluate(() => document.querySelector('#v3dwrap').__t3.update()); await M.waitForTimeout(500); return stats(M); }, cam = () => M.evaluate(() => document.querySelector('#v3dwrap').__t3.camPos()), before = await shot(), at = await cam();
+  await M.click('[data-v3=gfx]'); await M.click('[data-g=test]'); await M.waitForSelector('[data-g=out] table', { timeout: 60000 }); assert.equal(await M.locator('[data-g=out] tr').count(), 4); assert.deepEqual(await cam(), at, 'the view is back where it was');
+  await M.uncheck('[data-g=room]'); const bare = await shot(); assert.ok(bare.triangles < before.triangles - 10000, `${bare.triangles} of ${before.triangles}`); assert.ok(await M.locator('[data-v3=room]').isHidden());
+  await M.check('[name=v3dq][value=light]'); const light = await shot(); assert.ok(light.triangles < bare.triangles, 'no shadows');
+  await M.reload(); await M.waitForFunction(() => document.querySelector('#v3dwrap')?.__t3?.stats().models === 1); await M.click('[data-v3=gfx]'); assert.ok(!await M.isChecked('[data-g=room]')); assert.ok(await M.isChecked('[name=v3dq][value=light]')); assert.ok((await shot()).triangles <= light.triangles);
+  await M.check('[data-g=room]'); await M.check('[name=v3dq][value=auto]'); await M.waitForTimeout(1500); assert.ok((await shot()).triangles > bare.triangles); assert.ok(await M.locator('[data-v3=room]').isVisible());
+  await M.check('[data-g=show]'); await M.click('[data-v3=gfx]'); await M.keyboard.down('e'); await M.waitForTimeout(2500); await M.keyboard.up('e'); assert.match(await M.innerText('.v3d-meter'), /pictures a second/);
+});
+await step('keys: W moves, Q and E turn, Z and X go up and down, and the view comes to rest', async () => {
+  const cam = () => M.evaluate(() => document.querySelector('#v3dwrap').__t3.camPos()), press = async k => { await M.keyboard.down(k); await M.waitForTimeout(500); await M.keyboard.up(k); await M.waitForTimeout(900); return cam(); };
+  await M.click('[data-v3=reset]'); await M.waitForTimeout(300); const a = await cam(), w = await press('w'); assert.ok(w[2] < a[2] - 5 && Math.abs(w[1] - a[1]) < 0.1, `${a} ${w}`); await M.waitForTimeout(300); assert.deepEqual(await cam(), w, 'at rest');
+  await M.click('[data-v3=reset]'); await M.waitForTimeout(300); const e = await press('e'), q = await press('q'); assert.ok(Math.abs(e[0]) > 10, String(e)); assert.ok(Math.abs(q[0]) < Math.abs(e[0]), String(q)); await M.click('[data-v3=right]'); assert.ok(Math.sign((await cam())[0]) === Math.sign(e[0]), 'E turns like the ↷ button');
+  await M.click('[data-v3=reset]'); await M.waitForTimeout(300); const up = await press('z'), down = await press('x'); assert.ok(up[1] > a[1] + 5, String(up)); assert.ok(down[1] < up[1] - 5, String(down)); for (let i = 0; i < 6; i++) await press('x'); assert.ok((await cam())[1] > 0, 'never under the table');
+});
 await browser.close(); assert.deepEqual(errors, []); console.log('all ok');
