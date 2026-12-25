@@ -337,7 +337,7 @@ function ics(s) {
   const dt = d => new Date(d).toISOString().replace(/[-:]/g, '').replace(/\.\d+/, '');
   const end = new Date(new Date(s.starts_at).getTime() + (s.duration_min || 180) * 60e3);
   const txt = t => String(t || '').replace(/[\\;,]/g, m => '\\' + m).replace(/\n/g, '\\n');
-  return ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//7 Deadly Seas//Campaigns//EN', 'BEGIN:VEVENT', `UID:${s.id}@7ds`, `DTSTAMP:${dt(new Date())}`, `DTSTART:${dt(s.starts_at)}`, `DTEND:${dt(end)}`,
+  return ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Plot & Party//Campaigns//EN', 'BEGIN:VEVENT', `UID:${s.id}@7ds`, `DTSTAMP:${dt(new Date())}`, `DTSTART:${dt(s.starts_at)}`, `DTEND:${dt(end)}`,
     `SUMMARY:${txt(S.camp.name + ': ' + (s.title || 'Session ' + (s.number || '')))}`, `DESCRIPTION:${txt(s.objectives)}`, `LOCATION:${txt(s.place)}`,
     'BEGIN:VALARM', 'TRIGGER:-P1D', 'ACTION:DISPLAY', 'DESCRIPTION:Session tomorrow', 'END:VALARM', 'BEGIN:VALARM', 'TRIGGER:-PT1H', 'ACTION:DISPLAY', 'DESCRIPTION:Session in one hour', 'END:VALARM', 'END:VEVENT', 'END:VCALENDAR'].join('\r\n');
 }
