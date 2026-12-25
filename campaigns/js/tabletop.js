@@ -7,7 +7,7 @@ import { sb, S, $, $$, esc, q, toast, fail, act, dialog, closeDialog, on, route,
 import { toolsPanel } from './tools.js';
 import { setChrome } from './main.js';
 import { bookSort } from './booksort.js';
-import { landPath } from './land3d.js';
+import { landPath, ownLand, unpackLand } from './land3d.js';
 import { turnBar } from './turnbar.js';
 import { fightTable, tokenLabel } from './fight.js';
 import { diceBox } from './dicebox.js';
@@ -19,6 +19,7 @@ import { seaPlay } from './seaplay.js';
 import { storyFights, fightArgs } from './storyfights.js';
 
 const isSlim = path => /\.slim\.glb$/.test(path || ''), slimPath = path => path.replace(/\.glb$/, '.slim.glb'); // (a model already made lighter, slim.js)
+const PARTY_START = 'Party start'; // (boardmake.js puts this marker down)
 const COLORS = { pc: '#2b6cb0', npc: '#2f855a', monster: '#9b2c2c', marker: '#b7791f' };
 let st = null; // page state
 // The DM's buttons along the left of the map. Each opens its list over the map; pressing it again closes it.
@@ -93,7 +94,9 @@ export async function tablePage(m) {
     const reel = sessionStorage.getItem('7ds-guide-film'); sessionStorage.removeItem('7ds-guide-film'); if (reel) cutDialog(JSON.parse(reel)); // or a cutscene to show
     const toRun = sessionStorage.getItem('7ds-run-fight'); sessionStorage.removeItem('7ds-run-fight'); // sent here to run a fight on its board
     loadFights().then(() => { const x = toRun && fightOn(toRun); if (x) return runFight(x); if (toRun) toast('That board is gone. Start the fight from the Fight list instead.', { err: true }); }).catch(fail);
+    const design = sessionStorage.getItem('7ds-board-design'); sessionStorage.removeItem('7ds-board-design'); // sent here by a board link from the GM assistant
     if (toRun) { /* the board comes up once the fights are known */ }
+    else if (design) newDesign(design).catch(fail);
     else if (guided) { openTab('guide'); const b = JSON.parse(guided); if (b) putBoard(b).catch(fail); }
     else if (st.early) openTab(st.early);
     else if (!st.board) openTab('boards'); // nothing to look at yet: start with the list of maps
@@ -334,8 +337,8 @@ const dmView = () => st.gm && !st.preview;
 function drawTitle() {
   const b = st.board;
   const onTable = b && st.state.board_id === b.id;
-  // Names of boards made for a fight would tell players what is coming, so they never see those.
-  $('#vtitle', st.m).textContent = !b || (!dmView() && /^Encounters - /.test(b.name)) ? 'The table' : dmView() ? b.name : b.name.replace(/^Cities - /, '');
+  // Names of boards made for a fight, or on the fly, may tell players what is coming, so they never see those.
+  $('#vtitle', st.m).textContent = !b || (!dmView() && /^(Encounters|On the fly) - /.test(b.name)) ? 'The table' : dmView() ? b.name : b.name.replace(/^Cities - /, '');
   const run = $('#vrun', st.m), x = b && fightOn(b.id);
   if (run) { run.hidden = !x || st.preview || !!st.fight?.running(); if (x) { run.textContent = '⚔️ Run this encounter'; run.title = x.e.name; } }
   const put = $('#vput', st.m);
@@ -739,7 +742,7 @@ function ctx3d() {
   return {
     reopen: () => { if (st.view3d) toggle3d(true, false).catch(fail); }, // a graphics choice that needs a fresh start
     board: () => st.board,
-    mapUrl: () => st.mapUrl, landUrl: () => { const p = landPath(st.board?.map_path); return p && siteFile(p); }, printedGrid: () => printedGrid(st.board),
+    mapUrl: () => st.mapUrl, landUrl: () => { const p = st.board?.map_path; return ownLand(p) ? st.mapUrl && unpackLand(st.mapUrl) : landPath(p) && siteFile(landPath(p)); }, printedGrid: () => printedGrid(st.board),
     crop: () => viewCrop(),
     fogCanvas: () => st.board?.fog ? $('#vfog', st.m) : null,
     dmView,
@@ -919,6 +922,12 @@ async function goToBoard(id, spot = null) {
   if (x) {
     await live(); await show(); if (st !== my || st.board?.id !== id) return;
     await addParty(x.e.board.start ? turnSpot(x.e.board.start, b.rotation) : null, from); refreshPanel(); toast(`Now on the table: ${b.name}`); return;
+  }
+  // So does one made from a design, by a marker only the DM sees.
+  const start = spot ? null : (await q(sb.from('vtt_tokens').select('x,y').eq('board_id', id).eq('kind', 'marker').eq('hidden', true).eq('label', PARTY_START).limit(1)))[0];
+  if (start) {
+    await live(); await show(); if (st !== my || st.board?.id !== id) return;
+    await addParty([start.x, start.y], from); refreshPanel(); toast(`Now on the table: ${b.name}`); return;
   }
   const [toks, props] = from ? await Promise.all([
     q(sb.from('vtt_tokens').select('*').eq('board_id', from).order('created_at')),
@@ -1293,10 +1302,18 @@ function wireFolders(el, find) {
   };
 }
 
+// A board from a design the GM assistant wrote: shown first, then made and opened for the DM alone.
+async function newDesign(text = '') {
+  const { designDialog, fromAssistant } = await import('./boardmake.js');
+  const with_ = { models: st.models, sizeOf: naturalSize, boards: st.boards, made: async id => { sync('boards'); await reload(); await loadFights(); await openBoard(id); if (!st.view3d) await toggle3d(true); } };
+  return text ? fromAssistant(text, with_) : designDialog(with_);
+}
+
 function boardsPanel(el) {
   if (!el.isConnected) return; // closed meanwhile
   const onTable = st.state.board_id;
   el.innerHTML = `<button class="primary small" id="nb" style="width:100%">➕ New board</button>
+    ${hasAssistant() ? '<button class="small" id="nbdesign" style="width:100%;margin-top:6px" title="Describe a scene to your GM assistant, copy the board it makes and paste it here">🧙 Paste a board from the GM assistant</button>' : ''}
     ${st.boards.length > 8 ? '<input type="search" id="bfind" placeholder="Find a board…" aria-label="Find a board" style="margin-top:6px">' : ''}
     ${folderList('boards', st.boards, boardFolder, b => `<li class="${b.id === st.editId ? 'sel' : ''}" data-name="${esc(b.name.toLowerCase())}"><a href="#" class="main" data-b="${b.id}">${fightOn(b.id) ? '⚔️ ' : ''}${esc(b.name)}${b.id === onTable ? ' <span class="tag ok">on the table</span>' : ''}</a></li>`, { empty: 'No boards yet.', open: b => b.id === st.editId || b.id === onTable })}
     ${st.board ? `<div class="card" style="padding:10px"><h3 style="margin-top:0">${esc(st.board.name)}</h3>
@@ -1310,6 +1327,7 @@ function boardsPanel(el) {
       <div class="row" style="margin-top:6px"><button class="small" id="bedit">Rename or change map</button><button class="small danger" id="bdel">Delete</button></div>
       <p class="note">Use ☀ Reveal and ☁ Hide above the map to open or close areas: drag a ▭ Box, or pick 🖌 Brush to paint like an eraser (Reveal) or paint fog back on (Hide). Alt-click (or 📍) pings a spot for everyone.</p></div>` : ''}`;
   act($('#nb', el), () => boardDialog());
+  act($('#nbdesign', el), () => newDesign());
   wireFolders(el, $('#bfind', el));
   $$('[data-b]', el).forEach(a => a.onclick = async e => { e.preventDefault(); st.editId = a.dataset.b; st.selProp = null; st.gmWhole = false; await reload([]); draw(); boardsPanel(el); });
   if (!st.board) return;
@@ -1336,7 +1354,7 @@ function boardsPanel(el) {
   act($('#fognone', el), async () => { b.reveals = []; b.fog = true; drawFog(); await saveBoard(b.id, { reveals: [], fog: true }); boardsPanel(el); });
   act($('#bedit', el), () => boardDialog(b));
   act($('#cropclear', el), async () => { await saveBoard(b.id, { crop: null }); b.crop = null; layout(); boardsPanel(el); });
-  act($('#bdel', el), async () => { if (!await confirmBox(`Delete the board "${esc(b.name)}" and its tokens?`, 'Delete', true)) return; await q(sb.from('vtt_boards').delete().eq('id', b.id)); sync('boards'); st.editId = null; await reload(); boardsPanel(el); });
+  act($('#bdel', el), async () => { if (!await confirmBox(`Delete the board "${esc(b.name)}" and its tokens?`, 'Delete', true)) return; await q(sb.from('vtt_boards').delete().eq('id', b.id)); if (fightOn(b.id)?.node === null) await (await import('./boardmake.js')).forgetFight(b.id); sync('boards'); st.editId = null; await reload(); boardsPanel(el); });
 }
 
 async function bookMaps() {
@@ -1443,7 +1461,7 @@ const seaTable = my => ({
 // A fight names its own board in the adventure (encounters[].board.id). That board stands ready with its
 // scenery and its foes, hidden. Running it opens the board for the DM and starts the fight; players see the
 // board when it is put on the table, which also brings the party to its starting place.
-async function loadFights() { const my = st, list = await storyFights(); if (st !== my) return; my.fights = list; drawTitle(); livePanel('boards'); }
+async function loadFights() { const my = st, [story, own] = await Promise.all([storyFights(), import('./boardmake.js').then(b => b.ownFights())]); if (st !== my) return; my.fights = [...story, ...own]; drawTitle(); livePanel('boards'); }
 const fightOn = id => st.fights?.find(x => x.e.board?.id === id && st.boards.some(b => b.id === id)) || null;
 async function runFight(x) {
   const my = st;
