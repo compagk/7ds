@@ -26,7 +26,7 @@ async function open(u, page, opts = {}) {
   await c.route(/calendar\.google\.com/, r => r.fulfill({ body: 'google' }));
   const p = await c.newPage(); p.on('pageerror', e => errors.push(e.message));
   await p.goto(BASE + '/campaigns/'); await p.fill('#authform input[name=email]', u.email); await p.fill('#authform input[name=password]', pass);
-  await p.click('#authform button[type=submit]'); await p.waitForSelector('text=Dawning Sea');
+  await p.click('#authform button[type=submit]'); await p.waitForSelector('.ctile:has-text("Dawning Sea")');
   await p.goto(`${BASE}/campaigns/#/c/${cid}/${page}`); await p.waitForSelector('#s-' + sess.id);
   return p;
 }
