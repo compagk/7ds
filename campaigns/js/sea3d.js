@@ -223,11 +223,11 @@ export function openSea(t) {
     // whoever stands on a deck goes where it goes
     for (const o of tokObjs.values()) {
       const r = o.userData.ride, m = r && ships.get(r.ship);
-      if (!m) { if (r === null) { o.position.y = height(o.position.x, o.position.z); o.quaternion.set(0, 0, 0, 1); } continue; }
+      if (!m) { if (r === null) { o.position.y = height(o.position.x, o.position.z); o.rotation.set(0, o.userData.turn || 0, 0); } continue; }
       if (r.y == null) { r.y = deckY(m.o, r.x, r.z, r.size * 0.35); }
       v3.set(r.x, r.y ?? 1.4 * cell, r.z).applyEuler(m.o.rotation).add(m.o.position);
       if (r.jump) { const k = clamp((now - r.jump.at) / 1.1, 0, 1); if (k < 1) { v4.copy(r.jump.from); v3.lerpVectors(v4, v3, smooth(k)); v3.y += Math.sin(k * Math.PI) * cell * 3.4; } else r.jump = null; }
-      o.position.copy(v3); (o.userData.shown ??= new T.Vector3()).copy(v3); o.quaternion.copy(m.o.quaternion); if (o.userData.fall) { o.userData.fall = Math.min(1, o.userData.fall + dt * 2); o.rotateX(-o.userData.fall * 1.45); }
+      o.position.copy(v3); (o.userData.shown ??= new T.Vector3()).copy(v3); o.quaternion.copy(m.o.quaternion); if (o.userData.turn) o.rotateY(o.userData.turn); if (o.userData.fall) { o.userData.fall = Math.min(1, o.userData.fall + dt * 2); o.rotateX(-o.userData.fall * 1.45); }
     }
     hooked(); shots(dt); particles(dt); view(dt);
     if (rain.visible) { const c = controls.target; for (let i = 0; i < RAIN; i++) { const d = drops[i]; d[1] -= dt * 1.7; if (d[1] < 0) d[1] += 1; const x = c.x + d[0] * 70, y = d[1] * 34, z = c.z + d[2] * 70; rainA.set([x, y, z, x + 0.28, y + 1.15, z + 0.1], i * 6); } rainG.attributes.position.needsUpdate = true;

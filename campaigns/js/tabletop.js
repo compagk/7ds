@@ -110,7 +110,7 @@ export async function tablePage(m) {
   if (!gm) turnBar($('#vturn', m)).catch(fail);
   if (localStorage.getItem('7ds-vtt-3d') === '1' && !st.view3d) toggle3d(true);
   addEventListener('resize', layout);
-  addEventListener('keydown', panKey); addEventListener('keyup', panKey); addEventListener('blur', panStop);
+  addEventListener('keydown', panKey); addEventListener('keyup', panKey); addEventListener('blur', panStop); addEventListener('keydown', turnKey);
   // The map fits the space it has; buttons wrapping onto another row (or full screen) change that space.
   let raf = 0; st.ro = new ResizeObserver(() => { cancelAnimationFrame(raf); raf = requestAnimationFrame(() => layout()); }); st.ro.observe($('#vscroll', m));
   addEventListener('resize', () => st?.fitView?.());
@@ -333,7 +333,7 @@ async function connect() {
   // A phone or laptop that slept may have missed changes.
   const woke = () => { if (document.hidden) my.hiddenAt = Date.now(); else if (st === my && my.hiddenAt && Date.now() - my.hiddenAt > 20000) later('all'); };
   document.addEventListener('visibilitychange', woke);
-  const stop = () => { document.removeEventListener('visibilitychange', woke); filmOff(); clearTimeout(t); my.sea?.close(); my.fight?.close(); my.room?.stop(); fullScreen(false); panStop(); removeEventListener('keydown', panKey); removeEventListener('keyup', panKey); removeEventListener('blur', panStop); st?.ro?.disconnect(); st?.t3?.close(); if (st) st.t3 = null; if (st?.rt) { sb.removeChannel(st.rt); st.rt = null; } removeEventListener('hashchange', stop); removeEventListener('resize', layout); };
+  const stop = () => { document.removeEventListener('visibilitychange', woke); filmOff(); clearTimeout(t); my.sea?.close(); my.fight?.close(); my.room?.stop(); fullScreen(false); panStop(); removeEventListener('keydown', turnKey); removeEventListener('keydown', panKey); removeEventListener('keyup', panKey); removeEventListener('blur', panStop); st?.ro?.disconnect(); st?.t3?.close(); if (st) st.t3 = null; if (st?.rt) { sb.removeChannel(st.rt); st.rt = null; } removeEventListener('hashchange', stop); removeEventListener('resize', layout); };
   addEventListener('hashchange', stop);
 }
 // Deleted rows, and rows a player can no longer see, send no change event, so the DM's browser tells
@@ -491,7 +491,7 @@ function drawTokens() {
   const { w, h } = mapSize(), s = cell();
   el.innerHTML = (st.sea?.flat(w, h) || '') + st.tokens.filter(t => dmView() || !t.hidden).map(t => { const d = Math.max(18, t.size * s); const mine = t.member_user === S.user.id;
     const glow = litColor(t);
-    return `<button class="vtok ${t.hidden ? 'hid' : ''} ${mine ? 'mine' : ''} ${glow ? 'lit' : ''}" data-tok="${t.id}" style="${glow ? `--c:${glow};` : ''}left:${t.x * w - d / 2}px;top:${t.y * h - d / 2}px;width:${d}px;height:${d}px;background:${esc(t.color)};font-size:${Math.max(9, Math.min(16, d / 3))}px" title="${esc(t.label)}${t.hidden ? ' (hidden from players)' : ''}" aria-label="${esc(t.label)}">${esc(initials(t.label))}<span>${esc(t.label)}</span></button>`; }).join('');
+    return `<button class="vtok ${t.hidden ? 'hid' : ''} ${mine ? 'mine' : ''} ${glow ? 'lit' : ''}" data-tok="${t.id}" style="${glow ? `--c:${glow};` : ''}left:${t.x * w - d / 2}px;top:${t.y * h - d / 2}px;width:${d}px;height:${d}px;background:${esc(t.color)};font-size:${Math.max(9, Math.min(16, d / 3))}px" title="${esc(t.label)}${t.hidden ? ' (hidden from players)' : ''}" aria-label="${esc(t.label)}">${t.turn || (t.model_id && 'turn' in t) ? `<i class="vface" style="transform:rotate(${t.turn}deg)"></i>` : ''}${esc(initials(t.label))}<span>${esc(t.label)}</span></button>`; }).join('');
   st.t3?.update('pieces');
   if (!st.fight) return;
   const key = st.tokens.map(t => [t.id, t.label, t.hidden, t.member_user]).join(); if (key === st.tokKey) return;
@@ -602,6 +602,7 @@ function wireBoard() {
     if (st.tool === 'ping' || e.altKey) { ping(p); return; }
     const tokEl = e.target.closest('[data-tok]');
     const t = tokEl && st.tokens.find(x => x.id === tokEl.dataset.tok);
+    if (st.tool === 'move') st.selTok = t?.id || null;
     if (st.preview || !(st.tool === 'move' && t && (st.gm || t.member_user === S.user.id))) {
       if (e.pointerType === 'touch' && (st.tool === 'move' || st.preview)) panStart(e); // a finger on the map moves the view
       if (st.preview || st.tool === 'move') return; // previewing: look, don't edit
@@ -770,16 +771,17 @@ function ctx3d() {
     // onDeck: the 3D view already lined the token up with the squares of the ship (or other piece)
     // it stands on, which need not match the map's squares.
     dragToken(t, x, y, onDeck) {
+      st.selTok = t.id;
       st.drag = st.drag || { id: t.id, sent: 0, moved: true };
       if (onDeck) t.onDeck = true; else { delete t.onDeck; ({ x, y } = snap({ x, y, size: t.size })); }
       t.x = x; t.y = y; moveMarker(t);
       if (Date.now() - st.drag.sent > 120) { st.drag.sent = Date.now(); st.rt?.send({ type: 'broadcast', event: 'drag', payload: { id: t.id, x, y } }); }
     },
     dropToken(t) { st.drag = null; saveMove(t); },
-    clickToken(t) { st.drag = null; if (st.gm && !st.preview) tapToken(t); },
+    clickToken(t) { st.drag = null; st.selTok = t.id; if (st.gm && !st.preview) tapToken(t); },
     // how: 'held' = just taken hold of, 'dropped' = put down after a move (which opens no list), or a click.
     selectProp(id, how = '') {
-      st.selProp = id; st.t3?.update('pieces');
+      st.selProp = id; st.selTok = null; st.t3?.update('pieces');
       if (!st.gm || how === 'held' || (how === 'dropped' && !isOpen('models') && !isOpen('sea'))) return;
       if (id && st.sea?.isShip(id)) { st.sea.select(id); if (isOpen('sea')) panel('sea'); else openTab('sea'); return; }
       if (id && !isOpen('models')) openTab('models'); else panel('models');
@@ -847,12 +849,15 @@ function mapMenu(cx, cy, target) {
   const pingHere = p => ({ label: '📍 Ping here', run: () => ping(p) });
   if (target.kind === 'token') {
     const t = st.tokens.find(x => x.id === target.id); if (!t) return;
+    st.selTok = t.id;
     items.push(pingHere({ x: t.x, y: t.y }));
+    if ('turn' in t && (gm || (!st.preview && t.member_user === S.user.id))) items.push(...turnItems('tokens', t.id));
     if (gm) {
-      items.push({ label: '✏️ Edit token…', run: () => tokenDialog(t) },
+      items.push({ label: '➕ Bigger', keep: true, run: () => sizeToken(t.id, 1) }, { label: '➖ Smaller', keep: true, run: () => sizeToken(t.id, -1) },
+        '-', { label: '✏️ Edit token…', run: () => tokenDialog(t) },
         { label: t.hidden ? '👁 Show to players' : '🙈 Hide from players', run: async () => { await q(sb.from('vtt_tokens').update({ hidden: !t.hidden }).eq('id', t.id)); sync('tokens'); await reload(['tokens']); refreshPanel(); } },
         { label: '⧉ Copy token', run: async () => {
-          const row = { board_id: t.board_id, campaign_id: t.campaign_id, label: t.label, kind: t.kind === 'pc' ? 'npc' : t.kind, color: t.color, size: t.size, hidden: t.hidden, model_id: t.model_id ?? null, member_user: null, x: Math.min(1, t.x + 0.03), y: Math.min(1, t.y + 0.03) };
+          const row = { board_id: t.board_id, campaign_id: t.campaign_id, label: t.label, kind: t.kind === 'pc' ? 'npc' : t.kind, color: t.color, size: t.size, ...('turn' in t ? { turn: t.turn } : {}), hidden: t.hidden, model_id: t.model_id ?? null, member_user: null, x: Math.min(1, t.x + 0.03), y: Math.min(1, t.y + 0.03) };
           await q(sb.from('vtt_tokens').insert(row, { defaultToNull: false })); await reload(['tokens']); refreshPanel(); } },
         '-', { label: '🗑 Remove token', danger: true, run: async () => { if (!await confirmBox(`Remove the token "${esc(t.label)}"?`, 'Remove', true)) return; await q(sb.from('vtt_tokens').delete().eq('id', t.id)); sync('tokens'); await reload(['tokens']); refreshPanel(); } });
     } else if (!st.preview && t.member_user === S.user.id) items.push({ label: '🧑 Open my sheet', run: () => rtab('sheet') });
@@ -864,6 +869,7 @@ function mapMenu(cx, cy, target) {
     const name = st.models.find(x => x.id === p.model_id)?.name || 'Scenery';
     items.push(pingHere({ x: p.x, y: p.y }));
     if (gm) {
+      st.selTok = null; if (st.selProp !== p.id) { st.selProp = p.id; st.t3?.update('pieces'); livePanel('models'); }
       items.push(...(st.sea?.menu(at, p.id) || []));
       const save = async row => { Object.assign(p, row); st.t3?.update('pieces'); await savePiece('props', p.id, row); if ('hidden' in row) sync('props'); panel('models'); };
       const to = p.link_board && st.boards.find(x => x.id === p.link_board);
@@ -874,7 +880,7 @@ function mapMenu(cx, cy, target) {
         { label: p.locked ? '🔓 Unlock' : '🔒 Lock in place', run: () => save({ locked: !p.locked }) });
       if ('fog_mode' in p && st.board?.fog) items.push({ label: p.fog_mode === 'shape' ? '☁ Shape shows under fog (make it invisible)' : '☁ Show its shape under fog', run: () => save({ fog_mode: p.fog_mode === 'shape' ? 'hide' : 'shape' }) });
       if (!p.locked && st.board?.grid) items.push({ label: p.snap ? '🧲 Snap to grid: on (turn off)' : '🧲 Snap to grid', run: () => save(p.snap ? { snap: false } : { snap: true, ...snapProp({ ...p, snap: true }) }) });
-      if (!p.locked) items.push({ label: '↻ Turn 45°', keep: true, run: () => save({ turn: (Math.round(p.turn) + 45) % 360 }) },
+      if (!p.locked) items.push(...turnItems('props', p.id),
         { label: '➕ Bigger', keep: true, run: () => { const size = Math.min(200, Math.round(p.size * 1.25 * 10) / 10); return save({ size, ...snapProp({ ...p, size }) }); } },
         { label: '➖ Smaller', keep: true, run: () => { const size = Math.max(0.1, Math.round(p.size / 1.25 * 10) / 10); return save({ size, ...snapProp({ ...p, size }) }); } });
       items.push({ label: p.solid ? '⛰ Solid: on (tokens stand on it)' : '⛰ Make solid (tokens stand on it)', run: () => save({ solid: !p.solid }) },
@@ -1062,9 +1068,53 @@ function panStep(now) {
   panRaf = requestAnimationFrame(panStep);
 }
 
+// ------------------------------------------------------------------ turning and resizing pieces
+// R turns the piece under the pointer, or else the one last touched, by 45°; Shift+R turns it back.
+// The DM turns any token and unlocked scenery, a player their own token.
+const turnItems = (part, id) => [{ label: '↻ Turn 45° (R)', keep: true, run: () => turnPiece(part, id, 45) }, { label: '↺ Turn back 45° (Shift+R)', keep: true, run: () => turnPiece(part, id, -45) }];
+function turnKey(e) {
+  if (e.code !== 'KeyR' || e.repeat || e.ctrlKey || e.metaKey || e.altKey || !st?.board || st.preview || $('#dlg[open]')) return;
+  if (e.target?.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(e.target?.tagName)) return;
+  const mine = t => t && (st.gm || t.member_user === S.user.id), tok = id => { const t = st.tokens.find(x => x.id === id); return mine(t) ? ['tokens', t] : null; };
+  const prop = id => { const p = st.gm && st.props.find(x => x.id === id); return p ? ['props', p] : null; };
+  const over = st.view3d ? st.t3?.under() : { kind: 'token', id: $('#vtokens .vtok:hover', st.m)?.dataset.tok };
+  const under = over?.kind === 'token' ? tok(over.id) : over?.kind === 'prop' ? prop(over.id) : null, own = st.gm ? null : st.tokens.find(mine);
+  const all = under ? [under] : [tok(st.selTok), st.view3d && prop(st.selProp), own && tok(own.id)].filter(Boolean), hit = all.find(([, x]) => !x.locked);
+  e.preventDefault();
+  if (!hit) { toast(all.length ? 'That piece is locked. Right-click it and choose 🔓 Unlock to turn it.' : 'Point at a token or model, then press R to turn it.'); return; }
+  if (!('turn' in hit[1])) { toast('Tokens can\'t be turned yet.'); return; }
+  turnPiece(hit[0], hit[1].id, e.shiftKey ? -45 : 45);
+}
+// The piece turns at once. Several quick turns are saved together, once they stop.
+function turnPiece(part, id, by) {
+  const my = st, x = my[part].find(o => o.id === id); if (!x || x.locked) return;
+  const turn = x.turn = ((Math.round(x.turn) + by) % 360 + 360) % 360, saves = my.turning ||= new Map();
+  my.wrote.set(id, Date.now()); bump(part, my); showPieces(part);
+  clearTimeout(saves.get(id));
+  saves.set(id, setTimeout(async () => {
+    saves.delete(id);
+    const mark = () => { my.wrote.set(id, Date.now()); bump(part, my); };
+    try {
+      if (my.gm && st === my) await savePiece(part, id, { turn });
+      else { mark(); try { await q(my.gm ? sb.from('vtt_' + part).update({ turn }).eq('id', id) : sb.rpc('vtt_turn', { p_token: id, p_turn: turn })); } finally { mark(); } }
+      if (st === my && part === 'props') livePanel('models');
+    } catch (e) { fail(e); if (st === my) reload(); }
+  }, 250));
+}
+// Token sizes, in squares. A token that stood on the squares stays lined up with them.
+const SIZES = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 2.5, 3, 4, 5, 6, 7, 8, 9, 10];
+async function sizeToken(id, way) {
+  const t = st.tokens.find(x => x.id === id); if (!t) return;
+  const size = way > 0 ? SIZES.find(s => s > t.size + 1e-3) : SIZES.findLast(s => s < t.size - 1e-3);
+  if (!size) { toast(way > 0 ? 'That is as big as a token gets.' : 'That is as small as a token gets.'); return; }
+  const on = snap(t), row = { size, ...(Math.hypot(on.x - t.x, on.y - t.y) < 1e-4 ? snap({ x: t.x, y: t.y, size }) : {}) };
+  Object.assign(t, row); drawTokens();
+  try { await savePiece('tokens', id, row); } catch (x) { fail(x); reload(); }
+}
+
 function snap(t) {
   if (!st.board.grid) return t;
-  const { w, h } = mapSize(), s = cell(), half = (t.size % 2 === 1) ? s / 2 : 0;
+  const { w, h } = mapSize(), s = cell(), half = Math.max(1, Math.round(t.size)) % 2 ? s / 2 : 0;
   const sx = Math.round((t.x * w - half) / s) * s + half, sy = Math.round((t.y * h - half) / s) * s + half;
   return { x: Math.max(0, Math.min(1, sx / w)), y: Math.max(0, Math.min(1, sy / h)) };
 }
@@ -1527,16 +1577,19 @@ function tokenDialog(t, preset = {}) {
     <label class="fld"><span>Kind</span><select name="kind">${['pc', 'npc', 'monster', 'marker'].map(k => `<option value="${k}" ${v.kind === k ? 'selected' : ''}>${{ pc: 'Player character', npc: 'NPC', monster: 'Monster', marker: 'Marker' }[k]}</option>`).join('')}</select></label>
     <label class="fld"><span>Colour</span><input type="color" name="color" value="${esc(v.color)}"></label>
     <label class="fld"><span>Size in squares</span><input type="number" name="size" min="0.25" max="10" step="0.25" value="${v.size}"></label></div>
+    ${t && 'turn' in t ? `<label class="fld"><span>Turn: <b id="tturnv">${Math.round(v.turn)}°</b></span><input type="range" name="turn" min="0" max="345" step="15" value="${Math.round(v.turn / 15) * 15 % 360}"></label>` : ''}
     <label class="fld"><span>Belongs to (can move it)</span><select name="member"><option value="">Only the DM</option>${S.party.filter(p => p.role === 'player' && p.status === 'active').map(p => `<option value="${p.user_id}" ${v.member_user === p.user_id ? 'selected' : ''}>${esc(p.char_name || p.display_name)}</option>`).join('')}</select></label>
     ${st.models.length ? `<label class="fld"><span>3D model (shown in the 🧊 3D view)</span><select name="model"><option value="">None: a standing token</option>${st.models.map(x => `<option value="${x.id}" ${v.model_id === x.id ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select></label>` : ''}
     <label class="check"><input type="checkbox" name="hidden" ${v.hidden ? 'checked' : ''}> Hidden from players</label>
     <div class="row end">${t ? '<button type="button" class="danger" id="tdel">Remove</button><span class="spacer"></span>' : ''}<button type="button" id="tcancel">Cancel</button><button class="primary">Save</button></div></form>`);
   act($('#tcancel', d), () => closeDialog());
+  const turn = $('[name=turn]', d); if (turn) turn.oninput = () => { $('#tturnv', d).textContent = turn.value + '°'; };
   $('[name=kind]', d).onchange = e => { if (!t) $('[name=color]', d).value = COLORS[e.target.value]; };
   $('#tf', d).onsubmit = async e => {
     e.preventDefault(); const f = e.target;
     const row = { label: f.label.value.trim(), kind: f.kind.value, color: f.color.value, size: Math.max(0.25, Math.min(10, +f.size.value || 1)), member_user: f.member.value || null, hidden: f.hidden.checked };
     if (f.model) row.model_id = f.model.value || null;
+    if (f.turn) row.turn = +f.turn.value;
     try {
       if (t) { await q(sb.from('vtt_tokens').update(row).eq('id', t.id)); sync('tokens'); }
       else await q(sb.from('vtt_tokens').insert({ ...row, board_id: st.board.id, campaign_id: S.camp.id, x: preset.x ?? 0.5, y: preset.y ?? 0.5 }));
@@ -1707,7 +1760,7 @@ function modelsPanel(el) {
     if (!await confirmBox(`Delete the model "${esc(x.name)}"? Scenery using it is removed and tokens go back to standing tokens.`, 'Delete', true)) return;
     await q(sb.from('vtt_models').delete().eq('id', x.id)); await sb.storage.from('files').remove([x.path]); sync('models', 'tokens', 'props'); await reload(['models', 'tokens', 'props']); modelsPanel(el);
   }));
-  $$('[data-psel]', el).forEach(a => a.onclick = e => { e.preventDefault(); st.selProp = a.dataset.psel; st.t3?.update('pieces'); modelsPanel(el); });
+  $$('[data-psel]', el).forEach(a => a.onclick = e => { e.preventDefault(); st.selProp = a.dataset.psel; st.selTok = null; st.t3?.update('pieces'); modelsPanel(el); });
   if (!sel) return;
   const save = async (row, redo) => { Object.assign(sel, row); st.t3?.update('pieces'); try { await savePiece('props', sel.id, row); if ('hidden' in row) sync('props'); } catch (x) { fail(x); reload(); } if (redo) modelsPanel(el); };
   $('#psize', el).onchange = e => { const size = Math.max(0.1, Math.min(200, +e.target.value || 4)); save({ size, ...snapProp({ ...sel, size }) }); };
