@@ -113,6 +113,12 @@ export const route = (...p) => '#/c/' + S.camp.id + '/' + p.filter(x => x != nul
 // Public art bucket URL and signed URLs for private files.
 export const artUrl = path => path?.startsWith('http') ? path : `${SB_URL}/storage/v1/object/public/art/${path}`;
 const signed = new Map();
+// Files wanted at the same moment (a board's models) get their links in one request.
+let asked = null;
+function askTogether(path) {
+  asked ||= { paths: [], done: new Promise(ok => setTimeout(() => { const a = asked; asked = null; signMany(a.paths).catch(() => {}).then(ok); })) };
+  asked.paths.push(path); return asked.done;
+}
 // 'site:<file>' is a picture that comes with the site itself, such as a painted ground.
 export const siteFile = path => /^site:[\w-]+\/[\w-]+\.(jpg|png)$/.test(path || '') ? new URL('../' + path.slice(5), import.meta.url).href : '';
 export async function fileUrl(path) {
@@ -122,6 +128,7 @@ export async function fileUrl(path) {
   if (path.startsWith('giphy:')) return /^giphy:[A-Za-z0-9]{1,64}$/.test(path) ? `https://media.giphy.com/media/${path.slice(6)}/giphy.gif` : '';
   const hit = signed.get(path);
   if (hit && hit.exp > Date.now()) return hit.url;
+  await askTogether(path); const got = signed.get(path); if (got && got.exp > Date.now()) return got.url;
   // 'lib:<doc>/img/<file>' points at a book image in the reference library.
   const lib = path.startsWith('lib:');
   const { data, error } = await sb.storage.from(lib ? 'library' : 'files').createSignedUrl(lib ? path.slice(4) : path, 3600);
@@ -135,7 +142,7 @@ export async function fileUrl(path) {
 // shown from the copy. Copies belong to one account and are removed on sign-out.
 // Uploads never change once stored; book images can be replaced by an administrator, so those are
 // fetched again after a day.
-const KEEP = '7ds-files-', KEEP_MAX = 200, BOOK_MS = 864e5;
+const KEEP = '7ds-files-', KEEP_MAX = 500, BOOK_MS = 864e5;
 const kept = new Map();
 export function keptFile(path) {
   if (!path) return Promise.resolve('');

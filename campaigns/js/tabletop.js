@@ -3,7 +3,7 @@
 // players see it live, move their own token, ping spots and get handouts the DM shows to everyone.
 // The server decides what each player can see (vtt_* tables and policies).
 import { filmDialog, cutDialog, filmIn, filmOn, filmOff } from './intro.js';
-import { sb, S, $, $$, esc, q, toast, fail, act, dialog, closeDialog, on, route, isGM, keptFile, siteFile, uploadFile, hydrateFiles, fmt, confirmBox } from './core.js';
+import { sb, S, $, $$, esc, q, toast, fail, act, dialog, closeDialog, on, route, isGM, keptFile, fileUrl, siteFile, uploadFile, hydrateFiles, fmt, confirmBox } from './core.js';
 import { toolsPanel } from './tools.js';
 import { setChrome } from './main.js';
 import { bookSort } from './booksort.js';
@@ -18,6 +18,7 @@ import { askItem } from './askgm.js';
 import { seaPlay } from './seaplay.js';
 import { storyFights, fightArgs } from './storyfights.js';
 
+const isSlim = path => /\.slim\.glb$/.test(path || ''), slimPath = path => path.replace(/\.glb$/, '.slim.glb'); // (a model already made lighter, slim.js)
 const COLORS = { pc: '#2b6cb0', npc: '#2f855a', monster: '#9b2c2c', marker: '#b7791f' };
 let st = null; // page state
 // The DM's buttons along the left of the map. Each opens its list over the map; pressing it again closes it.
@@ -744,7 +745,7 @@ function ctx3d() {
       const v = $('#v3dwrap', st.m).getBoundingClientRect(), side = $('.vtt-side', st.m)?.getBoundingClientRect(), card = $('.seadir:not([hidden]):not(.quiet)', st.m)?.getBoundingClientRect(), wide = innerWidth > 900;
       return { l: wide && side && side.left - v.left < 120 ? side.right - v.left : 0, b: card ? Math.max(0, v.bottom - card.top) : 0 };
     },
-    modelUrl: path => keptFile(path),
+    modelUrl,
     initials,
     selectedProp: () => st.selProp,
     canMoveToken: t => !st.preview && (st.gm || t.member_user === S.user.id),
@@ -1521,10 +1522,11 @@ async function uploadModels(files, name) {
         if (magic !== 'glTF') throw new Error('That file is not a .glb model.');
         const label = ((!many && name) || file.name.replace(/\.glb$/i, '').trim() || 'Model').slice(0, 120);
         // Choosing the same files again only adds what is missing.
-        if (many && my.models.some(x => x.name === label && Number(x.bytes) === file.size)) throw new Error('Already in your models.');
-        const path = `${cid}/gm/models-${Date.now().toString(36)}-${crypto.randomUUID().slice(0, 8)}.glb`;
-        await q(sb.storage.from('files').upload(path, new Blob([file], { type: 'model/gltf-binary' }), { contentType: 'model/gltf-binary', upsert: false }));
-        my.models.push(await q(sb.from('vtt_models').insert({ campaign_id: cid, name: label, path, bytes: file.size }).select().single()));
+        if (many && my.models.some(x => x.name === label && (Number(x.bytes) === file.size || isSlim(x.path)))) throw new Error('Already in your models.');
+        const light = await lighter(await file.arrayBuffer()), body = light || file;
+        const path = `${cid}/gm/models-${Date.now().toString(36)}-${crypto.randomUUID().slice(0, 8)}${light ? '.slim' : ''}.glb`;
+        await q(sb.storage.from('files').upload(path, new Blob([body], { type: 'model/gltf-binary' }), { contentType: 'model/gltf-binary', upsert: false }));
+        my.models.push(await q(sb.from('vtt_models').insert({ campaign_id: cid, name: label, path, bytes: body.size ?? body.byteLength }).select().single()));
         added++;
       } catch (x) { console.warn(file.name, x); skips.push({ name: file.name, why: x?.message || String(x) }); }
     }
@@ -1535,6 +1537,51 @@ async function uploadModels(files, name) {
   if (added) my.rt?.send({ type: 'broadcast', event: 'sync', payload: { parts: ['models'] } });
   if (st === my) panel('models');
 }
+// A lighter copy of a model (slim.js), or null when there is none or it doesn't come out the same size.
+async function lighter(buf) {
+  try {
+    const { slim } = await import('./slim.js'), out = await slim(buf); if (!out) return null;
+    const T = await import('../../vendor/three-3d.js'), { modelLoader } = await import('./table3d.js'), L = await modelLoader(T);
+    const size = async b => { const g = (await L.parseAsync(b, '')).scene, s = new T.Box3().setFromObject(g).getSize(new T.Vector3()); g.traverse(o => { o.geometry?.dispose(); [o.material].flat().forEach(mt => mt && Object.values(mt).forEach(v => v?.isTexture && v.image?.close?.())); }); return s; };
+    const a = await size(buf), b = await size(out), big = Math.max(a.x, a.y, a.z);
+    return ['x', 'y', 'z'].every(k => Math.abs(a[k] - b[k]) <= big * 0.01) ? out : null;
+  } catch (e) { console.warn('No lighter copy of this model:', e.message); return null; }
+}
+// Models uploaded before that are done all at once, when the DM asks. Each gets a new, lighter file and
+// the old file stays in storage, so stopping halfway (or closing the page) does no harm.
+const HEAVY_KEY = '7ds-heavy-models'; // models that can't be made lighter
+const heavySkip = () => { try { return JSON.parse(localStorage.getItem(HEAVY_KEY)) || []; } catch { return []; } };
+const heavy = () => { const no = heavySkip(); return st.models.filter(x => !isSlim(x.path) && !no.includes(x.id)); };
+async function lightenModels() {
+  const my = st, list = heavy(), t0 = Date.now(); let done = 0, was = 0, now = 0, bad = 0; if (my.light) return;
+  my.light = { stop: false, text: '' };
+  const say = () => { const left = done ? Math.ceil((Date.now() - t0) / done * (list.length - done) / 60000) : 0; my.light.text = `${done} of ${list.length} done${left ? `, about ${left} min left` : ''}`; const e = st === my && $('#mlight .note', my.m); if (e) e.textContent = my.light.text; };
+  if (st === my) panel('models'); say();
+  for (const x of list) {
+    if (my.light.stop || st !== my) break;
+    try {
+      const r = await fetch(await fileUrl(x.path)); if (!r.ok) throw new Error('The file could not be read.');
+      const buf = await r.arrayBuffer(), out = await lighter(buf);
+      if (!out) localStorage.setItem(HEAVY_KEY, JSON.stringify([...heavySkip(), x.id]));
+      else {
+        const path = slimPath(x.path), up = await sb.storage.from('files').upload(path, new Blob([out], { type: 'model/gltf-binary' }), { contentType: 'model/gltf-binary', upsert: false });
+        if (up.error && !/exists/i.test(up.error.message)) throw up.error; // (there already: a run that was stopped between the two steps)
+        await q(sb.from('vtt_models').update({ path, bytes: out.byteLength }).eq('id', x.id).eq('path', x.path));
+        x.path = path; x.bytes = out.byteLength; was += buf.byteLength; now += out.byteLength;
+      }
+    } catch (e) { bad++; console.warn(x.name, e); if (bad > 4) break; }
+    done++; say();
+  }
+  const mb = n => (n / 1048576).toFixed(0); my.light = null; if (was) sync('models'); if (st !== my) return;
+  toast(was ? `Models went from ${mb(was)} MB to ${mb(now)} MB.${bad ? ` ${bad} could not be done; press the button again to retry.` : ''}` : bad ? 'The models could not be made lighter. Try again later.' : 'Nothing left to make lighter.', bad ? { err: true } : {});
+  panel('models');
+}
+// The link to a model's file. If the DM made the models lighter since this list was loaded, the file has a new name.
+async function modelUrl(x) {
+  const url = await keptFile(x.path); if (url) return url;
+  const row = await q(sb.from('vtt_models').select('path,bytes').eq('id', x.id).maybeSingle()).catch(() => null); if (!row || row.path === x.path) return '';
+  Object.assign(x, row); return keptFile(x.path);
+}
 // Models built to scale (metres) land at their real size: one 5 ft square is 1.524 m, and the size
 // of a piece is its longest side seen from above. Anything odd (no size, or tiny or huge) starts at 4.
 const SQUARE_M = 1.524;
@@ -1542,7 +1589,7 @@ async function naturalSize(m) {
   try {
     const T = await import('../../vendor/three-3d.js');
     const url = m && await keptFile(m.path); if (!url) return 4;
-    const gltf = await new T.GLTFLoader().loadAsync(url);
+    const { modelLoader } = await import('./table3d.js'), gltf = await (await modelLoader(T)).loadAsync(url);
     const s = new T.Box3().setFromObject(gltf.scene).getSize(new T.Vector3());
     const sq = Math.max(s.x, s.z) / SQUARE_M;
     return sq >= 0.3 && sq <= 60 ? Math.round(sq * 10) / 10 : 4;
@@ -1554,13 +1601,14 @@ function modelsPanel(el) {
   if (!el.isConnected) return; // closed meanwhile
   const name = id => st.models.find(x => x.id === id)?.name || 'Model';
   const sel = st.props.find(p => p.id === st.selProp);
-  const up = st.uploading;
+  const up = st.uploading, big = heavy();
   el.innerHTML = `<details class="vfold" id="mupbox" ${!st.models.length || up || st.mupOpen ? 'open' : ''}><summary>⬆ Add 3D models</summary><form id="mup" style="padding:0 10px 10px">
       <label class="fld"><span>Files (.glb, up to 20 MB each; pick as many as you like)</span><input type="file" name="file" accept=".glb,model/gltf-binary" multiple required ${up ? 'disabled' : ''}></label>
       <label class="fld" id="mname"><span>Name</span><input name="name" maxlength="120" placeholder="Watchtower" ${up ? 'disabled' : ''}></label>
       <p class="note" id="mmany" style="margin:6px 0;display:none"></p>
       <button class="primary small" style="width:100%" ${up ? 'disabled' : ''}>${up ? esc(up) : '⬆ Upload'}</button>
       <p class="note" style="margin:6px 0 0">Make or download models in tools like Blender and export them as .glb. Players can load a model only while it is on the table and not hidden.</p></form></details>
+    ${st.light || big.length ? `<div class="card" id="mlight" style="padding:10px"><b>⚡ Faster models</b><p class="note" style="margin:4px 0">${st.light ? esc(st.light.text) : `${big.length} of your models (${(big.reduce((n, x) => n + Number(x.bytes), 0) / 1048576).toFixed(0)} MB) can be made about three times smaller, so boards open sooner for everyone. They look the same. Keep this page open until it is done.`}</p><button class="small ${st.light ? '' : 'primary'}" style="width:100%">${st.light ? 'Stop' : 'Make them lighter'}</button></div>` : ''}
     ${st.uploadSkips?.length ? `<div class="card" id="mskips" style="padding:10px"><b>Not uploaded (${st.uploadSkips.length})</b><ul style="margin:6px 0;padding-left:18px">${st.uploadSkips.map(x => `<li><b>${esc(x.name)}</b>: ${esc(x.why)}</li>`).join('')}</ul><button class="small" id="mskipsx">OK</button></div>` : ''}
     <details class="vfold vsec" data-fold="sec:models" ${secOpen('sec:models', false) ? 'open' : ''}><summary>🧊 Your models <span class="note">${st.models.length || ''}</span></summary><div class="vsec-in">
     ${st.models.length > 8 ? '<input type="search" id="mfind" placeholder="Find a model…" aria-label="Find a model">' : ''}
@@ -1583,6 +1631,7 @@ function modelsPanel(el) {
       <button class="small danger" id="pdel" style="width:100%" ${sel.locked ? 'disabled' : ''}>Remove from the board</button></div>` : ''}
     <p class="note">${st.view3d ? 'Drag scenery in the 3D view to move it. Click it to pick it.' : 'Turn on 🧊 3D (above the map) to see and drag scenery and models.'}</p>` : '<p class="muted">Pick a board to place scenery.</p>'}`;
   $('#mupbox', el).addEventListener('toggle', e => { st.mupOpen = e.target.open; });
+  const lb = $('#mlight button', el); if (lb) lb.onclick = () => { if (st.light) { st.light.stop = true; lb.disabled = true; } else lightenModels(); };
   const form = $('#mup', el);
   // One file can be given a name; several are named after their files.
   form.file.onchange = () => {

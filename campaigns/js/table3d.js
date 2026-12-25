@@ -6,10 +6,12 @@
 import { readHeights, makeLand } from './land3d.js';
 let T = null;
 
+const TOUCHES = ['pointermove', 'pointerdown', 'wheel', 'keydown'];
 const W = 100; // world width of the visible part of the map
 
 export async function open3d(wrap, ctx) {
   T = T || await import('../../vendor/three-3d.js');
+  const loader = await modelLoader(T);
   const renderer = new T.WebGLRenderer({ antialias: true });
   renderer.setPixelRatio(Math.min(2, devicePixelRatio || 1));
   renderer.shadowMap.enabled = true;
@@ -60,26 +62,30 @@ export async function open3d(wrap, ctx) {
   // map fraction (0..1 of the whole map) <-> world
   const toWorld = (x, y) => [((x - crop.x) / crop.w - 0.5) * W, ((y - crop.y) / crop.h - 0.5) * D];
   const toMap = (wx, wz) => [Math.max(0, Math.min(1, crop.x + (wx / W + 0.5) * crop.w)), Math.max(0, Math.min(1, crop.y + (wz / D + 0.5) * crop.h))];
-  const redraw = () => { dirty = true; };
+  // Turning the camera draws the picture again but not the shadows: those cost as much as the picture
+  // itself and only change with the pieces, the land or the fog.
+  let shade = true;
+  const look = () => { dirty = true; }, redraw = () => { dirty = shade = true; };
 
-  function resize() { const r = wrap.getBoundingClientRect(); if (!r.width) return; renderer.setSize(r.width, r.height); camera.aspect = r.width / r.height; camera.updateProjectionMatrix(); redraw(); }
+  function size() { const r = wrap.getBoundingClientRect(); if (!r.width) return false; renderer.setSize(r.width, r.height); camera.aspect = r.width / r.height; camera.updateProjectionMatrix(); return true; }
+  function resize() { if (size()) look(); }
   const ro = new ResizeObserver(resize); ro.observe(wrap);
   function home(top = false) {
     if (sea && !top) { sea.whole(); return; }
     const s = Math.max(W, D);
-    camera.position.set(0, top ? s * 1.15 : s * 0.66, top ? 0.01 : s * 0.92); controls.target.set(0, 0, top ? 0 : -s * 0.05); controls.update(); redraw();
+    camera.position.set(0, top ? s * 1.15 : s * 0.66, top ? 0.01 : s * 0.92); controls.target.set(0, 0, top ? 0 : -s * 0.05); controls.update(); look();
   }
   // A seat at the table: low enough to see the room.
-  function seat() { const k = room?.scale() || 1; camera.position.set(0, 52 * k, D / 2 + 92 * k); controls.target.set(0, 12 * k, -D / 2 - 40 * k); controls.update(); redraw(); }
+  function seat() { const k = room?.scale() || 1; camera.position.set(0, 52 * k, D / 2 + 92 * k); controls.target.set(0, 12 * k, -D / 2 - 40 * k); controls.update(); look(); }
   ui.querySelector('[data-v3=reset]').onclick = () => home();
   ui.querySelector('[data-v3=top]').onclick = () => home(true);
   ui.querySelector('[data-v3=room]').onclick = () => seat();
   // Turns only this person's camera a quarter turn around the spot it looks at.
   const spin = deg => { const off = camera.position.clone().sub(controls.target), a = deg * Math.PI / 180, c = Math.cos(a), sn = Math.sin(a);
-    camera.position.set(controls.target.x + off.x * c - off.z * sn, camera.position.y, controls.target.z + off.x * sn + off.z * c); controls.update(); redraw(); };
+    camera.position.set(controls.target.x + off.x * c - off.z * sn, camera.position.y, controls.target.z + off.x * sn + off.z * c); controls.update(); look(); };
   ui.querySelector('[data-v3=left]').onclick = () => spin(-90);
   ui.querySelector('[data-v3=right]').onclick = () => spin(90);
-  controls.addEventListener('change', redraw);
+  controls.addEventListener('change', look);
 
   // ---------------------------------------------------------------- ground and fog
   // Gives the ground its hills, or makes it flat again. The fog lies over the same shape.
@@ -107,7 +113,7 @@ export async function open3d(wrap, ctx) {
     if (!sea) return; sea.close(); sea = null; roomFits(); camera.clearViewOffset(); seaUi(false); ctx.seaReady?.(null);
     hemi.color.set(0xfff3dc); hemi.groundColor.set(0x1c2b38); hemi.intensity = 1.6; sun.color.set(0xffffff); sun.intensity = 2.2; sun.position.set(-60, 140, 80); sun.shadow.normalBias = 0.1;
     controls.minDistance = 5; controls.maxDistance = 600; camera.near = 0.5; camera.far = 6000; camera.updateProjectionMatrix();
-    for (const o of propObjs.values()) propsG.remove(o); propObjs.clear(); for (const o of tokObjs.values()) tokensG.remove(o); tokObjs.clear();
+    for (const o of propObjs.values()) { propsG.remove(o); freePiece(o); } propObjs.clear(); for (const o of tokObjs.values()) { tokensG.remove(o); freePiece(o); } tokObjs.clear();
   }
   function seaUi(on) { ui.querySelector('.v3d-sea').hidden = !on; ui.querySelector('[data-v3=room]').hidden = on; ui.classList.toggle('sea', on); if (on) { const f = ui.querySelector('[data-v3=film]'); f.classList.toggle('on', sea.filming()); f.setAttribute('aria-pressed', sea.filming()); } }
   ui.querySelector('[data-v3=ships]').onclick = () => sea?.whole();
@@ -177,14 +183,28 @@ export async function open3d(wrap, ctx) {
   // ---------------------------------------------------------------- models
   function loadModel(id) {
     const m = ctx.models().find(x => x.id === id); if (!m) return null;
-    if (!models.has(m.path)) models.set(m.path, (async () => {
-      const url = await ctx.modelUrl(m.path); if (!url) throw new Error('No access to the model');
-      const gltf = await new T.GLTFLoader().loadAsync(url);
+    if (!models.has(id)) models.set(id, (async () => {
+      const url = await ctx.modelUrl(m); if (!url) throw new Error('No access to the model');
+      const gltf = await loader.loadAsync(url);
+      await smallerPictures(gltf.scene);
       gltf.scene.traverse(o => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
       return gltf.scene;
     })());
-    return models.get(m.path);
+    return models.get(id);
   }
+  // Models no piece on this board uses any more are dropped, with their pictures: a table that has
+  // shown a few boards would otherwise fill the graphics card and slow everything down. (The files
+  // stay on this device, so coming back is quick.)
+  function dropUnused() {
+    const used = new Set([...ctx.tokens(), ...ctx.props()].map(x => x.model_id));
+    for (const [id, p] of models) if (!used.has(id)) { models.delete(id); decks.delete(id); p.then(src => src.traverse(o => { o.geometry?.dispose(); [o.material].flat().forEach(freeMaterial); }), () => {}); }
+  }
+  // What a removed piece alone used. Its shapes and pictures belong to the model, which others may share.
+  // (A little later, so the next board can go on using the same shaders instead of building them again.)
+  function freePiece(o) {
+    setTimeout(() => o.traverse(c => { const own = c.isSprite || !inModel(c, o); if (own && !c.isSprite) c.geometry?.dispose(); [c.material].flat().forEach(mt => own ? freeMaterial(mt) : mt?.dispose()); }), 5000);
+  }
+  const inModel = (c, top) => { for (; c && c !== top; c = c.parent) if (c.userData.model) return true; return false; };
   // The board's grid, drawn on the tops of scenery (decks, roofs, floors, treetops) so
   // squares can be counted up there too. Lines are in world space, lined up with the map's grid.
   const gridU = { uGridOn: { value: 0 }, uGridS: { value: 4 }, uGridO: { value: new T.Vector2() } };
@@ -231,7 +251,7 @@ export async function open3d(wrap, ctx) {
     const obj = src.clone(true);
     const box = new T.Box3().setFromObject(obj), size = box.getSize(new T.Vector3()), mid = box.getCenter(new T.Vector3());
     const k = across / Math.max(size.x, size.z, 1e-6);
-    const holder = new T.Group(); obj.position.set(-mid.x, -box.min.y, -mid.z); holder.add(obj); holder.scale.setScalar(k);
+    const holder = new T.Group(); holder.userData.model = true; obj.position.set(-mid.x, -box.min.y, -mid.z); holder.add(obj); holder.scale.setScalar(k);
     if (see < 1) holder.traverse(o => { if (o.isMesh) { o.material = (Array.isArray(o.material) ? o.material : [o.material]).map(mt => { const c = mt.clone(); c.transparent = true; c.opacity = see; return c; }); if (o.material.length === 1) o.material = o.material[0]; } });
     return holder;
   }
@@ -264,6 +284,12 @@ export async function open3d(wrap, ctx) {
     const [ox, sx] = fit(r.x0, r.x1), [oz, sz] = fit(r.z0, r.z1);
     return { ox, oz, sx, sz };
   }
+  // Going through every face is slow, so each model's answer is remembered for its size.
+  const decks = new Map();
+  function deckOf(id, m, across) {
+    const key = across.toFixed(4) + '|' + cellW.toFixed(4); let by = decks.get(id); if (!by) decks.set(id, by = new Map());
+    if (!by.has(key)) by.set(key, deckGrid(m, cellW)); return by.get(key);
+  }
   function label(text, color = '#f6ecd3') {
     const cv = Object.assign(document.createElement('canvas'), { width: 256, height: 64 }), g = cv.getContext('2d');
     g.font = '700 30px "Alegreya Sans", sans-serif'; const w = Math.min(248, g.measureText(text).width + 24);
@@ -291,7 +317,7 @@ export async function open3d(wrap, ctx) {
       const sig = [t.model_id, t.size, t.color, t.label, t.hidden, cellW].join('|');
       let o = tokObjs.get(t.id);
       if (!o || o.userData.sig !== sig) {
-        if (o) tokensG.remove(o);
+        if (o) { tokensG.remove(o); freePiece(o); }
         o = new T.Group(); o.userData = { kind: 'token', id: t.id, sig }; tokObjs.set(t.id, o); tokensG.add(o);
         const across = Math.max(0.6, t.size * cellW), see = t.hidden ? 0.45 : 1;
         const base = new T.Mesh(new T.CylinderGeometry(across * 0.46, across * 0.5, Math.max(0.15, across * 0.06), 32), new T.MeshStandardMaterial({ color: t.color, transparent: see < 1, opacity: see }));
@@ -303,7 +329,7 @@ export async function open3d(wrap, ctx) {
       const [x, z] = toWorld(t.x, t.y); o.position.x = x; o.position.z = z; // (its height is set below, once scenery is in place)
       o.visible = t.x >= crop.x - 1e-6 && t.x <= crop.x + crop.w + 1e-6 && t.y >= crop.y - 1e-6 && t.y <= crop.y + crop.h + 1e-6;
     }
-    for (const [id, o] of tokObjs) if (!seen.has(id)) { tokensG.remove(o); tokObjs.delete(id); }
+    for (const [id, o] of tokObjs) if (!seen.has(id)) { tokensG.remove(o); tokObjs.delete(id); freePiece(o); }
     applyLit();
     // scenery
     const props = ctx.props(), seenP = new Set();
@@ -312,7 +338,7 @@ export async function open3d(wrap, ctx) {
       const link = ctx.linkLabel?.(p) || '', sig = [p.model_id, p.size, p.hidden, p.grid !== false, p.fog_mode, link, cellW].join('|');
       let o = propObjs.get(p.id);
       if (!o || o.userData.sig !== sig) {
-        if (o) propsG.remove(o);
+        if (o) { propsG.remove(o); freePiece(o); }
         o = new T.Group(); o.userData = { kind: 'prop', id: p.id, sig, grid: p.grid !== false }; propObjs.set(p.id, o); propsG.add(o);
         const across = Math.max(0.2, p.size * cellW);
         // A clickable footprint so the DM can grab it before (or without) the model.
@@ -323,15 +349,16 @@ export async function open3d(wrap, ctx) {
         const pu = o.userData.pu = { mats: new WeakMap(), u: { uLP: { value: new T.Vector2() }, uLR: { value: new T.Vector2(1, 0) }, uLO: { value: new T.Vector2() }, uLS: { value: new T.Vector2(cellW, cellW) } } };
         const fix = mt => patched(mt, grid, mode, pu);
         placeModel(p.model_id, across, p.hidden ? 0.45 : 1).then(m => { if (m && propObjs.get(p.id) === o) { m.userData.body = true;
-          const dg = o.userData.deck = deckGrid(m, cellW); pu.u.uLO.value.set(dg.ox, dg.oz); pu.u.uLS.value.set(dg.sx, dg.sz);
+          const dg = o.userData.deck = deckOf(p.model_id, m, across); pu.u.uLO.value.set(dg.ox, dg.oz); pu.u.uLS.value.set(dg.sx, dg.sz);
           m.traverse(c => { if (c.isMesh) { c.material = Array.isArray(c.material) ? c.material.map(fix) : fix(c.material); if (mode === 'hide') { c.userData.fogHide = true; c.castShadow = !noShadow(); } } }); o.add(m); if (o.userData.solid) syncPieces(); redraw(); } });
       }
       const [x, z] = toWorld(p.x, p.y);
       o.position.set(x, (land && !sea ? land.stand(x, z, p.size * cellW * 0.35) : 0) + p.lift * cellW, z); o.rotation.y = -p.turn * Math.PI / 180; o.userData.solid = !!p.solid;
       if (o.userData.pu) { o.userData.pu.u.uLP.value.set(x, z); o.userData.pu.u.uLR.value.set(Math.cos(o.rotation.y), Math.sin(o.rotation.y)); }
-      const pad = o.children.find(c => c.userData.pad); if (pad) pad.material.opacity = sel === p.id ? 0.45 : 0;
+      const pad = o.children.find(c => c.userData.pad); if (pad) { pad.visible = sel === p.id; pad.material.opacity = 0.45; } // (clicks find it even when it isn't drawn)
     }
-    for (const [id, o] of propObjs) if (!seenP.has(id)) { propsG.remove(o); propObjs.delete(id); }
+    for (const [id, o] of propObjs) if (!seenP.has(id)) { propsG.remove(o); propObjs.delete(id); freePiece(o); }
+    dropUnused();
     // Scenery is in place now, so set how high each token stands.
     if (sea) sea.placed(); // (ships and whoever is aboard ride the water)
     else for (const t of toks) { const o = tokObjs.get(t.id); if (o) o.position.y = standY(o.position.x, o.position.z, Math.max(0.6, t.size * cellW) * 0.35); }
@@ -418,9 +445,9 @@ export async function open3d(wrap, ctx) {
   ring.renderOrder = 5; ring.visible = false; scene.add(ring);
   function brushRing(at) {
     const r = at && ctx.fogTool?.() === 'brush' ? ctx.brushRadius() : 0;
-    if (!r) { if (ring.visible) { ring.visible = false; redraw(); } return; }
+    if (!r) { if (ring.visible) { ring.visible = false; look(); } return; }
     const [x, z] = toWorld(at.x, at.y), k = r * Math.sqrt(W * D / (crop.w * crop.h));
-    ring.position.set(x, hit.y + 0.08, z); ring.scale.setScalar(Math.max(0.05, k)); ring.visible = true; redraw();
+    ring.position.set(x, hit.y + 0.08, z); ring.scale.setScalar(Math.max(0.05, k)); ring.visible = true; look();
   }
   renderer.domElement.addEventListener('pointerdown', e => {
     if (e.button !== 0 || e.ctrlKey) return;
@@ -523,7 +550,7 @@ export async function open3d(wrap, ctx) {
     const ring = new T.Mesh(new T.CylinderGeometry(1, 1, 0.25, 48, 1, true), new T.MeshBasicMaterial({ color, transparent: true, side: T.DoubleSide, depthTest: false }));
     ring.renderOrder = 6; g.add(ring);
     if (name) { const tg = label(name, '#ffffff'); tg.position.y = cellW * 1.4; tg.scale.set(cellW * 2.4, cellW * 0.6, 1); g.add(tg); }
-    g.position.set(wx, (land ? land.at(wx, wz) : 0) + 0.2, wz); scene.add(g); pings.push({ g, ring, t0: performance.now() }); redraw();
+    g.position.set(wx, (land ? land.at(wx, wz) : 0) + 0.2, wz); scene.add(g); pings.push({ g, ring, t0: performance.now() }); look();
   }
   function stepPings(now) {
     for (let i = pings.length - 1; i >= 0; i--) {
@@ -554,7 +581,7 @@ export async function open3d(wrap, ctx) {
       const [x, z] = toWorld(c.x, c.y); g.position.set(x, standY(x, z, cellW * 0.2) + 0.1, z);
     }
     for (const [u, g] of curObjs) if (!seen.has(u)) { scene.remove(g); curObjs.delete(u); }
-    redraw();
+    look();
   }
   function applyLit() {
     for (const [id, o] of tokObjs) {
@@ -566,7 +593,7 @@ export async function open3d(wrap, ctx) {
         ring.userData = { glow: true, color: want }; ring.renderOrder = 6; ring.position.y = 0.15; o.add(ring);
       }
     }
-    redraw();
+    look();
   }
   // The spot of the map under a point of the screen, or null off the map.
   function mapAt(cx, cy) {
@@ -580,15 +607,28 @@ export async function open3d(wrap, ctx) {
   // Water is drawn all the time, so a slow device gets a coarser picture rather than a jerky one.
   let slowN = 0, slowT = 0, sharp = Math.min(2, devicePixelRatio || 1);
   function easeOff() { const n = performance.now(), d = n - slowT; slowT = n; if (d > 500) return; slowN = d > 38 ? slowN + 1 : Math.max(0, slowN - 0.5); if (slowN > 45 && sharp > 0.6) { slowN = 0; sharp = Math.max(0.6, sharp * 0.72); renderer.setPixelRatio(sharp); resize(); } }
+  // On a flat board the same happens only while the view moves: once it rests it is drawn sharp again.
+  let soft = false, coarse = sharp, slowM = 0, lastMove = 0;
+  function pace(quiet) {
+    if (quiet) return; const n = performance.now(), d = n - lastMove; lastMove = n; if (d > 200) { slowM = 0; return; }
+    slowM = d > 40 ? slowM + 1 : Math.max(0, slowM - 0.5);
+    if (slowM > 6 && coarse > 0.6) { slowM = 0; coarse = Math.max(0.6, coarse * 0.72); soft = false; }
+    if (coarse < sharp && !soft) { soft = true; renderer.setPixelRatio(coarse); size(); }
+  }
+  // Nobody has touched this window for a while: the room's fire rests, and so does the graphics card.
+  let touched = performance.now(); const touch = () => { touched = performance.now(); }; for (const k of TOUCHES) addEventListener(k, touch, { passive: true });
   const loop = () => { raf = requestAnimationFrame(loop); if (pings.length) stepPings(performance.now()); if (sea && !document.hidden && wrap.isConnected) { easeOff(); sea.step(performance.now()); dirty = true; }
     // The room's fire and hologram move on their own; nothing else did, so the shadows stay as they are.
-    const quiet = !dirty && !sea && !!room?.tick(performance.now()); if (!dirty && !quiet) return;
-    room?.look(); renderer.shadowMap.autoUpdate = !quiet; dirty = false; renderer.render(scene, camera); };
+    if (soft && !dirty && !sea && performance.now() - lastMove > 220) { soft = false; renderer.setPixelRatio(sharp); resize(); }
+    const quiet = !dirty && !sea && performance.now() - touched < 20000 && !!room?.tick(performance.now()); if (!dirty && !quiet) return;
+    room?.look(); if (!sea) pace(quiet); renderer.shadowMap.autoUpdate = shade || !!sea; dirty = shade = false; renderer.render(scene, camera); };
   resize(); home(); loop();
   // The board comes first; the room follows as soon as the browser has a moment.
   import('./room3d.js').then(m => { if (dead) return; room = m.openRoom({ T, scene, camera, redraw, anisotropy: renderer.capabilities.getMaxAnisotropy() }); roomFits(); redraw(); }).catch(e => console.warn('The game room could not be drawn:', e.message));
 
   return {
+    // What the last picture took (used by the browser tests).
+    stats: () => ({ calls: renderer.info.render.calls, triangles: renderer.info.render.triangles, textures: renderer.info.memory.textures, geometries: renderer.info.memory.geometries, models: models.size }),
     async update(what = 'all') { if (dead) return; if (what === 'fog') { drawFog(); syncPieces(); return; } if (what === 'pieces') { syncPieces(); return; } if (!ctx.board()) { leaveSea(); ground.visible = fog.visible = false; setLand(null); mapKey = ''; roomFits(); syncPieces(); return; } ground.visible = !ctx.sea?.(); await buildGround(); drawFog(); syncPieces(); },
     ping, pick, cursors, mapAt, sea: () => sea, room: () => room,
     cursorCount: () => curObjs.size, // (used by the browser tests)
@@ -603,7 +643,7 @@ export async function open3d(wrap, ctx) {
       const lim = Math.max(W, D) * 0.75;
       move.x = Math.max(-lim, Math.min(lim, controls.target.x + move.x)) - controls.target.x;
       move.z = Math.max(-lim, Math.min(lim, controls.target.z + move.z)) - controls.target.z;
-      camera.position.add(move); controls.target.add(move); controls.update(); redraw();
+      camera.position.add(move); controls.target.add(move); controls.update(); look();
     },
     // How high a token stands (used by the browser tests).
     tokenY: id => tokObjs.get(id)?.position.y ?? null,
@@ -623,11 +663,34 @@ export async function open3d(wrap, ctx) {
       return [...px];
     },
     close() {
-      dead = true; sea?.close(); sea = null; cancelAnimationFrame(raf); ro.disconnect(); controls.dispose();
+      dead = true; for (const k of TOUCHES) removeEventListener(k, touch); sea?.close(); sea = null; cancelAnimationFrame(raf); ro.disconnect(); controls.dispose();
       scene.traverse(o => { o.geometry?.dispose?.(); (Array.isArray(o.material) ? o.material : [o.material]).forEach(mt => { mt?.map?.dispose?.(); mt?.dispose?.(); }); });
       renderer.dispose(); renderer.forceContextLoss?.(); wrap.innerHTML = '';
     },
   };
+}
+
+// Reads .glb files, packed (slim.js) or not.
+let glb = null;
+export async function modelLoader(T) {
+  if (glb) return glb;
+  const { MeshoptDecoder } = await import('../../vendor/meshopt/decoder.js'); await MeshoptDecoder.ready;
+  return (glb = new T.GLTFLoader().setMeshoptDecoder(MeshoptDecoder));
+}
+
+const freeMaterial = mt => { if (!mt) return; for (const v of Object.values(mt)) if (v?.isTexture) v.dispose(); mt.dispose(); };
+
+// A piece is a small part of the picture, and a 2048 pixel texture takes 21 MB of a graphics card's
+// memory, so larger ones are brought down to 1024 before they get there.
+const TEX = 1024;
+async function smallerPictures(scene) {
+  const seen = new Set(), jobs = [];
+  scene.traverse(o => { for (const mt of [o.material].flat()) if (mt) for (const tx of Object.values(mt)) if (tx?.isTexture && tx.image && !seen.has(tx.source)) { seen.add(tx.source); jobs.push(tx.source); } });
+  await Promise.all(jobs.map(async s => {
+    const im = s.data, k = TEX / Math.max(im.width, im.height); if (!(k < 1)) return;
+    try { s.data = await createImageBitmap(im, { resizeWidth: Math.round(im.width * k), resizeHeight: Math.round(im.height * k), resizeQuality: 'high', premultiplyAlpha: 'none', colorSpaceConversion: 'none' }); s.needsUpdate = true; im.close?.(); }
+    catch { /* an older browser: the picture stays as it is */ }
+  }));
 }
 
 function loadImage(url) {
