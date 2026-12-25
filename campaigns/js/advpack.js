@@ -2,6 +2,7 @@
 // or a pile of files, shows what was found, and puts everything where it belongs; adventure/save makes such
 // a file from what is in the campaign, to keep or to give to another GM. What a file may hold is decided in
 // advmodel.js, how a document is read in advdoc.js. Everything arrives for the DM's eyes only.
+import { holds } from './fresh.js';
 import { sb, S, $, $$, esc, q, toast, fail, act, dialog, confirmBox, route, uid, tell } from './core.js';
 import { FORMAT, checkPack, relink, pagesToKeys, filesIn, matchParts, markOf, tidyContent, partSays, groupOf } from './advmodel.js';
 import { readZip, writeZip } from './zipfile.js';
@@ -19,6 +20,7 @@ async function crowd(list, fn, n = 4) { let i = 0; const one = async () => { whi
 const stay = e => e.preventDefault();
 
 let draft = null; // { cid, name, sources, pack, notes, files, here, where, off, mine }
+holds.add(() => !!draft);
 export async function page(m, what, id) {
   if (what === 'save') return savePage(m, id);
   return draft?.cid === S.camp.id ? checkPage(m) : uploadPage(m);

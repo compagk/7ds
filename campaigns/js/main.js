@@ -2,6 +2,7 @@
 import { sb, S, $, $$, esc, q, toast, fail, dialog, closeDialog, act, ago, when, artUrl, uploadArt, clearHandlers, connectRealtime, ART, avatar, dropKeptFiles } from './core.js';
 import { watchRefs } from './refs.js';
 import { alertsOn, setAlerts, pushOff, alertsHelp } from './dock.js';
+import { moving, mend } from './fresh.js';
 import { reportDialog, waiting } from './bugs.js';
 import { watchAsk } from './askgm.js';
 import { lookPicker, tileColors } from './lookpick.js';
@@ -161,11 +162,12 @@ async function draw() {
     if (parts[0] === 'admin') { const m = await import('./admin.js'); setChrome({}); return await m.page(view); }
     return await dashboard(view);
   } catch (e) {
+    if (await mend(e, view)) return; // (the site was updated under this page)
     fail(e);
     view.innerHTML = `<div class="empty" style="margin:20px"><p>${esc(e.message)}</p><a class="btn" href="#/">Back to your campaigns</a></div>`;
   }
 }
-addEventListener('hashchange', router);
+addEventListener('hashchange', () => { if (!moving()) router(); });
 addEventListener('hashchange', () => { if ($('#finddlg')?.open) $('#finddlg').close(); });
 const find = () => Promise.all([import('./find.js'), import('./campaign.js')]).then(([f, c]) => f.openFind(c.menuPages()));
 act($('#find'), find);

@@ -62,6 +62,7 @@ SB_KEY=... NODE_PATH=$(npm root -g) node chat-e2e.mjs           # private chats:
 SB_KEY=... NODE_PATH=$(npm root -g) node sea-e2e.mjs            # ships at sea on the tabletop: placing ships, directing a battle (MODELS=<folder of .glb files> for real ships)
 SB_KEY=... NODE_PATH=$(npm root -g) node reader-e2e.mjs         # the reading window, and who may open the books (owner, player, another DM, visitor)
 SB_KEY=... NODE_PATH=$(npm root -g) node characters-e2e.mjs     # characters for other games: uploaded rules, building, playing, the GM's pages
+SB_KEY=... NODE_PATH=$(npm root -g) node update-e2e.mjs         # the site is updated while people have it open
 node --test characters.test.mjs                                # every class of every built-in game, sums, documents (needs nothing else)
 node --test refscan.test.mjs                                   # what counts as a page number (needs nothing else)
 node --test brewsort.test.mjs                                  # sorting a document into homebrew (needs nothing else)

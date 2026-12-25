@@ -8,6 +8,7 @@
 //
 // One window per person makes the sound. It holds a browser lock while it does; the DM's other windows
 // (the GM screen beside the table) show the same buttons and pass each press on to it.
+import { holds } from './fresh.js';
 import { sb, S, on, isGM, tell, toast, fail } from './core.js';
 import LIST from './soundlist.js';
 
@@ -29,6 +30,7 @@ export const snd = {
   share: false, next: localStorage.getItem(NEXT) !== '0', heard: false, blocked: false,
 };
 export const playing = () => !!(snd.mix.music || Object.keys(snd.mix.scenes).length);
+holds.add(playing); // (a page that loads afresh is silent until the next click)
 
 // What the page draws again when something changes.
 const watchers = new Set();
