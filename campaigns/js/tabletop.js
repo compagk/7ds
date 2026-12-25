@@ -1635,7 +1635,7 @@ async function uploadModels(files, name) {
   if (st === my) panel('models');
 }
 // A lighter copy of a model (slim.js), or null when there is none or it doesn't come out the same size.
-async function lighter(buf) {
+export async function lighter(buf) {
   try {
     const { slim } = await import('./slim.js'), out = await slim(buf); if (!out) return null;
     const T = await import('../../vendor/three-3d.js'), { modelLoader } = await import('./table3d.js'), L = await modelLoader(T);

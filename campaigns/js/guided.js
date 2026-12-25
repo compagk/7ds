@@ -16,10 +16,12 @@ import { cutDialog, clock } from './intro.js';
 // ---------------------------------------------------------------- the steps of a scene
 export function runOf(c, title = '') {
   if (c.run?.steps?.length) return { off: [], next: [], ...c.run };
-  const steps = [], add = (title, text, more = {}) => { if (text || more.read || more.fight) steps.push({ title, do: text || '', ...more }); };
+  const steps = [], add = (title, text, more = {}) => { if (text || more.read || more.fight || more.show) steps.push({ title, do: text || '', ...more }); };
   const lines = (a, f) => (a || []).map(f).filter(Boolean).join('\n');
-  if (spokenOf(c).length) add('Set the scene', c.objectives || '', { read: true });
-  else add('Set the scene', c.objectives || c.summary);
+  // Pictures that came with an uploaded adventure are handouts too, and its maps can go on the table.
+  const pics = (c.maps || []).filter(x => x.handout && x.file_path), map = pics.find(x => x.grid != null), more = { ...(pics.length ? { show: pics.map(x => x.label) } : {}), ...(map ? { board: { name: map.label, path: map.file_path, grid: map.grid } } : {}) };
+  if (spokenOf(c).length) add('Set the scene', c.objectives || '', { read: true, ...more });
+  else add('Set the scene', c.objectives || c.summary, more);
   add('Have this ready', c.prep);
   add('People here', lines(c.npcs, x => `${x.name}: ${String(x.text || '').replace(/\s+/g, ' ').slice(0, 220)}`));
   add('What they may try', lines(c.checks, x => x.text && /\bDC\b/.test(x.text) ? x.text : `${x.dc ? `DC ${x.dc} ` : ''}${x.skill || ''}${x.text ? ': ' + x.text : ''}`));
