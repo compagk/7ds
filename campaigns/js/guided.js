@@ -4,13 +4,14 @@
 // a window at the tabletop; it follows along in the DM's other windows.
 //
 // A scene's steps are in content.run: { time, goal, back, steps: [{ title, do, read, show, board, fight,
-// challenge }], off: [{ if, do, page }], next: [{ label, page, when }] }. Scenes are named by their page in
+// challenge, film }], off: [{ if, do, page }], next: [{ label, page, when }] }. Scenes are named by their page in
 // the book, because ids change when an adventure is loaded into a campaign. A scene without steps of its
 // own gets them from what it does have (runOf), so homebrew adventures can be run this way too.
 import { sb, S, $, $$, esc, q, toast, fail, act, on, tell, route, fmt } from './core.js';
 import { loadTree, scenesInOrder, pathOf, setProgress, statusOf, spokenOf, openFight } from './adventure.js';
 import { foesFor, partyLevels } from './fightmodel.js';
 import { difficulty } from './combat.js';
+import { cutDialog, clock } from './intro.js';
 
 // ---------------------------------------------------------------- the steps of a scene
 export function runOf(c, title = '') {
@@ -43,6 +44,7 @@ export function stepsFrom(text, old = []) {
 //   at      { node, step } or { title, notes } for a detour the DM made up
 //   back    the places to return to, the newest last
 //   paused  null or { note, since }     marks  "node:step" -> [successes, failures]
+//   seen    the cutscenes the players have been shown
 const who = () => ({ campaign_id: S.camp.id, subject_type: 'member', subject_id: 'guided-run' });
 const fresh = node => ({ at: { node, step: 0 }, back: [], paused: null, marks: {} });
 const good = v => v && v.at && (v.at.node || v.at.title != null) && Array.isArray(v.back) ? { paused: null, marks: {}, ...v } : null;
@@ -173,6 +175,7 @@ export async function guidedPanel(el, { launch = openFight, table = null } = {})
         <article class="gr-step"><h3>${esc(s.title)}</h3>
           ${reads.map(t => `<div class="readaloud">${fmt(t)}</div>`).join('')}
           ${s.do ? `<div class="gr-do">${text(s.do)}</div>` : ''}
+          ${s.film ? `<div class="gr-film"><button class="small" data-film>🎬 ${esc(s.film.n)}</button><span class="note">Cutscene, ${clock(s.film.s)}${st.seen?.includes(s.film.f) ? ' · ✓ shown' : ''}</span></div>` : ''}
           ${s.board || s.show?.length ? `<div class="gr-tools">${s.board ? `<button class="small ${board ? '' : 'primary'}" data-map ${board ? 'disabled' : ''}>${SAID.map}${board ? `${esc(s.board.name)} is on the table` : `Put ${esc(s.board.name)} on the table`}</button>${board && table.partyMissing() ? '<button class="small primary" data-party>👥 Put the party on it</button>' : ''}` : ''}
             ${(s.show || []).map(h => `<button class="small" data-show="${esc(h)}" ${hand.has(h) ? '' : 'disabled title="This handout is not in the campaign. Add the book’s handouts from Handouts & maps."'}>${SAID.show}Show: ${esc(h.replace(/^[A-Z][A-Z0-9 \/-]*·\s*/, ''))}</button>`).join('')}</div>` : ''}
           ${s.challenge ? counter(s.challenge, i) : ''}
@@ -204,6 +207,7 @@ export async function guidedPanel(el, { launch = openFight, table = null } = {})
       st = { ...st, marks: { ...st.marks, [key]: m } }; draw(); save().catch(fail); $(`[data-mark="${k},${by}"]`, el)?.focus();
     });
     all('[data-map]', () => table ? table.putBoard(s.board).then(draw) : toTable(s.board)); all('[data-party]', () => table.putParty(s.board).then(draw));
+    all('[data-film]', async () => cutDialog(s.film, { elsewhere: toFilm(s.film), played: () => { if (st.seen?.includes(s.film.f)) return; st = { ...st, seen: [...(st.seen || []), s.film.f] }; draw(); save().catch(fail); } }));
     all('[data-show]', b => showTable(hand.get(b.dataset.show)));
     all('[data-fight]', b => {
       const e = (c.encounters || []).find(x => x.name === b.dataset.fight);
@@ -218,6 +222,7 @@ export async function guidedPanel(el, { launch = openFight, table = null } = {})
 
   // From its own page the map opens at the tabletop, with this guide beside it.
   const toTable = async board => { sessionStorage.setItem('7ds-guide-board', JSON.stringify(board)); location.hash = route('table'); };
+  const toFilm = film => () => { sessionStorage.setItem('7ds-guide-board', 'null'); sessionStorage.setItem('7ds-guide-film', JSON.stringify(film)); location.hash = route('table'); };
   async function showTable(h) {
     if (!h) return;
     if (table) return table.showHandout(h);
