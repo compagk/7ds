@@ -189,8 +189,12 @@ await step('a ping shows on everyone\'s map', async () => {
 await step('a roll shows 3D dice for the roller and the rest of the table', async () => {
   await mara.fill('.vtt-chat #dexpr', '2d6+1d20'); await mara.click('#droll');
   await mara.waitForSelector('canvas.dice3d.show', { timeout: 10000 });
+  // Nothing tells the result while the dice are still rolling; it is there once they lie still.
+  const told = p => p.evaluate(() => { const c = document.querySelector('.tool-feed .rollcard'); return { still: document.querySelector('.dice3d-total').classList.contains('show'), seen: !!c && /2d6\+1d20/.test(c.textContent) && getComputedStyle(c.querySelector('.total')).visibility === 'visible' }; });
+  const early = await told(mara); if (!early.still && early.seen) throw new Error('the result showed before the dice lay still');
   await mara.waitForSelector('.dice3d-total.show', { timeout: 8000 });
   const total = await q1(mara);
+  if (!(await told(mara)).seen) throw new Error('the result is still hidden');
   await gm.waitForSelector('.dice3d-total.show', { timeout: 10000 });
   if (await q1(gm) !== total) throw new Error('DM saw a different total');
   await shot(mara, 'vtt-17-dice3d'); await shot(gm, 'vtt-18-gm-dice3d');

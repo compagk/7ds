@@ -4,10 +4,12 @@
 // looks like is sea3d.js.
 import { sb, S, $, $$, esc, q, toast, fail, act, dialog, closeDialog, confirmBox, on, sg, keptFile } from './core.js';
 import * as X from './seamodel.js';
+import { ask, tumble, on3d } from './throw.js';
 
 const SQUARE_M = 1.524, GRID = 200, COLORS = { pc: '#2b6cb0', npc: '#2f855a', monster: '#9b2c2c' };
 const ICON = { ship: '⛵', pc: '🧑', foes: '🏴‍☠️' };
 const wait = ms => new Promise(r => setTimeout(r, ms));
+const beat = ms => wait(on3d() ? 600 : ms); // a moment to take a roll in, longer when no dice were seen
 let known = null; // does this database have the sea tables? (null: not asked yet)
 
 // The picture of a hull, for the compass and the flat map. Bow up.
@@ -345,8 +347,8 @@ export function seaPlay(api) {
     return { st: s, sec: c, me, key, ship: shipOf(token(key)) || s.home, foes: b.foes.map(f => ({ ...f, ship: shipOf(token(f.id)) })) };
   }
   async function dice(expr, label, { mode = 'normal', as = '', vis = 'public' } = {}) {
-    const r = await q(sb.rpc('roll_dice', { p_campaign: S.camp.id, p_expression: expr, p_label: label, p_visibility: vis, p_whisper_to: [], p_as_name: as, p_mode: mode }));
-    if (vis === 'public' || api.gm) import('./dice3d.js').then(x => x.showDice(r, { mine: true })).catch(() => {});
+    const seen = vis === 'public' || api.gm, go = () => q(sb.rpc('roll_dice', { p_campaign: S.camp.id, p_expression: expr, p_label: label, p_visibility: vis, p_whisper_to: [], p_as_name: as, p_mode: mode }));
+    const r = await (seen ? ask(go) : go()); if (seen) await tumble(r, { mine: true }); // what happens next waits for the dice
     return r;
   }
   const natOf = r => { for (const t of r.detail?.terms || []) if (t.sides === 20) return t.kept?.[0]; return null; };
@@ -405,7 +407,7 @@ export function seaPlay(api) {
   async function runShip(id, play, orderId) {
     const s = st(); if (!play || X.current(s)?.k !== id || s.battle.acted) { if (orderId) await change(() => {}, { done: { ship: orderId } }); return; }
     const c = X.crewRoll(s, sec, id, play); let r = null, dmg = null;
-    if (c) { const x = await dice(c.expr, c.label, { mode: c.mode, as: s.ships[id].name }); r = { total: x.total, nat: natOf(x) }; await wait(1300); if (c.kind === 'fire' && X.isHit(c, r)) { const n = r.nat === 20 ? 2 : 1, y = await dice(`${c.dice[0] * n}d${c.dice[1]}`, `${c.label} damage`, { as: s.ships[id].name }); dmg = y.total; await wait(1300); } }
+    if (c) { const x = await dice(c.expr, c.label, { mode: c.mode, as: s.ships[id].name }); r = { total: x.total, nat: natOf(x) }; await beat(1300); if (c.kind === 'fire' && X.isHit(c, r)) { const n = r.nat === 20 ? 2 : 1, y = await dice(`${c.dice[0] * n}d${c.dice[1]}`, `${c.label} damage`, { as: s.ships[id].name }); dmg = y.total; await beat(1300); } }
     const out = await change((a, b) => X.sail(a, b, id, play, r, dmg), { done: orderId ? { ship: orderId } : {} });
     for (const m of out?.moves || []) await toGap(m.ship, m.gap);
   }
@@ -414,8 +416,8 @@ export function seaPlay(api) {
     for (const a of plan) {
       if (!a.t || a.do === 'wait' || !st()?.battle) continue; const f = sec.foes.find(x => x.id === a.foe), sl = st().battle.sailors[a.t]; if (!f || f.hp <= 0 || !sl) continue;
       if (a.do === 'cross') { const to = shipOf(token(a.t)) || st().home; await change(s => { X.log(s, `${f.n} swings across onto the deck!`, 'bad', [{ f: 'cross', k: f.id }]); }); await crossOver(f.id, to); await wait(700); }
-      const r = await dice('1d20' + sg(f.hit), `${f.n} attacks ${sl.n}`, { mode: a.down ? 'disadvantage' : 'normal', as: f.n }), ac = ctxOf(a.t).me.ac, nat = natOf(r), hit = nat === 20 || (nat !== 1 && r.total >= ac); await wait(1100);
-      let n = 0; if (hit) { const y = await dice(nat === 20 ? f.dmg.replace(/(\d+)d/g, (_, c) => c * 2 + 'd') : f.dmg, `${f.n} damage`, { as: f.n }); n = Math.max(1, y.total); await wait(900); }
+      const r = await dice('1d20' + sg(f.hit), `${f.n} attacks ${sl.n}`, { mode: a.down ? 'disadvantage' : 'normal', as: f.n }), ac = ctxOf(a.t).me.ac, nat = natOf(r), hit = nat === 20 || (nat !== 1 && r.total >= ac); await beat(1100);
+      let n = 0; if (hit) { const y = await dice(nat === 20 ? f.dmg.replace(/(\d+)d/g, (_, c) => c * 2 + 'd') : f.dmg, `${f.n} damage`, { as: f.n }); n = Math.max(1, y.total); await beat(900); }
       await change(s => { X.strike(s, f, sl.n, a.t, hit, n, a.do === 'shoot'); }); if (hit) await hurt(a.t, n);
     }
     await change(s => { if (!s.battle) return false; s.battle.acted = true; });

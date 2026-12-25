@@ -1,97 +1,63 @@
-// 3D dice: after the server makes a roll, the dice tumble across the screen and land on the
-// numbers the server rolled. The animation never decides anything: it only shows a finished roll.
-// three.js is loaded the first time dice are shown. Turn off with set3d(false) (saved per browser).
-
-const KEY = '7ds-dice3d';
-export const on3d = () => localStorage.getItem(KEY) !== 'off' && !matchMedia('(prefers-reduced-motion: reduce)').matches;
-export const set3d = v => localStorage.setItem(KEY, v ? 'on' : 'off');
+// 3D dice: after the server makes a roll, the dice are thrown across the screen and come to rest on the
+// numbers the server rolled. dicephysics.js works the throw out (weight, spin, bounces, dice knocking
+// into each other), this file draws it. It never decides anything: it only shows a finished roll.
+// three.js is loaded the first time dice are shown. Pages call it through throw.js.
+import { shape, throwDice, turnTo, LABELS, SIZE, FRAME } from './dicephysics.js';
+import { clatter } from './dicesound.js';
+import { howToDraw } from './gfx3d.js';
+import { on3d } from './throw.js';
 
 let T = null, R = null; // three.js module, renderer state
-const PHI = (1 + Math.sqrt(5)) / 2;
 
-// ------------------------------------------------------------------ die shapes
-function faces(verts, normals, up = 'vertex') {
-  const { Vector3 } = T;
-  const V = verts.map(v => new Vector3(...v).normalize());
-  return normals.map(nv => {
-    const n = new Vector3(...nv).normalize();
-    const dots = V.map(v => v.dot(n)), m = Math.max(...dots);
-    const ids = V.map((v, i) => i).filter(i => dots[i] > m - 1e-4);
-    const c = ids.reduce((a, i) => a.add(V[i]), new Vector3()).divideScalar(ids.length);
-    const t0 = V[ids[0]].clone().sub(c).normalize(), b0 = new Vector3().crossVectors(n, t0);
-    ids.sort((i, j) => { const a = V[i].clone().sub(c), b = V[j].clone().sub(c); return Math.atan2(a.dot(b0), a.dot(t0)) - Math.atan2(b.dot(b0), b.dot(t0)); });
-    const pts = ids.map(i => V[i]);
-    return face(pts, n, up === 'edge' ? pts[0].clone().add(pts[1]).multiplyScalar(0.5) : pts[0]);
-  });
-}
-// A face: its corners (counter-clockwise seen from outside), normal, and which way its number's top points.
-function face(pts, n, upPoint) {
-  const { Vector3 } = T;
-  const c = pts.reduce((a, p) => a.add(p), new Vector3()).divideScalar(pts.length);
-  const b = upPoint.clone().sub(c); b.sub(n.clone().multiplyScalar(b.dot(n))).normalize();
-  const t = new Vector3().crossVectors(b, n).normalize();
-  return { pts, n, b, t, c };
-}
-function shape(sides) {
-  const { Vector3 } = T;
-  if (sides === 4) { const v = [[1, 1, 1], [-1, -1, 1], [-1, 1, -1], [1, -1, -1]]; return faces(v, v.map(p => p.map(x => -x))); }
-  if (sides === 6) { const v = []; for (const x of [-1, 1]) for (const y of [-1, 1]) for (const z of [-1, 1]) v.push([x, y, z]);
-    return faces(v, [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]], 'edge'); }
-  if (sides === 8) { const n = []; for (const x of [-1, 1]) for (const y of [-1, 1]) for (const z of [-1, 1]) n.push([x, y, z]);
-    return faces([[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]], n); }
-  const ico = [], dod = [];
-  for (const a of [-1, 1]) for (const b of [-1, 1]) { ico.push([0, a, b * PHI], [a, b * PHI, 0], [b * PHI, 0, a]); }
-  for (const x of [-1, 1]) for (const y of [-1, 1]) for (const z of [-1, 1]) dod.push([x, y, z]);
-  for (const a of [-1, 1]) for (const b of [-1, 1]) dod.push([0, a * PHI, b / PHI], [a / PHI, 0, b * PHI], [a * PHI, b / PHI, 0]); // the dodecahedron dual to ico
-  if (sides === 12) return faces(dod, ico);
-  if (sides === 20) return faces(ico, dod);
-  // d10: a pentagonal trapezohedron (kite faces), built directly.
-  const e = 0.12, H = e * (1 + Math.cos(Math.PI / 5)) / (1 - Math.cos(Math.PI / 5));
-  const U = k => new Vector3(Math.cos(k * 2 * Math.PI / 5), Math.sin(k * 2 * Math.PI / 5), e);
-  const L = k => new Vector3(Math.cos((k + 0.5) * 2 * Math.PI / 5), Math.sin((k + 0.5) * 2 * Math.PI / 5), -e);
-  const top = new Vector3(0, 0, H), bot = new Vector3(0, 0, -H), out = [];
-  const kite = pts => { const n = new Vector3().crossVectors(pts[1].clone().sub(pts[0]), pts[3].clone().sub(pts[0])).normalize(); if (n.dot(pts[2]) < 0) { pts = [pts[0], pts[3], pts[2], pts[1]]; n.negate(); } return face(pts, n, pts[0]); };
-  for (let k = 0; k < 5; k++) { out.push(kite([top, U(k), L(k), U(k + 1)])); out.push(kite([bot, L(k), U(k + 1), L(k + 1)])); }
-  return out;
-}
-
-// Labels per die (index = face). d10 shows 0 for ten; the percentile die shows 00..90.
-const LABELS = { 4: [1, 2, 3, 4], 6: [1, 2, 3, 4, 5, 6], 8: [1, 2, 3, 4, 5, 6, 7, 8], 10: [1, 2, 3, 4, 5, 6, 7, 8, 9, 0], 12: [...Array(12)].map((_, i) => i + 1), 20: [...Array(20)].map((_, i) => i + 1), '%': ['00', '10', '20', '30', '40', '50', '60', '70', '80', '90'] };
-const FONT = { 4: .42, 6: .5, 8: .4, 10: .4, 12: .4, 20: .36, '%': .32 };
+const FONT = { 4: .26, 6: .56, 8: .42, 10: .4, 12: .44, 20: .36, '%': .32 };
+const BEVEL = .075;
 
 const cache = new Map();
 function dieGeometry(kind, color, ink) {
   const key = kind + color + ink; if (cache.has(key)) return cache.get(key);
-  const sides = kind === '%' ? 10 : kind, fs = shape(sides), labels = LABELS[kind];
-  const cols = Math.ceil(Math.sqrt(fs.length)), rows = Math.ceil(fs.length / cols), cell = 128;
+  const s = shape(kind === '%' ? 10 : kind), fs = s.faces, labels = LABELS[kind];
+  const cols = Math.ceil(Math.sqrt(fs.length)), rows = Math.ceil(fs.length / cols), cell = 176;
   const cv = Object.assign(document.createElement('canvas'), { width: cols * cell, height: rows * cell }), g = cv.getContext('2d');
   g.fillStyle = color; g.fillRect(0, 0, cv.width, cv.height);
-  g.fillStyle = ink; g.textAlign = 'center'; g.textBaseline = 'middle'; g.font = `700 ${Math.round(cell * FONT[kind])}px Cinzel, Georgia, serif`;
-  const pos = [], nor = [], uv = [];
+  g.textAlign = 'center'; g.textBaseline = 'middle'; g.font = `700 ${Math.round(cell * FONT[kind])}px Cinzel, Georgia, serif`;
+  const pos = [], nor = [], uv = [], plain = [1 / cv.width, 1 - 1 / cv.height];
+  const far = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]), dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+  const put = (p, n, at) => { pos.push(...p); nor.push(...n); uv.push(...at); };
+  const inset = f => f.pts.map(p => p.map((x, i) => x + (f.c[i] - x) * BEVEL / far(p, f.c) * s.reach));
+  const flat = fs.map(inset);
   fs.forEach((f, i) => {
-    const cx = (i % cols) * cell, cy = Math.floor(i / cols) * cell, lab = String(labels[i]);
-    g.fillText(lab, cx + cell / 2, cy + cell / 2 + (sides === 4 ? cell * .08 : 0));
-    if (lab === '6' || lab === '9') g.fillRect(cx + cell * .38, cy + cell * .76, cell * .24, cell * .05);
-    const R = Math.max(...f.pts.map(p => p.distanceTo(f.c)));
-    const uvOf = p => { const d = p.clone().sub(f.c); return [(cx + cell / 2 + d.dot(f.t) / R * cell * .49) / cv.width, 1 - (cy + cell / 2 - d.dot(f.b) / R * cell * .49) / cv.height]; };
-    for (let k = 1; k + 1 < f.pts.length; k++) for (const p of [f.pts[0], f.pts[k], f.pts[k + 1]]) { pos.push(p.x, p.y, p.z); nor.push(f.n.x, f.n.y, f.n.z); uv.push(...uvOf(p)); }
+    const cx = (i % cols + .5) * cell, cy = (Math.floor(i / cols) + .5) * cell, wide = Math.max(...f.pts.map(p => far(p, f.c)));
+    const spot = p => { const d = [p[0] - f.c[0], p[1] - f.c[1], p[2] - f.c[2]]; return [cx + dot(d, f.t) / wide * cell * .49, cy - dot(d, f.b) / wide * cell * .49]; };
+    const glow = g.createRadialGradient(cx, cy, 0, cx, cy, cell * .42); glow.addColorStop(0, 'rgba(255,255,255,.13)'); glow.addColorStop(1, 'rgba(255,255,255,0)'); // a little depth, like cast resin
+    g.fillStyle = glow; g.fillRect(cx - cell / 2, cy - cell / 2, cell, cell); g.fillStyle = ink;
+    if (kind === 4) for (const p of f.pts) { // each corner's own number, standing upright toward it
+      const j = fs.findIndex(o => dot(o.n, p) < -.9), [x, y] = spot(p), a = Math.atan2(x - cx, cy - y);
+      g.save(); g.translate(cx + (x - cx) * .5, cy + (y - cy) * .5); g.rotate(a); g.fillText(labels[j], 0, 0); g.restore();
+    } else {
+      const lab = String(labels[i]); g.fillText(lab, cx, cy + cell * .02);
+      if (lab === '6' || lab === '9') g.fillRect(cx - cell * .11, cy + cell * FONT[kind] * .44, cell * .22, cell * .035);
+    }
+    const q = flat[i]; for (let k = 1; k + 1 < q.length; k++) for (const p of [q[0], q[k], q[k + 1]]) { const [x, y] = spot(p); put(p, f.n, [x / cv.width, 1 - y / cv.height]); }
   });
+  // Rounded edges and corners between the faces: they catch the light as the die turns.
+  const tri = l => { const [a, b, c] = l.map(x => x[0]), u = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], v = [c[0] - a[0], c[1] - a[1], c[2] - a[2]], n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
+    for (const [p, m] of dot(n, a) < 0 ? [l[0], l[2], l[1]] : l) put(p, m, plain); };
+  const corner = (i, p) => { const k = fs[i].pts.findIndex(q => far(p, q) < 1e-4); return k < 0 ? null : [flat[i][k], fs[i].n]; };
+  for (let i = 0; i < fs.length; i++) fs[i].pts.forEach((p, k) => { const p2 = fs[i].pts[(k + 1) % fs[i].pts.length];
+    for (let j = i + 1; j < fs.length; j++) { const a = corner(j, p), b = corner(j, p2); if (a && b) { tri([corner(i, p), corner(i, p2), b]); tri([corner(i, p), b, a]); } } });
+  for (const v of s.verts) {
+    const round = fs.map((_, i) => corner(i, v)).filter(Boolean), n = v.map(x => x / Math.hypot(...v)), x0 = round[0][0].map((x, i) => x - v[i]), d0 = dot(x0, n), x = x0.map((c, i) => c - n[i] * d0), y = [n[1] * x[2] - n[2] * x[1], n[2] * x[0] - n[0] * x[2], n[0] * x[1] - n[1] * x[0]];
+    const at = r => { const d = r[0].map((c, i) => c - v[i]); return Math.atan2(dot(d, y), dot(d, x)); }; round.sort((a, b) => at(a) - at(b));
+    for (let k = 1; k + 1 < round.length; k++) tri([round[0], round[k], round[k + 1]]);
+  }
   const geo = new T.BufferGeometry();
-  geo.setAttribute('position', new T.Float32BufferAttribute(pos, 3)); geo.setAttribute('normal', new T.Float32BufferAttribute(nor, 3)); geo.setAttribute('uv', new T.Float32BufferAttribute(uv, 2));
+  for (const [name, list, n] of [['position', pos, 3], ['normal', nor, 3], ['uv', uv, 2]]) geo.setAttribute(name, new T.Float32BufferAttribute(list, n));
   const tex = new T.CanvasTexture(cv); tex.colorSpace = T.SRGBColorSpace; tex.anisotropy = 4;
-  const out = { geo, tex, faces: fs, labels };
-  cache.set(key, out); return out;
+  const die = { geo, tex }; cache.set(key, die); return die;
 }
 
-// The rotation that turns face f toward the viewer with its number upright.
-function faceUp(f) {
-  const m = new T.Matrix4().makeBasis(f.t, f.b, f.n).transpose();
-  return new T.Quaternion().setFromRotationMatrix(m);
-}
-
-// ------------------------------------------------------------------ the roll
 // Dice from a roll's detail: [{kind, value, dropped}] where value is the face label to show.
-function diceOf(r) {
+export function diceOf(r) {
   const out = [];
   for (const t of r.detail?.terms || []) {
     if (!t.rolls) continue;
@@ -106,74 +72,88 @@ function diceOf(r) {
 }
 
 const COLORS = [['#0f3347', '#e0b24f'], ['#7a1f1f', '#f6ecd3'], ['#2f6b4f', '#f6ecd3'], ['#5a3e8e', '#f6ecd3'], ['#8a5a1c', '#f6ecd3'], ['#1f5f7a', '#f6ecd3']];
-const colorFor = (id, mine) => mine ? COLORS[0] : COLORS[1 + [...String(id || '')].reduce((a, ch) => (a * 31 + ch.charCodeAt(0)) >>> 0, 7) % (COLORS.length - 1)];
+const hash = id => [...String(id || '')].reduce((a, ch) => (a * 31 + ch.charCodeAt(0)) >>> 0, 7);
+const colorFor = (id, mine) => mine ? COLORS[0] : COLORS[1 + hash(id) % (COLORS.length - 1)];
 
+const FOV = 30, TILT = 17 * Math.PI / 180; // looking down at the table, a little from the front
 function setup() {
   if (R) return R;
-  const canvas = Object.assign(document.createElement('canvas'), { className: 'dice3d', ariaHidden: 'true' });
+  const lean = howToDraw().lean, canvas = Object.assign(document.createElement('canvas'), { className: 'dice3d', ariaHidden: 'true' });
   document.body.append(canvas);
   const renderer = new T.WebGLRenderer({ canvas, alpha: true, antialias: true });
-  renderer.setPixelRatio(Math.min(2, devicePixelRatio || 1));
-  const scene = new T.Scene();
-  scene.add(new T.AmbientLight(0xffffff, 1.4));
-  const sun = new T.DirectionalLight(0xffffff, 2.2); sun.position.set(-0.4, 0.7, 1); scene.add(sun);
-  const camera = new T.OrthographicCamera(-1, 1, 1, -1, 1, 4000); camera.position.set(0, 0, 2000);
+  renderer.setPixelRatio(Math.min(lean ? 1.25 : 2, devicePixelRatio || 1)); renderer.shadowMap.enabled = true;
+  const scene = new T.Scene(), camera = new T.PerspectiveCamera(FOV, 1, 1, 200);
+  scene.add(new T.HemisphereLight(0xffffff, 0x8a7a66, 1.7));
+  const sun = new T.DirectionalLight(0xfff4e2, 2.5); sun.position.set(-14, 13, 22); sun.castShadow = true; sun.shadow.mapSize.set(1024, 1024); sun.shadow.radius = 3; sun.shadow.normalBias = .03; scene.add(sun);
+  const table = new T.Mesh(new T.PlaneGeometry(1, 1), new T.ShadowMaterial({ opacity: .42 })); table.receiveShadow = true; scene.add(table); // only the shadows on it are seen
   const total = Object.assign(document.createElement('div'), { className: 'dice3d-total', role: 'presentation' });
   document.body.append(total);
-  return (R = { canvas, renderer, scene, camera, total, meshes: [], raf: 0, timer: 0 });
+  return (R = { canvas, renderer, scene, camera, sun, table, total, meshes: [], raf: 0, timers: [], stop: null });
+}
+/** Gets everything ready while the server is rolling, so that the first throw starts without a hitch. */
+export async function warm() { T = T || await import('../../vendor/three-dice.js'); setup(); }
+
+// The camera for a window of W by H where a die (centre to corner) is `px` wide, and the part of the table it sees.
+function look(s, W, H, px) {
+  const far = H / px / 2 / Math.tan(FOV * Math.PI / 360), c = s.camera;
+  c.aspect = W / H; c.near = far * .2; c.far = far * 3; c.position.set(0, -Math.sin(TILT) * far, Math.cos(TILT) * far); c.up.set(0, 1, 0); c.lookAt(0, 0, 0); c.updateProjectionMatrix(); c.updateMatrixWorld();
+  const floor = (x, y) => { const p = new T.Vector3(x, y, .5).unproject(c).sub(c.position); return p.multiplyScalar(-c.position.z / p.z).add(c.position); };
+  const low = floor(1, -1), high = floor(1, 1), m = .35, box = { x0: m - low.x, x1: low.x - m, y0: low.y + m, y1: high.y - m };
+  const r = Math.max(high.x, -low.y, high.y) + 3; s.table.scale.set(r * 2, r * 2, 1);
+  Object.assign(s.sun.shadow.camera, { left: -r, right: r, top: r, bottom: -r, near: 1, far: 70 }); s.sun.shadow.camera.updateProjectionMatrix();
+  return box;
 }
 
-/** Shows a finished roll as 3D dice. opts: { name, mine } */
+/** Shows a finished roll as 3D dice, and resolves when they have come to rest. opts: { name, mine } */
 export async function showDice(roll, { name = '', mine = true } = {}) {
-  if (!roll || !on3d()) return;
+  if (!roll || !on3d() || document.hidden) return;
   const dice = diceOf(roll); if (!dice.length) return;
-  try {
-    T = T || await import('../../vendor/three-dice.js');
-    const s = setup();
-    cancelAnimationFrame(s.raf); clearTimeout(s.timer);
-    for (const m of s.meshes) { s.scene.remove(m); m.material.dispose(); }
-    const W = innerWidth, H = innerHeight;
-    s.renderer.setSize(W, H, false); Object.assign(s.camera, { left: -W / 2, right: W / 2, top: H / 2, bottom: -H / 2 }); s.camera.updateProjectionMatrix();
-    const [color, ink] = colorFor(roll.roller, mine);
-    const size = Math.max(26, Math.min(54, W / (dice.length + 1) / 2.6));
-    const gap = size * 2.6, rowLen = Math.min(dice.length, Math.max(1, Math.floor((W - 40) / gap))), rowsN = Math.ceil(dice.length / rowLen);
-    s.meshes = dice.map((d, i) => {
-      const g = dieGeometry(d.kind, color, ink);
-      const mat = new T.MeshStandardMaterial({ map: g.tex, roughness: .45, metalness: .08, transparent: true, opacity: 1 });
-      const mesh = new T.Mesh(g.geo, mat); mesh.scale.setScalar(size * (d.kind === 4 ? 1.15 : d.kind === 6 ? 1.05 : 1));
-      const fi = Math.max(0, g.labels.findIndex(l => String(l) === d.value));
-      const roll = new T.Quaternion().setFromAxisAngle(new T.Vector3(0, 0, 1), (Math.random() - .5) * .5);
-      const row = Math.floor(i / rowLen), inRow = Math.min(rowLen, dice.length - row * rowLen), col = i % rowLen;
-      mesh.userData = {
-        end: new T.Vector3((col - (inRow - 1) / 2) * gap, ((rowsN - 1) / 2 - row) * gap + H * .04, 0),
-        start: new T.Vector3((Math.random() - .5) * W * .6 + W * .15, -H / 2 - size * 2 - Math.random() * 60, 0),
-        q: roll.multiply(faceUp(g.faces[fi])), axis: new T.Vector3(Math.random() - .5, Math.random() - .5, Math.random() - .5).normalize(),
-        spin: 10 + Math.random() * 8, delay: i * 45, dropped: d.dropped,
-      };
-      s.scene.add(mesh); return mesh;
-    });
-    const label = `${name ? name + ' · ' : ''}${roll.label || roll.expression}`;
-    s.total.innerHTML = ''; s.total.append(Object.assign(document.createElement('b'), { textContent: roll.total }), Object.assign(document.createElement('span'), { textContent: label }));
-    s.total.style.top = H / 2 + ((rowsN - 1) / 2) * gap + size * 1.6 + H * -.04 + 'px';
-    s.total.classList.remove('show'); s.total.style.opacity = ''; s.canvas.classList.add('show'); s.canvas.style.opacity = 1;
-    const t0 = performance.now(), DUR = 1250, HOLD = 2200, FADE = 450;
-    const ease = x => 1 - Math.pow(1 - x, 3);
+  await warm();
+  const s = R; s.stop?.();
+  for (const m of s.meshes) { s.scene.remove(m); m.material.dispose(); }
+  const W = innerWidth, H = innerHeight, px = Math.max(24, Math.min(60, W / 9, Math.sqrt(W * H / dice.length) / 5));
+  s.renderer.setSize(W, H, false); const box = look(s, W, H, px);
+  const from = mine ? [.45, -1] : hash(roll.roller) % 2 ? [.6, 1] : [-.6, 1]; // your own dice come from you, other people's from across the table
+  const thrown = throwDice(dice.map(d => ({ sides: d.kind === '%' ? 10 : d.kind, size: SIZE[d.kind] || 1 })), box, { from }), { track } = thrown;
+  const [color, ink] = colorFor(roll.roller, mine);
+  s.meshes = dice.map((d, i) => {
+    const g = dieGeometry(d.kind, color, ink), sides = d.kind === '%' ? 10 : d.kind;
+    const mesh = new T.Mesh(g.geo, new T.MeshStandardMaterial({ map: g.tex, roughness: .5, metalness: 0 }));
+    mesh.scale.setScalar(SIZE[d.kind] || 1); mesh.castShadow = mesh.receiveShadow = true;
+    mesh.userData.turn = mesh.quaternion.clone().fromArray(turnTo(sides, Math.max(0, LABELS[d.kind].findIndex(l => String(l) === d.value)), thrown.rest[i].face));
+    s.scene.add(mesh); return mesh;
+  });
+  const a = s.meshes[0].quaternion.clone(), b = a.clone();
+  const pose = el => {
+    const f = Math.min(track.length - 1, el / FRAME), i = Math.floor(f), k = f - i, p = track[i], q = track[Math.min(track.length - 1, i + 1)];
+    s.meshes.forEach((m, n) => { const o = n * 7; m.position.set(p[o] + (q[o] - p[o]) * k, p[o + 1] + (q[o + 1] - p[o + 1]) * k, p[o + 2] + (q[o + 2] - p[o + 2]) * k);
+      m.quaternion.copy(a.fromArray(p, o + 3).slerp(b.fromArray(q, o + 3), k)).multiply(m.userData.turn); });
+    s.renderer.render(s.scene, s.camera);
+  };
+  // The total appears just below the dice, once they lie still.
+  const label = `${name ? name + ' · ' : ''}${roll.label || roll.expression}`;
+  s.total.replaceChildren(Object.assign(document.createElement('b'), { textContent: roll.total }), Object.assign(document.createElement('span'), { textContent: label }));
+  const seen = thrown.rest.map(r => new T.Vector3(...r.p).project(s.camera)), xs = seen.map(p => (p.x + 1) / 2 * W), ys = seen.map(p => (1 - p.y) / 2 * H);
+  s.total.classList.remove('show'); s.total.style.opacity = ''; s.total.style.top = Math.min(H - 64, Math.max(...ys) + px * 1.45) + 'px';
+  const half = Math.min(W * .45, s.total.offsetWidth / 2) + 8; s.total.style.left = Math.max(half, Math.min(W - half, (Math.min(...xs) + Math.max(...xs)) / 2)) + 'px';
+  s.canvas.style.transition = 'none'; s.canvas.style.opacity = 1; s.canvas.classList.add('show');
+  pose(0); // (the first picture takes longest, so it is made before the clock starts)
+
+  return new Promise(done => {
+    const HOLD = 2300, FADE = 450, later = (ms, f) => s.timers.push(setTimeout(f, ms)); let hush = () => {}, t0 = 0;
+    s.stop = () => { cancelAnimationFrame(s.raf); s.timers.forEach(clearTimeout); s.timers = []; s.total.classList.remove('show'); s.stop = null; hush(); done(); };
+    const start = () => { hush = clatter(thrown.hits, { loud: mine ? 1 : .55, wide: box.x1 }); };
+    const drop = s.meshes.filter((_, i) => dice[i].dropped);
     const frame = now => {
-      const el = now - t0;
-      for (const m of s.meshes) {
-        const u = m.userData, k = Math.max(0, Math.min(1, (el - u.delay) / DUR)), e = ease(k);
-        m.position.lerpVectors(u.start, u.end, e);
-        const hop = Math.abs(Math.sin(k * Math.PI * 3)) * (1 - k) * .45;
-        m.position.y += hop * size * 2.2;
-        m.quaternion.copy(u.q).multiply(new T.Quaternion().setFromAxisAngle(u.axis, u.spin * (1 - e)));
-        if (k >= 1 && u.dropped) m.material.opacity = Math.max(.35, m.material.opacity - .04);
-      }
-      if (el > DUR + 45 * s.meshes.length) s.total.classList.add('show');
-      const fade = el - DUR - HOLD; s.canvas.style.opacity = fade > 0 ? Math.max(0, 1 - fade / FADE) : 1; if (fade > 0) s.total.style.opacity = s.canvas.style.opacity;
-      s.renderer.render(s.scene, s.camera);
-      if (fade < FADE) s.raf = requestAnimationFrame(frame);
-      else { s.canvas.classList.remove('show'); s.total.classList.remove('show'); }
+      if (!t0) { t0 = now; start(); }
+      const el = (now - t0) / 1000, gone = el - thrown.time;
+      if (gone > 0 && drop.length) for (const m of drop) { m.material.transparent = true; m.material.opacity = Math.max(.3, 1 - gone * 3); }
+      pose(el);
+      if (gone < (drop.length ? .3 : 0)) s.raf = requestAnimationFrame(frame); // nothing moves any more: no more drawing
     };
     s.raf = requestAnimationFrame(frame);
-  } catch (e) { console.warn('3D dice unavailable:', e.message); }
+    // By the clock and not by the pictures, which stop in a tab that is out of sight.
+    later(thrown.time * 1000 + 60, () => { s.total.classList.add('show'); done();
+      later(HOLD, () => { s.canvas.style.transition = `opacity ${FADE}ms`; s.canvas.style.opacity = 0; s.total.classList.remove('show'); later(FADE, () => s.canvas.classList.remove('show')); }); });
+  });
 }
