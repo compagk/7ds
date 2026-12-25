@@ -804,6 +804,7 @@ a.xref:hover{border-bottom-style:solid}
 .gr-steps button{width:34px;min-height:34px;padding:0;border-radius:50%;font-weight:700;font-size:14px}
 .gr-steps .on{background:var(--sea);color:#f6ecd3;border-color:var(--gold)}.gr-steps .done{color:var(--green)}
 .gr-step h3{margin:0 0 8px;font-size:19px}.gr-do{overflow-wrap:anywhere}
+.gr-enc{border-left:3px solid var(--gold);background:var(--paper2);border-radius:8px;padding:6px 10px;margin:8px 0;display:grid;gap:6px}.gr-enc .row{justify-content:space-between}.gr-enc details .row{margin-top:6px}.gr-enc summary{cursor:pointer}
 .gr-film{display:flex;flex-wrap:wrap;gap:4px 10px;align-items:center;margin-top:12px}.gr-film button{text-align:left}
 .gr-tools{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}.gr-tools button{text-align:left}
 .gr-ch,.gr-fight{border:1px solid var(--line);background:var(--paper2);border-radius:10px;padding:10px 12px;margin-top:12px}
