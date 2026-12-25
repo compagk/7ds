@@ -67,13 +67,13 @@ await step('turning the view leaves the shadows as they are; moving a piece draw
 // Holds a piece a little off its middle and moves it about.
 const hold = async (p, kind, id, dx, dy, held) => {
   const at = () => p.evaluate(([k, i]) => document.querySelector('#v3dwrap').__t3.screenOf(k, i), [kind, id]), a = await at(), x = a.x + 6, y = a.y - 10;
-  await p.mouse.move(x, y); await p.mouse.down(); await p.mouse.move(x + dx / 2, y + dy / 2, { steps: 4 }); await held?.(); await p.mouse.move(x + dx, y + dy, { steps: 4 }); await p.waitForTimeout(700);
-  const b = await at(), tri = (await stats(p)).triangles; await p.mouse.up(); await p.waitForTimeout(700); return { off: Math.hypot(b.x - a.x - dx, b.y - a.y - dy), tri, after: (await stats(p)).triangles, x: b.x - a.x };
+  await p.mouse.move(x, y); await p.mouse.down(); await p.mouse.move(x + dx / 2, y + dy / 2, { steps: 4 }); await held?.(); const s0 = (await stats(p)).shades; await p.mouse.move(x + dx, y + dy, { steps: 4 }); await p.waitForTimeout(700);
+  const b = await at(), s1 = (await stats(p)).shades; await p.mouse.up(); await p.waitForTimeout(700); return { off: Math.hypot(b.x - a.x - dx, b.y - a.y - dy), way: s1 - s0, down: (await stats(p)).shades - s1, x: b.x - a.x };
 };
 await step('a dragged piece stays under the pointer, spares the shadows, and is not lost when the lists are fetched again', async () => {
   await G.click('[data-v3=reset]'); if (await G.locator('.vtt-tabs [data-tab=models].on').count()) await G.click('[data-tab=models]'); await G.waitForTimeout(500); const piece = ok(await gm.sb.from('vtt_props').select('*').eq('board_id', one)).find(p => p.x < 0.5), mine = ok(await gm.sb.from('vtt_props').update({ locked: false, lift: 0 }).eq('id', piece.id).select().single()); await G.waitForTimeout(900);
   const r = await hold(G, 'prop', mine.id, 60, 30, async () => { ok(await gm.sb.from('vtt_props').update({ size: 4.01 }).eq('id', mine.id)); await G.waitForTimeout(900); });
-  assert.ok(r.off < 12, `${r.off} pixels away from the pointer`); assert.ok(r.tri < r.after, `${r.tri} drawn on the way, ${r.after} once down`);
+  assert.ok(r.off < 12, `${r.off} pixels away from the pointer`); assert.equal(r.way, 0, 'no shadows drawn on the way'); assert.ok(r.down > 0, 'they are drawn again once it is down');
   assert.equal(await G.locator('.vtt-tabs [data-tab=models].on').count(), 0, 'no list opens over the board after a move');
   await G.waitForTimeout(600); const now = ok(await gm.sb.from('vtt_props').select('*').eq('id', mine.id).single()); assert.ok(Math.hypot(now.x - mine.x, now.y - mine.y) > 0.05, `saved at ${now.x}, ${now.y}`);
 });

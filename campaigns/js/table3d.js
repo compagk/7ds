@@ -74,6 +74,10 @@ export async function open3d(wrap, ctx) {
   // itself and only change with the pieces, the land or the fog.
   let shade = true;
   const look = () => { dirty = true; }, redraw = () => { dirty = shade = true; };
+  // While a board fills up, models arrive in quick succession: one new picture for a handful of them.
+  let late = 0; const arrived = () => { late ||= setTimeout(() => { late = 0; if (!dead) redraw(); }, 120); };
+  // Everyone else's pointers together ask for ten pictures a second, not each of them for its own.
+  let glance = 0; const lookSoon = () => { glance ||= setTimeout(() => { glance = 0; look(); }, 100); };
 
   function size() { const r = wrap.getBoundingClientRect(); if (!r.width) return false; renderer.setSize(r.width, r.height); camera.aspect = r.width / r.height; camera.updateProjectionMatrix(); return true; }
   function resize() { if (size()) look(); }
@@ -171,7 +175,11 @@ export async function open3d(wrap, ctx) {
     drawFog(); syncPieces(); redraw();
   }
 
-  function shadowsForFog() { const on = !noShadow(); for (const o of propObjs.values()) o.traverse(c => { if (c.userData.fogHide) c.castShadow = on; }); }
+  let foggy = false; // the fog as the pieces are drawn now
+  function shadowsForFog() {
+    if (foggy !== fogU.uFogOn.value > 0.5) { foggy = !foggy; for (const o of propObjs.values()) o.traverse(c => { if (c.isMesh) [c.material].flat().forEach(m => { if (m.userData.piece) m.needsUpdate = true; }); }); }
+    const on = !noShadow(); for (const o of propObjs.values()) o.traverse(c => { if (c.userData.fogHide) c.castShadow = on; });
+  }
   function drawFog() {
     const src = ctx.fogCanvas(); if (!src || !src.width) { fog.visible = false; fogU.uFogOn.value = 0; shadowsForFog(); redraw(); return; }
     fog.visible = true;
@@ -235,7 +243,9 @@ export async function open3d(wrap, ctx) {
     const key = (grid ? 'g' : '') + mode;
     let cache = pu.mats.get(mt); if (!cache) pu.mats.set(mt, cache = {});
     if (cache[key]) return cache[key];
-    const g = mt.clone();
+    const g = mt.clone(); g.userData.piece = true;
+    // On a board without fog the fog is left out altogether: a surface that may have holes (discard)
+    // can't hide what is behind it before that is coloured in. shadowsForFog() builds them afresh.
     g.onBeforeCompile = sh => {
       Object.assign(sh.uniforms, gridU, fogU, pu.u);
       sh.vertexShader = FOG_VS[0] + sh.vertexShader.replace('#include <worldpos_vertex>', FOG_VS[1]);
@@ -245,10 +255,9 @@ export async function open3d(wrap, ctx) {
           vec2 gc = (lc - uLO) / uLS, gd = abs(fract(gc - 0.5) - 0.5) / max(1.5 * fwidth(gc), vec2(1e-4));
           gl_FragColor.rgb *= 1.0 - 0.72 * (1.0 - min(min(gd.x, gd.y), 1.0));
         }` : ''}
-        float fa = fogA();
-        ${mode === 'hide' ? 'if (fa > 0.9) discard;\n        gl_FragColor.rgb = mix(gl_FragColor.rgb, vec3(0.043, 0.086, 0.125), fa * 0.6);' : 'gl_FragColor.rgb = mix(gl_FragColor.rgb, vec3(0.06, 0.11, 0.16), fa * 0.72);'}`);
+        ${!foggy ? '' : 'float fa = fogA();\n' + (mode === 'hide' ? 'if (fa > 0.9) discard;\n        gl_FragColor.rgb = mix(gl_FragColor.rgb, vec3(0.043, 0.086, 0.125), fa * 0.6);' : 'gl_FragColor.rgb = mix(gl_FragColor.rgb, vec3(0.06, 0.11, 0.16), fa * 0.72);')}`);
     };
-    g.customProgramCacheKey = () => 'piece-' + key;
+    g.customProgramCacheKey = () => 'piece-' + key + (foggy ? '-fog' : '');
     return (cache[key] = g);
   }
   // A copy of a model, scaled so its footprint is `across` world units wide, standing on y = 0.
@@ -340,7 +349,7 @@ export async function open3d(wrap, ctx) {
         const base = new T.Mesh(new T.CylinderGeometry(across * 0.46, across * 0.5, Math.max(0.15, across * 0.06), 32), new T.MeshStandardMaterial({ color: t.color, transparent: see < 1, opacity: see }));
         base.position.y = Math.max(0.15, across * 0.06) / 2; base.castShadow = true; o.add(base);
         const tag = label(t.label + (t.hidden ? ' (hidden)' : '')); tag.scale.set(across * 2.2, across * 0.55, 1); o.add(tag);
-        if (t.model_id) placeModel(t.model_id, across * 0.9, see).then(m => { if (m && tokObjs.get(t.id) === o) { o.add(m); const h = new T.Box3().setFromObject(m).getSize(new T.Vector3()).y; tag.position.y = h + across * 0.4; redraw(); } else if (!m && tokObjs.get(t.id) === o) { o.add(standee(t, across, see)); tag.position.y = across * 1.45; redraw(); } });
+        if (t.model_id) placeModel(t.model_id, across * 0.9, see).then(m => { if (m && tokObjs.get(t.id) === o) { o.add(m); const h = new T.Box3().setFromObject(m).getSize(new T.Vector3()).y; tag.position.y = h + across * 0.4; arrived(); } else if (!m && tokObjs.get(t.id) === o) { o.add(standee(t, across, see)); tag.position.y = across * 1.45; redraw(); } });
         else { o.add(standee(t, across, see)); tag.position.y = across * 1.45; }
       }
       if (sea) { const [x, z] = toWorld(t.x, t.y); o.position.x = x; o.position.z = z; } // (elsewhere it is put in place below, once the scenery is)
@@ -367,7 +376,7 @@ export async function open3d(wrap, ctx) {
         const fix = mt => patched(mt, grid, mode, pu);
         placeModel(p.model_id, across, p.hidden ? 0.45 : 1).then(m => { if (m && propObjs.get(p.id) === o) { m.userData.body = true;
           const dg = o.userData.deck = deckOf(p.model_id, m, across); pu.u.uLO.value.set(dg.ox, dg.oz); pu.u.uLS.value.set(dg.sx, dg.sz);
-          m.traverse(c => { if (c.isMesh) { c.material = Array.isArray(c.material) ? c.material.map(fix) : fix(c.material); if (mode === 'hide') { c.userData.fogHide = true; c.castShadow = !noShadow(); } } }); o.add(m); if (o.userData.solid) syncPieces(); redraw(); } });
+          m.traverse(c => { if (c.isMesh) { c.material = Array.isArray(c.material) ? c.material.map(fix) : fix(c.material); if (mode === 'hide') { c.userData.fogHide = true; c.castShadow = !noShadow(); } } }); o.add(m); if (o.userData.solid) syncPieces(); arrived(); } });
       }
       o.userData.solid = !!p.solid; putProp(o, p); cast.push(sig, p.x, p.y, p.turn, p.lift);
       const pad = o.children.find(c => c.userData.pad); if (pad) { pad.visible = sel === p.id; pad.material.opacity = 0.45; } // (clicks find it even when it isn't drawn)
@@ -648,7 +657,7 @@ export async function open3d(wrap, ctx) {
   // character of anyone whose pointer is on the table.
   const curObjs = new Map(); let lit = new Map();
   function cursors(list) {
-    const seen = new Set();
+    const seen = new Set(); let news = false;
     for (const c of list) {
       const id = c.k || c.u; seen.add(id);
       let g = curObjs.get(id);
@@ -658,24 +667,25 @@ export async function open3d(wrap, ctx) {
         const cone = new T.Mesh(new T.CylinderGeometry(0, cellW * 0.22, cellW * 0.6, 16), new T.MeshBasicMaterial({ color: c.color, depthTest: false, transparent: true }));
         cone.rotation.x = Math.PI; cone.position.y = cellW * 0.3; cone.renderOrder = 7; g.add(cone);
         const tg = label(c.name, '#ffffff'); tg.position.y = cellW * 1.05; tg.scale.set(cellW * 2.4, cellW * 0.6, 1); g.add(tg);
-        curObjs.set(id, g); scene.add(g);
+        curObjs.set(id, g); scene.add(g); news = true;
       }
-      const [x, z] = toWorld(c.x, c.y); g.position.set(x, standY(x, z, cellW * 0.2) + 0.1, z);
+      const [x, z] = toWorld(c.x, c.y), y = standY(x, z, cellW * 0.2) + 0.1; if (g.position.x !== x || g.position.y !== y || g.position.z !== z) { g.position.set(x, y, z); news = true; }
     }
-    for (const [u, g] of curObjs) if (!seen.has(u)) { scene.remove(g); curObjs.delete(u); }
-    look();
+    for (const [u, g] of curObjs) if (!seen.has(u)) { scene.remove(g); curObjs.delete(u); news = true; }
+    if (news) lookSoon();
   }
   function applyLit() {
+    let news = false;
     for (const [id, o] of tokObjs) {
       const want = lit.get(id); let ring = o.children.find(c => c.userData.glow);
-      if (ring && (!want || ring.userData.color !== want)) { o.remove(ring); ring = null; }
+      if (ring && (!want || ring.userData.color !== want)) { o.remove(ring); ring = null; news = true; }
       if (want && !ring) {
         const t = ctx.tokens().find(x => x.id === id), across = Math.max(0.6, (t?.size || 1) * cellW);
         ring = new T.Mesh(new T.CylinderGeometry(across * 0.62, across * 0.62, Math.max(0.3, across * 0.12), 40, 1, true), new T.MeshBasicMaterial({ color: want, transparent: true, opacity: 0.85, side: T.DoubleSide, depthTest: false }));
-        ring.userData = { glow: true, color: want }; ring.renderOrder = 6; ring.position.y = 0.15; o.add(ring);
+        ring.userData = { glow: true, color: want }; ring.renderOrder = 6; ring.position.y = 0.15; o.add(ring); news = true;
       }
     }
-    look();
+    if (news) look();
   }
   // The spot of the map under a point of the screen, or null off the map.
   function mapAt(cx, cy) {
@@ -685,19 +695,22 @@ export async function open3d(wrap, ctx) {
   }
 
   // ---------------------------------------------------------------- loop
-  let raf = 0;
+  let raf = 0, shades = 0;
   // Water is drawn all the time, so a slow device gets a coarser picture rather than a jerky one.
   let slowN = 0, slowT = 0, sharp = dense;
   function easeOff() { const n = performance.now(), d = n - slowT; slowT = n; if (d > 500) return; slowN = d > 38 ? slowN + 1 : Math.max(0, slowN - 0.5); if (slowN > 45 && sharp > 0.6) { slowN = 0; sharp = Math.max(0.6, sharp * 0.72); renderer.setPixelRatio(sharp); resize(); } }
   // On a flat board the same happens only while things move, and more so on a slow device: once they
   // rest it is drawn sharp again. A very fine screen has four times the pixels of an ordinary one, more
   // than anyone sees in a moving picture.
-  const MOVING = Math.min(dense, lean ? 1 : 1.5); let soft = false, coarse = MOVING, slowM = 0, lastMove = 0, drew = false;
+  const MOVING = Math.min(dense, lean ? 1 : 1.5); let soft = false, coarse = MOVING, slowM = 0, lastMove = 0, drew = false, eased = 0;
   function pace() {
-    const n = performance.now(), d = n - lastMove; lastMove = n; if (d > 1000 || !drew) return; // (a rest between two moves says nothing about speed)
+    const n = performance.now(), d = n - lastMove; lastMove = n;
+    // A computer that was busy for a moment gets its sharpness back, step by step.
+    if (d > 1000 && coarse < MOVING && gfx.q === 'auto' && n - eased > 20000) { eased = n; coarse = Math.min(MOVING, coarse / 0.72); }
+    if (d > 1000 || !drew) return; // (a rest between two moves says nothing about speed)
     slowM = d > 26 ? slowM + 1 : Math.max(0, slowM - 0.5);
-    if (gfx.q !== 'full' && slowM > 6 && coarse > (d > 40 ? 0.6 : 1)) { slowM = 0; coarse = Math.max(0.6, coarse * 0.72); soft = false; if (coarse < 1 && !lean) gfx.tooSlow(); }
-    if (coarse < sharp && !soft) { soft = true; renderer.setPixelRatio(coarse); size(); }
+    if (gfx.q !== 'full' && slowM > 6 && coarse > (d > 40 ? 0.6 : 1)) { slowM = 0; eased = n; coarse = Math.max(0.6, coarse * 0.72); soft = false; if (coarse < 1 && !lean) gfx.tooSlow(); }
+    if ((coarse < sharp || lean) && !soft) { soft = true; if (gfx.q === 'auto') edges(true); if (coarse < sharp) { renderer.setPixelRatio(coarse); size(); } }
   }
   // Moving and turning with the keys: the view picks up speed and comes to rest softly, and goes as far
   // in a second on a slow computer as on a fast one. Uneven waits between pictures are evened out.
@@ -726,11 +739,13 @@ export async function open3d(wrap, ctx) {
     camera.position.add(move); controls.target.add(move); controls.update(); look();
   }
   const loop = (now = performance.now()) => { raf = requestAnimationFrame(loop); if (glideT || want.x || want.y || want.r || want.h) glide(now); if (drag?.next) dragOn(); if (sliding.size) slideOn(performance.now()); if (pings.length) stepPings(performance.now()); if (sea && !document.hidden && wrap.isConnected) { easeOff(); sea.step(performance.now()); dirty = true; }
-    if (soft && !dirty && !sea && !drag && performance.now() - lastMove > (lean ? 450 : 220)) { soft = false; renderer.setPixelRatio(sharp); resize(); }
+    if (soft && !dirty && !sea && !drag && performance.now() - lastMove > (lean ? 450 : 220)) { soft = false; edges(false); if (renderer.getPixelRatio() !== sharp) { renderer.setPixelRatio(sharp); size(); } look(); }
     if (!dirty) { drew = false; return; }
-    if (!sea) pace(); const going = drew; renderer.shadowMap.autoUpdate = shade || !!sea; drew = true; dirty = shade = false; renderer.render(scene, camera); gfx.drawn(performance.now(), going, renderer.info); };
+    if (!sea) pace(); const going = drew; renderer.shadowMap.autoUpdate = shade || !!sea; if (renderer.shadowMap.autoUpdate) shades++; drew = true; dirty = shade = false; renderer.render(scene, camera); gfx.drawn(performance.now(), going, renderer.info); };
   // The ⚙️ Graphics box: what this person chose for this device.
-  function draws(q, moving) { sun.castShadow = q !== 'light'; renderer.setPixelRatio(q === 'light' ? Math.min(1, dense) : moving && q === 'auto' ? MOVING : dense); }
+  // On modest graphics the edge of a shadow is read once for each dot while the picture moves, instead of five times.
+  const edges = moving => { sun.shadow.radius = lean && moving ? 0 : 1; };
+  function draws(q, moving) { edges(moving && q === 'auto'); sun.castShadow = q !== 'light'; renderer.setPixelRatio(q === 'light' ? Math.min(1, dense) : moving && q === 'auto' ? MOVING : dense); }
   function useGfx() {
     draws(gfx.q); sharp = renderer.getPixelRatio(); coarse = gfx.q === 'auto' ? MOVING : sharp; soft = false; slowM = slowN = 0;
     resize(); redraw();
@@ -755,7 +770,7 @@ export async function open3d(wrap, ctx) {
 
   return {
     // What the last picture took (used by the browser tests).
-    stats: () => ({ calls: renderer.info.render.calls, triangles: renderer.info.render.triangles, textures: renderer.info.memory.textures, geometries: renderer.info.memory.geometries, models: models.size }),
+    stats: () => ({ calls: renderer.info.render.calls, triangles: renderer.info.render.triangles, textures: renderer.info.memory.textures, geometries: renderer.info.memory.geometries, models: models.size, shades }),
     async update(what = 'all') { if (dead) return; castKey = what === 'pieces' ? castKey : ''; if (what === 'fog') { drawFog(); syncPieces(); return; } if (what === 'pieces') { syncPieces(); return; } if (!ctx.board()) { leaveSea(); ground.visible = fog.visible = false; setLand(null); mapKey = ''; tableFits(); syncPieces(); return; } ground.visible = !ctx.sea?.(); await buildGround(); drawFog(); syncPieces(); },
     // Someone moved one piece.
     move(kind, item) { if (!dead) moved(kind, item); },
