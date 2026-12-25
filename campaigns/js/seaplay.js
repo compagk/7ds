@@ -143,7 +143,7 @@ export function seaPlay(api) {
   // How big a ship's hull is, in squares: its whole size for the piece, and half the length and width of
   // the hull itself (bowsprit and yards stick out over the water).
   async function measureShip(m) {
-    const T = await import('../../vendor/three-3d.js'), g = await new T.GLTFLoader().loadAsync(await keptFile(m.path));
+    const T = await import('../../vendor/three-3d.js'), { modelLoader } = await import('./table3d.js'), g = await (await modelLoader(T)).loadAsync(await keptFile(m.path));
     g.scene.updateMatrixWorld(true);
     const all = new T.Box3().setFromObject(g.scene), size = all.getSize(new T.Vector3()), low = all.min.y + Math.max(size.x, size.z) * 0.1, hull = new T.Box3(), v = new T.Vector3();
     g.scene.traverse(o => { const a = o.isMesh && o.geometry.attributes.position; if (a) for (let i = 0; i < a.count; i++) { v.fromBufferAttribute(a, i).applyMatrix4(o.matrixWorld); if (v.y <= low) hull.expandByPoint(v); } });
