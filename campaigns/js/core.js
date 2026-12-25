@@ -121,6 +121,8 @@ function askTogether(path) {
 }
 // 'site:<file>' is a picture that comes with the site itself, such as a painted ground.
 export const siteFile = path => /^site:[\w-]+\/[\w-]+\.(jpg|png)$/.test(path || '') ? new URL('../' + path.slice(5), import.meta.url).href : '';
+// 'lib:<doc>/img/<file>' is a book image in the reference library, 'fig:<path>' a player's own figure.
+const placeOf = path => path.startsWith('lib:') ? ['library', path.slice(4)] : path.startsWith('fig:') ? ['figures', path.slice(4)] : ['files', path];
 export async function fileUrl(path) {
   if (!path) return '';
   if (path.startsWith('site:')) return siteFile(path);
@@ -129,9 +131,7 @@ export async function fileUrl(path) {
   const hit = signed.get(path);
   if (hit && hit.exp > Date.now()) return hit.url;
   await askTogether(path); const got = signed.get(path); if (got && got.exp > Date.now()) return got.url;
-  // 'lib:<doc>/img/<file>' points at a book image in the reference library.
-  const lib = path.startsWith('lib:');
-  const { data, error } = await sb.storage.from(lib ? 'library' : 'files').createSignedUrl(lib ? path.slice(4) : path, 3600);
+  const [bucket, name] = placeOf(path), { data, error } = await sb.storage.from(bucket).createSignedUrl(name, 3600);
   if (error) return '';
   signed.set(path, { url: data.signedUrl, exp: Date.now() + 3500e3 });
   return data.signedUrl;
@@ -175,10 +175,10 @@ export async function dropKeptFiles() {
 // Fetches the links for many files at once, so a page full of pictures doesn't ask for them one by one.
 async function signMany(paths) {
   const need = [...new Set(paths)].filter(p => p && !/^(giphy|site):/.test(p) && !(signed.get(p)?.exp > Date.now()));
-  await Promise.all(['library', 'files'].map(async bucket => {
-    const lib = bucket === 'library', mine = need.filter(p => p.startsWith('lib:') === lib);
+  await Promise.all(['library', 'files', 'figures'].map(async bucket => {
+    const mine = need.filter(p => placeOf(p)[0] === bucket);
     if (mine.length < 2) return;
-    const { data } = await sb.storage.from(bucket).createSignedUrls(mine.map(p => lib ? p.slice(4) : p), 3600);
+    const { data } = await sb.storage.from(bucket).createSignedUrls(mine.map(p => placeOf(p)[1]), 3600);
     // The answers come in the order asked. One without a link is asked for again by fileUrl.
     data?.forEach((d, i) => { if (d.signedUrl && !d.error) signed.set(mine[i], { url: d.signedUrl, exp: Date.now() + 3500e3 }); });
   }));

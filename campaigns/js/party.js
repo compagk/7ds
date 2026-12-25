@@ -59,7 +59,7 @@ async function gmParty(m, focus, quiet) {
        <div class="stat"><b>${d.resolve ?? 0}/${rCap(d)}</b><span>Resolve</span></div>`}${d.godshard?.bound ? `<div class="stat"><b>${d.reserve ?? 0}/${dCap(d)}</b><span>Divine Reserve</span></div>` : ''}${d.strain ? `<div class="stat"><b>${d.strain}</b><span>Strain</span></div>` : ''}</div>
       <div>${(d.conditions || []).map(c => `<span class="cond">${esc(c)}</span>`).join('')}${d.exhaustion ? `<span class="cond">Exhaustion ${d.exhaustion}</span>` : ''}${d.burnout ? '<span class="cond">Burnout</span>' : ''}</div>
      </div></div>
-     <div class="row" style="margin-top:8px"><input type="number" min="0" inputmode="numeric" placeholder="HP" aria-label="Amount" class="amt" style="width:90px"><button class="small danger" data-hp="dmg">Damage</button><button class="small" data-hp="heal">Heal</button><button class="small" data-hp="temp">Temp</button><button class="small" data-cond>Conditions</button><button class="small" data-detail>Full sheet</button>${msgButton(p)}</div>
+     <div class="row" style="margin-top:8px"><input type="number" min="0" inputmode="numeric" placeholder="HP" aria-label="Amount" class="amt" style="width:90px"><button class="small danger" data-hp="dmg">Damage</button><button class="small" data-hp="heal">Heal</button><button class="small" data-hp="temp">Temp</button><button class="small" data-cond>Conditions</button><button class="small" data-detail>Full sheet</button><button class="small" data-fig title="The character’s figure on the 3D table">🧍 Figure</button>${msgButton(p)}</div>
      ${d.system ? `<details class="x"><summary>Saves and skills</summary><div>${otherNumbers(d)}</div></details>` : `<details class="x"><summary>Unbound & Godshard</summary><div>${discs.length ? discs.map(x => `<div><b>${esc(x.name)}</b> · ${UNBOUND_RANKS[+x.rank || 1] || ''} (${esc(x.ability)})<div class="note">${esc((x.known || []).join(', '))}</div></div>`).join('') : '<p class="muted">No disciplines.</p>'}
       ${d.godshard?.bound ? `<p style="margin-top:8px"><b>Godshard:</b> ${esc(d.godshard.relic || 'Unnamed relic')} · ${esc(d.godshard.domain || '')} · ${GODSHARD_RANKS[+d.godshard.rank || 1]} mastery (${esc(d.godshard.ability)})${(d.godshard.techs || []).length ? `<br><span class="note">${esc(d.godshard.techs.join(', '))}</span>` : ''}</p>` : '<p class="note">No Godshard bound.</p>'}</div></details>`}
      <details class="x"><summary>Equipment & coins</summary><div><p><b>Coins:</b> ${d.system ? esc((d.sum?.coins || []).filter(c => +d.coins?.[c[0]]).map(c => `${+d.coins[c[0]]} ${c[1]}`).join(', ') || 'none') : `${['star', 'crown', 'sail', 'shell'].map(k => `${+d.coins?.[k] || 0} ${k[0].toUpperCase() + k.slice(1)}${(+d.coins?.[k] || 0) === 1 ? '' : 's'}`).join(', ')} <span class="note">(${wealth(d.coins).toLocaleString()} Crowns in all)</span>`}</p>
@@ -83,6 +83,7 @@ async function gmParty(m, focus, quiet) {
     }));
     act($('[data-cond]', cardEl), () => conditionsDialog(u, d));
     act($('[data-detail]', cardEl), () => detailDialog(u, d));
+    act($('[data-fig]', cardEl), () => figureOf(u));
   });
   act($('#reward'), () => rewardDialog(players.filter(p => rows.get(p.user_id))));
   act($('#restall'), async () => {
@@ -93,6 +94,12 @@ async function gmParty(m, focus, quiet) {
   wireMessages(m); if (focus && !quiet) $('.here', m)?.scrollIntoView({ block: 'center' });
   if (heard.has(m)) return; heard.add(m); // (drawing again must not listen twice)
   let t; const again = () => { clearTimeout(t); t = setTimeout(() => { if (m.isConnected && !$('#dlg').open) gmParty(m, focus, true).catch(e => console.warn('party', e)); }, 400); }; on('characters', again); on('party', again);
+}
+
+// The figure on a player's token (figure.js), added or changed by the DM.
+export async function figureOf(user) {
+  const p = S.party.find(x => x.user_id === user), { openFigure } = await import('./figure.js');
+  return openFigure({ sb, uid: user, id: p.char_id, name: p.char_name, gm: true });
 }
 
 // Characters of other games: the numbers their builder worked out (rules.js).

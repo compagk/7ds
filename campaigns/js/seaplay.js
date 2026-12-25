@@ -167,7 +167,7 @@ export function seaPlay(api) {
     const have = new Set(api.tokens().filter(t => t.board_id === board).map(t => t.member_user).filter(Boolean)), who = api.party().filter(p => !have.has(p.user_id));
     if (!who.length) return [];
     const old = await q(sb.from('vtt_tokens').select('member_user,model_id,color').eq('campaign_id', S.camp.id).in('member_user', who.map(p => p.user_id)).not('model_id', 'is', null)), figs = figures().filter(m => /^sailor/i.test(m.name) && !/\(detailed\)/i.test(m.name));
-    return who.map((p, i) => ({ ...tokenRow(board, { label: (p.char_name || p.display_name || 'Sailor').slice(0, 60), kind: 'pc', member_user: p.user_id, color: COLORS.pc, model_id: old.find(o => o.member_user === p.user_id)?.model_id || figs[i % (figs.length || 1)]?.id || null }), ...spots[i % spots.length] }));
+    return who.map((p, i) => ({ ...tokenRow(board, { label: (p.char_name || p.display_name || 'Sailor').slice(0, 60), kind: 'pc', member_user: p.user_id, color: COLORS.pc, model_id: api.figureFor(p.user_id) ? null : old.find(o => o.member_user === p.user_id)?.model_id || figs[i % (figs.length || 1)]?.id || null }), ...spots[i % spots.length] }));
   }
   const standIns = (board, spots, n) => { const figs = figures().filter(m => /^sailor/i.test(m.name) && !/\(detailed\)/i.test(m.name)); return Array.from({ length: n }, (_, i) => ({ ...tokenRow(board, { label: figs[i] ? short(figs[i].name).slice(0, 40) : 'Sailor ' + (i + 1), kind: 'npc', color: COLORS.npc, model_id: figs[i % (figs.length || 1)]?.id || null }), ...spots[i % spots.length] })); };
   function pirateRows(board, spots, counts) {

@@ -6,6 +6,9 @@
 import { readHeights, makeLand } from './land3d.js';
 import { quicken } from './pointfind.js';
 import { graphics, howToDraw } from './gfx3d.js';
+import { modelLoader } from './glb.js';
+import { readFigure, standFigure } from './figure3d.js';
+export { modelLoader };
 let T = null;
 
 const W = 100; // world width of the visible part of the map
@@ -197,8 +200,9 @@ export async function open3d(wrap, ctx) {
   }
   // ---------------------------------------------------------------- models
   function loadModel(id) {
-    const m = ctx.models().find(x => x.id === id); if (!m) return null;
+    const fig = id.startsWith('fig:'), m = fig || ctx.models().find(x => x.id === id); if (!m) return null;
     if (!models.has(id)) models.set(id, (async () => {
+      if (fig) { const o = await readFigure(T, id, await ctx.figureUrl(id)); await smallerPictures(o); return o; }
       const url = await ctx.modelUrl(m); if (!url) throw new Error('No access to the model');
       const gltf = await loader.loadAsync(url);
       await smallerPictures(gltf.scene);
@@ -211,7 +215,7 @@ export async function open3d(wrap, ctx) {
   // shown a few boards would otherwise fill the graphics card and slow everything down. (The files
   // stay on this device, so coming back is quick.)
   function dropUnused() {
-    const used = new Set([...ctx.tokens(), ...ctx.props()].map(x => x.model_id));
+    const used = new Set([...ctx.tokens().map(t => t.model_id || ctx.figure(t)?.id), ...ctx.props().map(p => p.model_id)]);
     for (const [id, p] of models) if (!used.has(id)) { models.delete(id); decks.delete(id); p.then(src => src.traverse(o => { o.geometry?.dispose(); [o.material].flat().forEach(freeMaterial); }), () => {}); }
   }
   // What a removed piece alone used. Its shapes and pictures belong to the model, which others may share.
@@ -268,9 +272,17 @@ export async function open3d(wrap, ctx) {
     const box = new T.Box3().setFromObject(obj), size = box.getSize(new T.Vector3()), mid = box.getCenter(new T.Vector3());
     const k = across / Math.max(size.x, size.z, 1e-6);
     const holder = new T.Group(); holder.userData.model = true; holder.userData.foot = [size.x * k, size.z * k]; obj.position.set(-mid.x, -box.min.y, -mid.z); holder.add(obj); holder.scale.setScalar(k);
+    return finish(holder, see);
+  }
+  function finish(holder, see) {
     if (see < 1) holder.traverse(o => { if (o.isMesh) { o.material = (Array.isArray(o.material) ? o.material : [o.material]).map(mt => { const c = mt.clone(); c.transparent = true; c.opacity = see; return c; }); if (o.material.length === 1) o.material = o.material[0]; } });
     if (lean) holder.traverse(o => { if (o.isMesh) o.material = Array.isArray(o.material) ? o.material.map(plainer) : plainer(o.material); });
     quicken(T, holder); return holder;
+  }
+  // A player's own figure (figure3d.js). A person is narrow, so it is sized by height, not by footprint.
+  async function placeFigure(fig, across, see) {
+    const src = await loadModel(fig.id).catch(e => { console.warn('Figure failed to load:', e.message); return null; }); if (!src || dead) return null;
+    return finish(standFigure(T, src, across, fig.turn), see);
   }
   // The same surface without the costly shine.
   const plain = new WeakMap();
@@ -340,7 +352,7 @@ export async function open3d(wrap, ctx) {
     const toks = ctx.tokens(), seen = new Set();
     for (const t of toks) {
       seen.add(t.id);
-      const sig = [t.model_id, t.size, t.color, t.label, t.hidden, cellW].join('|');
+      const fig = t.model_id ? null : ctx.figure(t), sig = [t.model_id || fig?.id, fig?.turn, t.size, t.color, t.label, t.hidden, cellW].join('|');
       let o = tokObjs.get(t.id);
       if (!o || o.userData.sig !== sig) {
         if (o) { tokensG.remove(o); freePiece(o); }
@@ -349,7 +361,7 @@ export async function open3d(wrap, ctx) {
         const base = new T.Mesh(new T.CylinderGeometry(across * 0.46, across * 0.5, Math.max(0.15, across * 0.06), 32), new T.MeshStandardMaterial({ color: t.color, transparent: see < 1, opacity: see }));
         base.position.y = Math.max(0.15, across * 0.06) / 2; base.castShadow = true; o.add(base);
         const tag = label(t.label + (t.hidden ? ' (hidden)' : '')); tag.scale.set(across * 2.2, across * 0.55, 1); o.add(tag);
-        if (t.model_id) placeModel(t.model_id, across * 0.9, see).then(m => { if (m && tokObjs.get(t.id) === o) { o.add(m); const h = new T.Box3().setFromObject(m).getSize(new T.Vector3()).y; tag.position.y = h + across * 0.4; arrived(); } else if (!m && tokObjs.get(t.id) === o) { o.add(standee(t, across, see)); tag.position.y = across * 1.45; redraw(); } });
+        if (t.model_id || fig) (fig ? placeFigure(fig, across, see) : placeModel(t.model_id, across * 0.9, see)).then(m => { if (m && tokObjs.get(t.id) === o) { o.add(m); const h = new T.Box3().setFromObject(m).getSize(new T.Vector3()).y; tag.position.y = h + across * 0.4; arrived(); } else if (!m && tokObjs.get(t.id) === o) { o.add(standee(t, across, see)); tag.position.y = across * 1.45; redraw(); } });
         else { o.add(standee(t, across, see)); tag.position.y = across * 1.45; }
       }
       o.userData.turn = -(t.turn || 0) * Math.PI / 180; if (!sea) o.rotation.y = o.userData.turn; // (a ship's deck turns too: sea3d.js adds the two)
@@ -813,14 +825,6 @@ export async function open3d(wrap, ctx) {
       renderer.dispose(); renderer.forceContextLoss?.(); wrap.innerHTML = '';
     },
   };
-}
-
-// Reads .glb files, packed (slim.js) or not.
-let glb = null;
-export async function modelLoader(T) {
-  if (glb) return glb;
-  const { MeshoptDecoder } = await import('../../vendor/meshopt/decoder.js'); await MeshoptDecoder.ready;
-  return (glb = new T.GLTFLoader().setMeshoptDecoder(MeshoptDecoder));
 }
 
 const freeMaterial = mt => { if (!mt) return; for (const v of Object.values(mt)) if (v?.isTexture) v.dispose(); mt.dispose(); };
