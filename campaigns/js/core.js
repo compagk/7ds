@@ -254,7 +254,11 @@ export function notify(title, body) {
 export const CONDITIONS = ['Blinded', 'Charmed', 'Deafened', 'Frightened', 'Grappled', 'Incapacitated', 'Invisible', 'Paralyzed', 'Petrified', 'Poisoned', 'Prone', 'Restrained', 'Stunned', 'Unconscious', 'Strained', 'Concentrating', 'Exhaustion 1', 'Exhaustion 2', 'Exhaustion 3'];
 export const PEOPLES = ['Human', 'Elf', 'Dwarf', 'Orc', 'Goblin', 'Halfling', 'Giantkin', 'Beastkin', 'Tidekin', 'Drakekin', 'Hornborn', 'Skykin'];
 export const ART = n => '../assets/art/' + n + '.jpg';
-export const peopleArt = p => ART(String(p || 'human').toLowerCase());
+// Characters of other games have no portrait in the book: a plain figure stands in.
+const FIGURE = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><rect width="100" height="100" fill="#3a2f27"/><circle cx="50" cy="38" r="18" fill="#c9a26b"/><path d="M14 100c2-28 18-40 36-40s34 12 36 40z" fill="#c9a26b"/></svg>');
+export const peopleArt = p => !p || PEOPLES.includes(p) ? ART(String(p || 'human').toLowerCase()) : FIGURE;
+// A campaign's game: settings.game, or nothing for 7 Deadly Seas (see characters/js/games.js).
+export const isSeas = () => (S.camp?.settings?.game || '7ds') === '7ds';
 // Navigate, re-rendering even when the address is already the same.
 export function go(hash) { if (location.hash === hash) dispatchEvent(new HashChangeEvent('hashchange')); else location.hash = hash; }
 

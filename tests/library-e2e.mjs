@@ -88,7 +88,7 @@ const gm = await ctx('gm');
 let cid;
 await step('a DM reads the GM books', async () => {
   await signUp(gm, 'Captain');
-  await gm.click('#newc'); await gm.fill('#cf input[name=name]', 'Library voyage'); await gm.click('#cf button.primary');
+  await gm.click('#newc'); await gm.fill('#cf input[name=name]', 'Library voyage'); await gm.selectOption('#cf [name=game]', '7ds'); await gm.click('#cf button.primary');
   await gm.waitForURL(/#\/c\/[^/]+\/home/); cid = gm.url().split('/c/')[1].split('/')[0];
   await gm.goto(`${BASE}/campaigns/#/c/${cid}/library/adventure-book/${process.env.SECTION}`); await gm.waitForSelector('#docbody details.stat');
   await gm.waitForFunction(() => [...document.querySelectorAll('#docbody img[data-lib]')].every(i => i.complete && i.naturalWidth > 0), null, { timeout: 20000 });

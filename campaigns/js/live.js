@@ -62,7 +62,7 @@ export async function drawMini(el) {
   const players = S.party.filter(p => p.role === 'player' && p.status === 'active');
   const sheets = await loadSheets(players);
   el.innerHTML = players.map(p => { const d = sheets.get(p.user_id); if (!d) return `<div class="note">${esc(p.display_name)}: no character</div>`; const max = hpMax(d), cur = hp(d);
-    return `<div class="card" style="padding:10px;margin-bottom:8px" data-u="${p.user_id}"><div class="row"><b>${esc(d.name)}</b><span class="note">AC ${ac(d)}</span><span class="spacer"></span><b>${cur}/${max}</b>${d.temp ? `<span class="note">+${d.temp}</span>` : ''}</div>
+    return `<div class="card" style="padding:10px;margin-bottom:8px" data-u="${p.user_id}"><div class="row"><b>${esc(d.name)}</b><span class="note">${ac(d) == null ? '' : `AC ${ac(d)}`}</span><span class="spacer"></span><b>${cur}/${max}</b>${d.temp ? `<span class="note">+${d.temp}</span>` : ''}</div>
      <div class="hpbar"><i style="width:${Math.max(0, Math.min(100, cur / max * 100))}%"></i></div><div>${(d.conditions || []).map(c => `<span class="cond">${esc(c)}</span>`).join('')}</div>
      <div class="row"><input type="number" min="0" placeholder="HP" style="width:70px;min-height:34px;padding:4px" aria-label="Amount"><button class="small danger" data-d>Hit</button><button class="small" data-h>Heal</button>
      <select style="width:auto;min-height:34px;padding:2px" aria-label="Condition"><option value="">+ Condition</option>${CONDITIONS.map(c => `<option>${c}</option>`).join('')}</select></div></div>`; }).join('') + `<button class="small" id="lreward">🎁 Award rewards</button>`;

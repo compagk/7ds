@@ -119,5 +119,5 @@
   window.Looks = { READY, HOUSE, show, house, campaign, route, light, clean, derive, contrast, values };
 
   const embedded = new URLSearchParams(location.search).get('campaign');
-  if (/\/builder\//.test(location.pathname)) { if (embedded) campaign(embedded); else light(); } else route(location.hash);
+  if (/\/builder\//.test(location.pathname)) { if (embedded) campaign(embedded); else light(); } else if (embedded && /\/characters\//.test(location.pathname)) campaign(embedded); else route(location.hash);
 })();

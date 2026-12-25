@@ -5,7 +5,7 @@
 //   st   what everyone may know (sea_boards.state)     sec  what only the DM knows (sea_secrets.state)
 //   Distances between ships are in feet, hull to hull. Ship sizes (L, B: half its length and half its
 //   width) are in the board's 5-foot squares.
-import { M, PB, ac, hp, hpMax, weaponAttack, brewWeapons, skillBonus, saveBonus, SKILLS, initBonus } from './rules.js';
+import { attacksOf, M, PB, ac, hp, hpMax, weaponAttack, brewWeapons, skillBonus, saveBonus, SKILLS, initBonus } from './rules.js';
 
 export const FT = 5, RATIO = 0.625; // feet per square; a blank board's height against its width
 export const SKIES = [['day', '☀️ Fair day'], ['dusk', '🌅 Sunset'], ['night', '🌙 Moonlight'], ['fog', '🌫 Fog bank'], ['storm', '⛈ Storm']];
@@ -100,7 +100,7 @@ export function person(sheet, sailor) {
     const tools = String(sheet.tools || '').toLowerCase(), pb = PB(sheet.level);
     return { ab: Object.fromEntries(['STR', 'DEX', 'CON', 'INT', 'WIS', 'CHA'].map(a => [a, M(sheet, a)])), pb, ac: ac(sheet), hp: hp(sheet), max: hpMax(sheet), init: initBonus(sheet),
       vehicles: /water vehicle|boat|ship/.test(tools), siege: /siege/.test(tools), carpentry: /carpent|shipwright/.test(tools),
-      weapons: [...(sheet.weapons || []), ...brewWeapons(sheet)].map(w => { const a = weaponAttack(sheet, w); return { n: w.name, hit: a.hit, dmg: a.die ? a.die + (a.bonus ? sgn(a.bonus) : '') : String(Math.max(1, a.bonus)), ...rangeOf(w.props) }; }),
+      weapons: sheet.system ? attacksOf(sheet).map(a => ({ n: a.name, hit: a.hit, dmg: a.dmg, ...rangeOf('') })) : [...(sheet.weapons || []), ...brewWeapons(sheet)].map(w => { const a = weaponAttack(sheet, w); return { n: w.name, hit: a.hit, dmg: a.die ? a.die + (a.bonus ? sgn(a.bonus) : '') : String(Math.max(1, a.bonus)), ...rangeOf(w.props) }; }),
       stat: n => { const s = SKILLS.find(x => x[0] === n); return s ? skillBonus(sheet, s) : / save$/.test(n) ? saveBonus(sheet, n.slice(0, 3)) : M(sheet, n); } };
   }
   const ab = { STR: 2, DEX: 2, CON: 1, INT: 1, WIS: 1, CHA: 1 };

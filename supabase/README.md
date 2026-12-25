@@ -29,6 +29,7 @@ and storage policies for files.
    - `migrations/20261224030000_sea.sql` (ships at sea on the tabletop: the shared state of a ship battle, the DM's numbers, and players' choices)
    - `migrations/20261225200000_library_access.sql` (GM books and adventures only for administrators and people they let in;
      the last word on who may read the library, so run it again after re-running library.sql or tabletop.sql)
+   - `migrations/20261226000000_rulesets.sql` (character rules a GM uploads, and who may read them. Until it is run, uploaded rules stay on the GM's device)
 2. **Authentication → URL configuration**: Site URL `https://compagk.github.io/7ds/`, and add
    `https://compagk.github.io/7ds/**` to the redirect URLs (sign-up confirmation and password reset).
 3. **Make yourself the platform administrator** (SQL Editor, with your own sign-in email):
@@ -60,6 +61,8 @@ SB_KEY=... NODE_PATH=$(npm root -g) node look-e2e.mjs           # a campaign's c
 SB_KEY=... NODE_PATH=$(npm root -g) node chat-e2e.mjs           # private chats: adding people, the message box
 SB_KEY=... NODE_PATH=$(npm root -g) node sea-e2e.mjs            # ships at sea on the tabletop: placing ships, directing a battle (MODELS=<folder of .glb files> for real ships)
 SB_KEY=... NODE_PATH=$(npm root -g) node reader-e2e.mjs         # the reading window, and who may open the books (owner, player, another DM, visitor)
+SB_KEY=... NODE_PATH=$(npm root -g) node characters-e2e.mjs     # characters for other games: uploaded rules, building, playing, the GM's pages
+node --test characters.test.mjs                                # every class of every built-in game, sums, documents (needs nothing else)
 node --test refscan.test.mjs                                   # what counts as a page number (needs nothing else)
 node --test brewsort.test.mjs                                  # sorting a document into homebrew (needs nothing else)
 node --test look.test.mjs                                      # campaign colors: whatever is picked can be read (needs nothing else)

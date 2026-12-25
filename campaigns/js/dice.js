@@ -28,9 +28,21 @@ export async function myCharacter() {
   return row?.data || null;
 }
 
+// The same for a character of another game: every roll its rules know, as the builder worked it out.
+function otherRolls(c) {
+  const s = c.sum || {}, b = (label, expr, show) => expr ? `<button class="small" data-q="${esc(expr)}" data-l="${esc(label)}">${esc(label)} <b>${esc(show ?? expr)}</b></button>` : '';
+  const group = (t, l, open) => l.join('') ? `<details class="x" ${open ? 'open' : ''}><summary>${t}</summary><div class="pill-list">${l.join('')}</div></details>` : '';
+  const short = r => String(r || '').replace(/^1d20/, '') || '+0';
+  return group('Attacks and damage', (s.attacks || []).flatMap(([n, , r, d]) => [b(n + ' attack', r, short(r)), /d/.test(d) ? b(n + ' damage', d) : '']), true)
+    + group('Checks', [...(s.stats || []).map(x => b(x[0], x[2], short(x[2]))), ...(s.abilities || []).map(x => b(x[1], x[4], short(x[4])))], true)
+    + group('Saves', (s.saves || []).map(x => b(x[0], x[2], short(x[2])))) + group('Skills', (s.skills || []).map(x => b(x[0], x[2], short(x[2]))))
+    || '<p class="note">Open the character once, and its rolls appear here.</p>';
+}
+
 // Quick-roll buttons built from a character sheet.
 export function quickRolls(c) {
   if (!c) return '';
+  if (c.system) return otherRolls(c);
   const b = (label, expr) => `<button class="small" data-q="${esc(expr)}" data-l="${esc(label)}">${esc(label.replace(/^.*?: /, ''))} <b>${esc(expr.replace(/^1d20/, '').replace(/^\+?$/, '+0') || '+0')}</b></button>`;
   const e = n => '1d20' + (n ? sg(n) : '');
   const discs = (c.disciplines || []);

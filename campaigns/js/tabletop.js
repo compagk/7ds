@@ -1230,7 +1230,7 @@ function rtab(k) {
 async function sheetPane() {
   const el = $('[data-pane=sheet]', st.m); if (el.firstChild) return;
   if (!S.me.char_id) { el.innerHTML = `<p class="muted" style="padding:12px">Choose your character first, on the <a href="${route('character')}">Character sheet</a> page.</p>`; return; }
-  el.innerHTML = `<iframe class="vtt-sheet" title="Character sheet for ${esc(S.me.char_name || '')}" src="../builder/?embed=1&campaign=${encodeURIComponent(S.camp.id)}&char=${encodeURIComponent(S.me.char_id)}#play"></iframe>`;
+  el.innerHTML = `<iframe class="vtt-sheet" title="Character sheet for ${esc(S.me.char_name || '')}" src="${esc(await (await import('./campaign.js')).mySheet('play'))}"></iframe>`;
   (await import('./campaign.js')).bridgeSheet?.();
 }
 
