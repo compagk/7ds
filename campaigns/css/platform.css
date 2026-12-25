@@ -831,6 +831,9 @@ a.xref:hover{border-bottom-style:solid}
 .gr-steps .on{background:var(--sea);color:var(--onsea);border-color:var(--gold)}.gr-steps .done{color:var(--green)}
 .gr-step h3{margin:0 0 8px;font-size:19px}.gr-do{overflow-wrap:anywhere}
 .gr-enc{border-left:3px solid var(--gold);background:var(--paper2);border-radius:8px;padding:6px 10px;margin:8px 0;display:grid;gap:6px}.gr-enc .row{justify-content:space-between}.gr-enc details .row{margin-top:6px}.gr-enc summary{cursor:pointer}
+.vlands{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px;max-height:46vh;overflow:auto;margin:10px 0;padding:3px}
+.vland{display:flex;flex-direction:column;gap:2px;border:1px solid var(--line);background:var(--paper2);border-radius:10px;padding:6px;cursor:pointer;position:relative;font-size:14px}.vland[hidden]{display:none}
+.vland img{width:100%;height:96px;object-fit:cover;border-radius:6px}.vland input{position:absolute;opacity:0;width:auto}.vland:has(input:checked){outline:3px solid var(--gold)}.vland:has(input:focus-visible){outline:3px solid var(--blue)}
 .gr-film{display:flex;flex-wrap:wrap;gap:4px 10px;align-items:center;margin-top:12px}.gr-film button{text-align:left}
 .gr-tools{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}.gr-tools button{text-align:left}
 .gr-ch,.gr-fight{border:1px solid var(--line);background:var(--paper2);border-radius:10px;padding:10px 12px;margin-top:12px}

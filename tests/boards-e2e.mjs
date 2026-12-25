@@ -117,4 +117,19 @@ await step('a painted ground has real heights: pieces on the quay stand above th
   await until('the land', async () => await y(dry) > 1 && await y(wet) > 0 && await y(dry) - await y(wet) > 3); await G.screenshot({ path: `${SHOTS}/boards-land.png` });
   assert.equal(await G.locator('#vmap').evaluate(i => new URL(i.src).protocol), 'blob:');
 });
+await step('a landscape alone starts a new board, and the one it came from stays as it was', async () => {
+  const rows = async () => ok(await gm.sb.from('vtt_boards').select('*').eq('campaign_id', cid)), pieces = async () => JSON.stringify(await toks(second));
+  const before = (await rows()).find(b => b.id === second), stood = await pieces(), shown = await live();
+  if (!await G.locator('#nland').isVisible().catch(() => false)) await G.click('[data-tab=boards]');
+  await G.click('#nland'); await G.waitForSelector('#lform'); assert.equal(await G.locator('.vland').count(), 41);
+  await G.fill('#lfind', 'lookout'); assert.equal(await G.locator('.vland:visible').count(), 1); await G.screenshot({ path: `${SHOTS}/boards-land-find.png` });
+  await G.fill('#lfind', ''); await G.locator('.vland:has(input[value="26"])').click(); await G.screenshot({ path: `${SHOTS}/boards-land-pick.png` }); await G.click('#lcancel');
+  await G.click('#bland'); await G.waitForSelector('#lform input[value="01"]:checked', { state: 'attached' }); await G.click('#lform button.primary');
+  await until('the new board', async () => (await rows()).length === 4); const made = (await rows()).find(b => ![arena, second, town].includes(b.id));
+  assert.deepEqual([made.map_path, made.grid, made.fog], ['site:grounds/01.jpg', 11, false]); assert.match(made.name, /^My boards - /); assert.equal((await toks(made.id)).length, 0);
+  assert.equal(ok(await gm.sb.from('vtt_props').select('id').eq('board_id', made.id)).length, 0);
+  assert.deepEqual((await rows()).find(b => b.id === second), before); assert.equal(await pieces(), stood); assert.equal(await live(), shown);
+  await G.waitForSelector(`#vtitle:text-is("${made.name}")`); await G.waitForSelector('text=Only you can see this board'); await G.waitForTimeout(3000); await G.screenshot({ path: `${SHOTS}/boards-land-new.png` });
+  assert.equal((await crew[0].sb.from('vtt_boards').select('id').eq('id', made.id)).data.length, 0);
+});
 assert.deepEqual(errors, []); await browser.close(); console.log('all good');
