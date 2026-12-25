@@ -76,8 +76,8 @@ await step('the DM lays the pirate ship around ours: side, distance and heading,
   const ids = (await props()).map(p => p.id); for (const p of [G, M]) await p.evaluate(i => { window.__ids = i; }, ids); await until('the player to see the ships in the same places', async () => (await at(G)) === (await at(M)));
 });
 await step('right-clicking the water sends a ship there', async () => {
-  const before = (await props()).map(p => p.x); await G.mouse.click(700, 330, { button: 'right' }); await G.waitForSelector('.vctx'); const items = await G.$$eval('.vctx [role=menuitem]', e => e.map(x => x.textContent)); assert.ok(items.some(i => /^⛵ /.test(i)), items.join());
-  await G.locator('.vctx [role=menuitem]', { hasText: /^⛵/ }).last().click(); await until('a move', async () => (await props()).some((p, i) => Math.abs(p.x - before[i]) > 0.001)); await G.waitForTimeout(600);
+  const before = new Map((await props()).map(p => [p.id, p])); await G.mouse.click(700, 330, { button: 'right' }); await G.waitForSelector('.vctx'); const items = await G.$$eval('.vctx [role=menuitem]', e => e.map(x => x.textContent)); assert.ok(items.some(i => /^⛵ /.test(i)), items.join());
+  await G.locator('.vctx [role=menuitem]', { hasText: /^⛵/ }).last().click(); await until('a move', async () => (await props()).some(p => Math.hypot(p.x - before.get(p.id).x, p.y - before.get(p.id).y) > 0.001)); await G.waitForTimeout(600);
   const { out } = await onDecks(); assert.equal(Object.values(out).filter(x => !x).length, 0);
   await G.click('[data-lay="225"]'); await G.waitForTimeout(500); await G.$eval('#seagap', e => { e.value = 110; e.dispatchEvent(new Event('change')); }); await G.waitForTimeout(700);
 });
