@@ -54,10 +54,12 @@ SB_KEY=... NODE_PATH=$(npm root -g) node ask-e2e.mjs            # right-click "A
 SB_KEY=... ADMIN_SQL='docker exec -i <db container> psql -U postgres' NODE_PATH=$(npm root -g) node bugs-e2e.mjs  # bug reports, from a player to the administrator
 SB_KEY=... NODE_PATH=$(npm root -g) node journal-e2e.mjs        # the journal: private entries, approval, recaps, search
 SB_KEY=... NODE_PATH=$(npm root -g) node sound-e2e.mjs          # the soundboard, for the DM and for players who listen in
+SB_KEY=... NODE_PATH=$(npm root -g) node look-e2e.mjs           # a campaign's colors: preview, saving, players, the main pages
 SB_KEY=... NODE_PATH=$(npm root -g) node chat-e2e.mjs           # private chats: adding people, the message box
 SB_KEY=... NODE_PATH=$(npm root -g) node sea-e2e.mjs            # ships at sea on the tabletop: placing ships, directing a battle (MODELS=<folder of .glb files> for real ships)
 node --test refscan.test.mjs                                   # what counts as a page number (needs nothing else)
 node --test brewsort.test.mjs                                  # sorting a document into homebrew (needs nothing else)
+node --test look.test.mjs                                      # campaign colors: whatever is picked can be read (needs nothing else)
 node --test screengrid.test.mjs                                # where its cards go (needs nothing else)
 SB_KEY=... LIB=<library-out> NODE_PATH=$(npm root -g) node library-e2e.mjs
 SB_KEY=... LIB=<folder with the adventure bundles> IMGS=<images folder> NODE_PATH=$(npm root -g) node vtt-e2e.mjs
