@@ -59,16 +59,17 @@ async function loadState() {
 }
 
 // ---------------------------------------------------------------- one sitting
-// Opened anew, the guide goes back to the page where a session was last ended. Moving to the table, reloading
-// or a second window is not anew: from the first page they move to, this window is in a sitting, which ends
-// when it closes or after hours without use. Other windows of this browser are asked, since each has its own.
-const IDLE = 6 * 3600e3, sitKey = () => `7ds-guide-${S.camp.id}-${S.user.id}`;
-const sat = key => Date.now() - (+sessionStorage.getItem(key) || 0) < IDLE, sit = () => sessionStorage.setItem(sitKey(), Date.now());
+// Opened anew or reloaded, the guide goes back to the page where a session was last ended.
+// Going to the table and back is not anew: from the first page they move to, this window is in a
+// sitting, which ends with a reload, when it closes or after hours without use. A second window asks the others.
+const IDLE = 6 * 3600e3, sits = new Map(), sitKey = () => `${S.camp.id}-${S.user.id}`;
+const sat = key => Date.now() - (sits.get(key) || 0) < IDLE, sit = () => sits.set(sitKey(), Date.now());
+const reloaded = performance.getEntriesByType('navigation')[0]?.type === 'reload';
 const others = window.BroadcastChannel ? new BroadcastChannel('7ds-guide') : null, asking = new Map();
 if (others) others.onmessage = ({ data: m }) => { if (m.ask) { if (sat(m.ask)) others.postMessage({ here: m.ask }); } else asking.get(m.here)?.(true); };
 async function sitting() {
   const key = sitKey(); if (sat(key)) return true;
-  if (!others) return false;
+  if (reloaded || !others) return false;
   const yes = await new Promise(done => { asking.set(key, done); others.postMessage({ ask: key }); setTimeout(done, 250, false); });
   asking.delete(key); return yes;
 }
@@ -325,14 +326,15 @@ export async function guidedPanel(el, { launch = openFight, table = null } = {})
   st = saved.v || fresh(here || order[0].id);
   if (saved.v && here && st.at.node && here !== st.at.node) drift = here;
   if (!going) reopen();
-  panel = { alive, keep };
+  // Ended from the table's bar before moving on from the page it opened on: the place they had got to stays too.
+  panel = { alive, keep: () => left ? null : keep() };
   await show();
   const moved = id => { if (!alive() || !order.some(n => n.id === id)) return; drift = id && st.at.node && id !== st.at.node ? id : null; draw(); };
   const stop = on('win:guide', v => { if (!alive()) return stop(); if (!good(v)) return; const typing = el.contains(document.activeElement) && document.activeElement.matches('textarea,input'); st = good(v); left = null; drift = null; if (!typing) show().catch(fail); });
   const stopScene = on('win:scene', id => alive() ? setTimeout(() => moved(id), 150) : stopScene());
   const local = e => alive() ? moved(e.detail) : removeEventListener('7ds-scene', local); addEventListener('7ds-scene', local);
   // A window left open since the last session is opened anew too.
-  const woke = () => { if (!alive()) return document.removeEventListener('visibilitychange', woke); if (document.hidden || !st.saved || left || !(+sessionStorage.getItem(sitKey())) || sat(sitKey())) return; sessionStorage.removeItem(sitKey()); reopen(); show().catch(fail); };
+  const woke = () => { if (!alive()) return document.removeEventListener('visibilitychange', woke); if (document.hidden || !st.saved || left || !sits.has(sitKey()) || sat(sitKey())) return; sits.delete(sitKey()); reopen(); show().catch(fail); };
   document.addEventListener('visibilitychange', woke);
   return { redraw: () => { if (alive() && !(el.contains(document.activeElement) && document.activeElement.matches('textarea,input,select'))) draw(); } };
 }
