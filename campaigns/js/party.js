@@ -42,6 +42,7 @@ export const orderList = (cs, current) => `<ol class="init">${cs.map(c => `<li c
       <div class="sub">${c.hp != null ? `${c.hp} / ${c.hp_max} HP${c.temp ? ` +${c.temp} temp` : ''}` : esc(c.health)} ${(c.conditions || []).map(x => `<span class="cond">${esc(x)}</span>`).join('')}</div></div><span></span></li>`).join('')}</ol>`;
 
 // ---------------------------------------------------------------- GM party overview
+const heard = new WeakSet();
 async function gmParty(m, focus, quiet) {
   const players = S.party.filter(p => p.role === 'player' && p.status === 'active');
   const rows = await loadSheets(players);
@@ -90,7 +91,8 @@ async function gmParty(m, focus, quiet) {
     toast('Everyone finished a long rest.'); gmParty(m);
   });
   wireMessages(m); if (focus && !quiet) $('.here', m)?.scrollIntoView({ block: 'center' });
-  let t; on('characters', () => { clearTimeout(t); t = setTimeout(() => { if (!$('#dlg').open) gmParty(m, focus, true); }, 400); });
+  if (heard.has(m)) return; heard.add(m); // (drawing again must not listen twice)
+  let t; const again = () => { clearTimeout(t); t = setTimeout(() => { if (m.isConnected && !$('#dlg').open) gmParty(m, focus, true).catch(e => console.warn('party', e)); }, 400); }; on('characters', again); on('party', again);
 }
 
 // Characters of other games: the numbers their builder worked out (rules.js).

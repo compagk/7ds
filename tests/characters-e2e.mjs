@@ -47,6 +47,7 @@ await step('only members of that campaign can read the rules', async () => {
 });
 await step('the player builds a character for it, and other games’ characters stay out', async () => {
   ok(await pl.sb.from('characters').insert({ id: 'sea' + run, owner: pl.id, name: 'Old Salt', data: { id: 'sea' + run, setup: true, name: 'Old Salt', people: 'Human', level: 3, abilities: { STR: 14, DEX: 14, CON: 14, INT: 10, WIS: 10, CHA: 10 } } }));
+  await G.goto(`${BASE}/campaigns/#/c/${cid}/party`); await G.waitForSelector('#pcs >> text=Has not chosen a character yet'); // (the GM stays here while the player picks)
   await P.goto(`${BASE}/campaigns/#/c/${cid}/character`); await P.waitForSelector('text=Choose your character'); assert.match(await P.textContent('#main'), /Sky Harbor/); assert.ok(!await P.locator('[data-pick]').count()); assert.match(await P.textContent('#main'), /made for other games/); await shot(P, '3-choose');
   await P.click('.pagehead a.primary'); await P.waitForSelector('.builder'); assert.match(await P.textContent('.pagehead'), /Level 3/); chid = P.url().match(/build\/([^/?]+)/)[1];
   await P.click('button.opt:has-text("Skyhand")'); await P.waitForSelector('button.opt:has-text("Storm Rider")'); await P.click('button.opt:has-text("Storm Rider")'); await P.click('.nextrow .primary'); await P.click('button.opt:has-text("Dock Runner")'); await P.click('.nextrow .primary'); await P.click('button.opt:has-text("Cloudborn")'); await P.waitForTimeout(200);
@@ -58,12 +59,19 @@ await step('the sheet opens inside the campaign, and its dice are everyone’s d
   await until(async () => ok(await gm.sb.from('dice_rolls').select('label,as_name').eq('campaign_id', cid)).length === 1, 'the roll in the campaign');
 });
 await step('the GM sees and changes it: party, conditions, rewards, a rest', async () => {
-  await G.goto(`${BASE}/campaigns/#/c/${cid}/party`); await G.waitForSelector('#pcs .card:has-text("Pip Highwind")'); const card = await G.textContent('#pcs'); assert.match(card, /Armor Class/); assert.doesNotMatch(card + await G.textContent('.pagehead'), /Resolve|Godshard|sailor/i); await shot(G, '6-party');
+  await G.waitForSelector('#pcs .card:has-text("Pip Highwind")'); const card = await G.textContent('#pcs'); assert.match(card, /Armor Class/); assert.doesNotMatch(card + await G.textContent('.pagehead'), /Resolve|Godshard|sailor/i); await shot(G, '6-party');
   await G.fill('#pcs .amt', '5'); await G.click('#pcs [data-hp=dmg]'); const mine = async () => ok(await pl.sb.from('characters').select('data').eq('id', chid).single()).data; await until(async () => (await mine()).hp != null, 'damage'); const d = await mine(); assert.equal(d.hp, d.sum.hpMax - 5);
   await P.frameLocator('iframe.sheetframe').locator('.hpline b', { hasText: new RegExp(`^${d.hp}$`) }).waitFor({ timeout: 8000 });
   await G.waitForTimeout(700); await G.click('#pcs [data-cond]'); await G.waitForSelector('#cdf >> text=Windblown'); await G.check('#cdf [value=Windblown]'); await G.click('#cdf .primary'); await until(async () => (await mine()).conditions.includes('Windblown'), 'condition');
   await G.waitForTimeout(700); await G.click('#reward'); await G.waitForSelector('#rwf [name=c_gp]'); await G.fill('#rwf [name=c_gp]', '12'); await G.fill('#rwf [name=items]', '2 x Rope'); await G.click('#rwf .primary'); await until(async () => (await mine()).coins.gp === 12 && (await mine()).gear.some(g => g.item === 'Rope'), 'reward');
   await G.waitForTimeout(700); await G.click('#restall'); await until(async () => (await mine()).hp == null, 'rest'); assert.equal((await mine()).coins.gp, 12);
+});
+await step('typing goes on while the GM changes the character', async () => {
+  const f = P.frameLocator('iframe.sheetframe'), row = async d => ok(await pl.sb.from('characters').select('data').eq('id', chid).single()).data; await f.locator('[data-tab=notes]').click(); await f.locator('#notes').fill('The  tower'); await P.waitForTimeout(1500);
+  await f.locator('#notes').evaluate(n => { n.focus(); n.setSelectionRange(4, 4); }); await P.keyboard.type('old'); await G.fill('#pcs .amt', '3'); await G.click('#pcs [data-hp=dmg]'); await until(async () => (await row()).hp != null, 'damage'); await P.waitForTimeout(1500);
+  await P.keyboard.type(' bell'); assert.equal(await f.locator('#notes').inputValue(), 'The old bell tower'); await until(async () => (await row()).notes === 'The old bell tower', 'the note saved'); assert.ok((await row()).hp != null, 'the damage stays');
+  await f.locator('#xp').focus(); await P.keyboard.press('Control+A'); await P.keyboard.type('12'); await G.click('#restall'); await until(async () => (await row()).hp == null, 'rest'); await P.waitForTimeout(1500); await P.keyboard.type('5'); const had = await f.locator('#xp').inputValue(); assert.ok(/^(125|512)$/.test(had), had); await P.keyboard.press('Tab'); await until(async () => (await row()).xp === +had, 'the number saved');
+  await f.locator('[data-tab=play]').click();
 });
 await step('dice page, GM screen numbers and a fight work with it', async () => {
   await P.goto(`${BASE}/campaigns/#/c/${cid}/dice`); await P.waitForSelector('[data-l="Initiative"]'); await P.click('[data-l="Initiative"]'); await until(async () => ok(await gm.sb.from('dice_rolls').select('id').eq('campaign_id', cid)).length === 2, 'the second roll'); await shot(P, '7-dice');
@@ -73,7 +81,7 @@ await step('a fight, the GM screen and the sheet beside the map take it too', as
   const enc = ok(await gm.sb.from('encounters').insert({ campaign_id: cid, name: 'Dock brawl' }).select().single()); await G.goto(`${BASE}/campaigns/#/c/${cid}/encounters/${enc.id}`); await G.waitForSelector('#addpc'); await G.click('#addpc');
   await until(async () => ok(await gm.sb.from('combatants').select('name').eq('encounter_id', enc.id)).length === 1, 'the character in the fight'); const c = ok(await gm.sb.from('combatants').select('*').eq('encounter_id', enc.id)).at(0), d = ok(await pl.sb.from('characters').select('data').eq('id', chid).single()).data;
   assert.deepEqual([c.name, c.hp, c.hp_max, c.ac, c.init_bonus], ['Pip Highwind', d.sum.hpMax, d.sum.hpMax, d.sum.ac, d.sum.init]); await G.waitForTimeout(400); await shot(G, '7b-fight');
-  await G.goto(`${BASE}/campaigns/#/c/${cid}/screen`); await G.waitForSelector('[data-add]'); if (!await G.locator('.gs-pc:has-text("Pip Highwind")').count()) { await G.click('[data-add]'); await G.locator('.gs-drawer >> text=Party').first().click(); } await G.waitForSelector('.gs-pc:has-text("Pip Highwind")'); await shot(G, '7c-screen');
+  await G.goto(`${BASE}/campaigns/#/c/${cid}/screen`); await G.waitForSelector('[data-add]'); await G.waitForSelector('.gs-pc:has-text("Pip Highwind")', { timeout: 5000 }).catch(() => {}); if (!await G.locator('.gs-pc:has-text("Pip Highwind")').count()) { await G.click('[data-add]'); await G.locator('.gs-drawer >> text=Party').first().click(); } await G.waitForSelector('.gs-pc:has-text("Pip Highwind")'); await shot(G, '7c-screen');
 });
 await step('7 Deadly Seas: its builder lists only its own characters, and the character page sends them there', async () => {
   await P.goto(BASE + '/builder/'); await P.waitForFunction(() => /Old Salt/.test(document.body.textContent)); await P.waitForTimeout(1200); assert.ok(!/Pip Highwind/.test(await P.evaluate(() => JSON.stringify({ ...localStorage })))); assert.equal(ok(await pl.sb.from('characters').select('data').eq('id', chid).single()).data.system, 'own:' + rid);

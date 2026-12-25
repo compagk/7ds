@@ -1,5 +1,5 @@
 // Campaign shell: navigation, overview, character choice, crew and invitations, settings.
-import { sb, S, $, $$, esc, q, toast, fail, dialog, closeDialog, act, ago, when, artUrl, uploadArt, clearHandlers, connectRealtime, on, ART, avatar, isGM, route, confirmBox, peopleArt, nameOf, PEOPLES, go, tell, isSeas } from './core.js';
+import { sb, S, $, $$, esc, q, toast, fail, dialog, closeDialog, act, ago, when, artUrl, uploadArt, clearHandlers, connectRealtime, on, emit, ART, avatar, isGM, route, confirmBox, peopleArt, nameOf, PEOPLES, go, tell, isSeas } from './core.js';
 import { setChrome, fillSwitcher } from './main.js';
 import { hookSound, leaveSound } from './sound.js';
 import { soundButton } from './soundboard.js';
@@ -67,11 +67,17 @@ export async function load(cid, force) {
   if (!S.camps.length) a.camps = myCampaigns().then(() => { if (S.camp?.id === cid) fillSwitcher(cid); }); // (only the list in the header waits for it)
   loadedFor = cid;
   clearHandlers();
-  connectRealtime(cid);
+  connectRealtime(cid, () => { if (S.camp?.id === cid) partyNews().catch(() => {}); });
 }
 let adminFor = null;
 async function loadAdmin() { if (adminFor === S.user.id) return; S.admin = !!(await q(sb.rpc('is_admin')).catch(() => false)); adminFor = S.user.id; }
 export async function loadParty() { setParty(await q(sb.rpc('party', { p_campaign: S.camp.id }))); }
+// Someone joined, left or picked a character: the menu and the open page ('party') hear of it when something changed.
+async function partyNews() {
+  const cid = S.camp.id, rows = await q(sb.rpc('party', { p_campaign: cid }));
+  if (S.camp?.id !== cid || JSON.stringify(rows) === JSON.stringify(S.party)) return;
+  setParty(rows); if (currentPage) renderNav(currentPage); emit('party', rows);
+}
 function setParty(rows) { S.party = rows; S.me = { ...S.me, ...(S.party.find(p => p.user_id === S.user.id) || {}) }; }
 export async function loadChannels() { S.channels = await q(sb.from('channels').select('*').eq('campaign_id', S.camp.id).order('sort')); }
 export async function loadUnread() { S.unread = await q(sb.rpc('unread', { p_campaign: S.camp.id })).catch(() => S.unread) || { channels: {}, dms: {}, mentions: 0 }; }
@@ -131,7 +137,7 @@ function hookGlobal() {
     renderNav(currentPage);
   });
   on('win:look', t => { S.camp.settings = { ...S.camp.settings, theme: t }; Looks.campaign(S.camp.id, t); }); // changed in another window of the same person
-  on('campaign_members', async () => { await loadParty(); renderNav(currentPage); });
+  on('campaign_members', () => partyNews().catch(e => console.warn('party', e)));
 }
 let currentPage = 'home';
 
