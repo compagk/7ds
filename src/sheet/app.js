@@ -333,8 +333,8 @@ function tabPlay(c){const pb=PB(c.level);
  ${fld('Session notes',area('notes',c.notes,'Names, clues, debts, what happened tonight',4))}${NOTES_SEEN}</section>`;}
 
 function roster(){return `<section class="welcome roster" style="background-image:linear-gradient(90deg,rgb(var(--veil)/.961) 35%,rgb(var(--veil)/.400)),url(${ART.harbor})"><h1>My sailors</h1><p>Pick a character to play, or make a new one. Everything is saved on this device.</p><div id="inst"></div></section>
- <div class="rgrid">${db.chars.map(x=>{norm(x);const mx=hpMax(x);const hp=x.hp??mx;return `<button class="rcard" data-open="${x.id}"><img src="${/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(x.portrait||'')?x.portrait:ART[x.people]}" alt=""><span><b>${esc(x.name)}</b><small>${esc(x.people)} · Level ${x.level} · ${esc(x.disciplines.map(d=>d.name).join(', ')||'no discipline')}</small><small>HP ${hp}/${mx} · Resolve ${x.resolve}/${rCap(x)}</small></span></button>`}).join('')}
- <button class="rcard new" data-act="new"><span><b>+ New sailor</b><small>Guided builder, about ten minutes</small></span></button></div>`;}
+ <div class="rgrid">${db.chars.map(x=>{norm(x);const mx=hpMax(x);const hp=x.hp??mx;return `<div class="rbox"><button class="rcard" data-open="${x.id}"><img src="${/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(x.portrait||'')?x.portrait:ART[x.people]}" alt=""><span><b>${esc(x.name)}</b><small>${esc(x.people)} · Level ${x.level} · ${esc(x.disciplines.map(d=>d.name).join(', ')||'no discipline')}</small><small>HP ${hp}/${mx} · Resolve ${x.resolve}/${rCap(x)}</small></span></button><button class="rdel" data-delchar="${x.id}" title="Delete" aria-label="Delete ${esc(x.name)}">🗑</button></div>`}).join('')}
+ <button class="rcard new" data-act="new"><span><b>+ New sailor</b><small>Guided builder, about ten minutes</small></span></button></div>${CLOUDFIG()&&cloud.user?'<p class="note">Deleted one by mistake? <a href="../characters/">Bring it back on the Characters page</a>.</p>':''}`;}
 function stepInstall(){window.claude?.use?.('desktop')?.then?.(async dk=>{try{const st=await dk?.install?.state?.();const box=$('#inst');if(!box)return;if(st==='available'){box.innerHTML='<button class="primary" id="binst">Install as an app</button>';$('#binst').onclick=()=>dk.install.request();}else if(st==='installed'&&dk.install.open){box.innerHTML='<button id="binst">Open the app</button>';$('#binst').onclick=()=>dk.install.open();}}catch(e){}}).catch(()=>{});}
 
 // The handbook's two story worksheets, in its own order and words. The builder and the Story tab both draw from these lists.
@@ -489,6 +489,7 @@ document.addEventListener('click',e=>{if(e.target.closest('#bar'))return;
  if(d.flat!=null){push(d.roll,+d.flat,'unarmed: 1 + STR');return;}
  if(d.help){help(d.help);return;}
  if(d.open){db.cur=d.open;db.view='sheet';db.tab='play';location.hash='play';save();render();scrollTo(0,0);return;}
+ if(d.delchar){askDelete(db.chars.find(x=>x.id===d.delchar));return;}
  if(d.unfresh!=null&&c){delete c._fresh;save();render();return;}
  if(d.catadd!=null&&c){const r=(window._cat||[])[+d.catadd];if(!r)return;if(r.kind==='w'){const w=WEAPONS.find(w=>w[0]===r.n);c.weapons.push({name:w[0],die:w[1],type:w[2],ability:w[3],props:w[4],bonus:0});push(r.n,'+','added to your attacks (Sheet tab)');}else if(r.kind==='a'){c.armor=r.k;push(r.n,'⛨','now worn: AC '+ac(c));}else if(r.kind==='s'){c.shield=true;push('Shield','⛨','held: AC '+ac(c));}else{const g=c.gear.find(g=>g.item===r.n);if(g)g.qty=(+g.qty||0)+1;else c.gear.push({item:r.n,qty:1,uses:'',loc:''});push(r.n,'+','added to your gear');}save();const y=scrollY;const q=$('#f-catq')?.value,cc=$('#f-catc')?.value;render();scrollTo(0,y);if(q||cc){$('#f-catq').value=q||'';$('#f-catc').value=cc||'';$('#f-catq').dispatchEvent(new Event('input',{bubbles:true}));}return;}
  if(d.finishsetup!=null&&c){const bad=[];if(c.saves.length!==2)bad.push('choose two saving throws');c.disciplines.forEach(d=>{const D=discOf(d.name);if(D&&!rankOK(c,D,d,+d.rank||1))bad.push(`${d.name}: rank needs level ${ULVL[+d.rank||1]} and every earlier technique`);});if(bad.length){const dl=$('#dlg');dl.innerHTML=`<form method="dialog"><h2>Not quite ready</h2><ul class="plain">${bad.map(b=>`<li>${esc(b)}</li>`).join('')}</ul><div class="row"><button value="ok" class="primary">Back to the sheet</button></div></form>`;dl.onclose=null;dl.showModal();return;}ask('Finish setup? After this, level, scores, skills, training and ranks change only through Level up and What did I learn?.',()=>{delete c.setup;c.resolve=Math.min(c.resolve,rCap(c));save();render();});return;}
@@ -530,7 +531,15 @@ document.addEventListener('click',e=>{if(e.target.closest('#bar'))return;
  save();render();});
 
 // dialogs
-function ask(msg,ok){const dl=$('#dlg');dl.innerHTML=`<form method="dialog"><p>${esc(msg)}</p><div class="row"><button value="no">Cancel</button><button value="yes" class="primary">Confirm</button></div></form>`;dl.onclose=()=>{if(dl.returnValue==='yes')ok();};dl.showModal();}
+function ask(msg,ok,yes='Confirm'){const dl=$('#dlg');dl.innerHTML=`<form method="dialog"><p>${esc(msg)}</p><div class="row"><button value="no">Cancel</button><button value="yes" class="primary">${yes}</button></div></form>`;dl.returnValue='';dl.onclose=()=>{if(dl.returnValue==='yes')ok();};dl.showModal();}
+// Deleting a character. In an account the database keeps the last version, and the Characters page can bring it back.
+async function askDelete(c){if(!c)return;const acc=CLOUDFIG()&&!!cloud.user;let plays=[];
+ if(acc)try{const {data}=await cloud.sb.rpc('my_campaigns');plays=(data||[]).filter(x=>x.character?.id===c.id).map(x=>x.name);}catch(e){}
+ ask(`Delete ${c.name||'this sailor'}?${plays.length?` They also leave ${plays.join(' and ')}, where you can then choose another character.`:''} ${acc?'If you change your mind, you can bring them back on the Characters page.':'This cannot be undone unless you exported a backup.'}`,()=>{
+  if(acc)setGone([...new Set([...goneIds(),c.id])]);
+  db.chars=db.chars.filter(x=>x.id!==c.id);if(db.cur===c.id||!db.cur)db.cur=db.chars[0]?.id||null;
+  if(db.draft?._b?.editId===c.id){db.draft=db.draft._b.stash;if(db.view==='build')db.view=null;}
+  save();render();},'Delete');}
 function openRest(kind){const c=C();const dl=$('#dlg');const con=M(c,'CON');
  if(kind==='short'){dl.innerHTML=`<form method="dialog"><h2>Short rest</h2><p>At least one hour. Spend Hit Dice to heal (d10 ${sg(con)} each). You have ${c.level-c.hdSpent} left.</p><div id="hdres" class="note"></div>
   <div class="row"><button type="button" id="hd1">Spend a Hit Die</button></div>
@@ -548,7 +557,7 @@ $('#bar').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)
  if(b.id==='bhome'){db.view=db.chars.length?'home':'sheet';save();render();scrollTo(0,0);return;}
  if(b.id==='bnew'){const dl=$('#dlg');dl.innerHTML=`<form method="dialog"><h2>New character</h2><p>Start blank, or copy one of the four ready sailors from page 17.</p><div class="starts">${'<button value="guided" class="primary"><b>Guided builder</b><small>Step by step</small></button><button value="blank"><b>Blank sheet</b><small>Fill it in yourself</small></button>'+READY.map((r,i)=>`<button value="r${i}"><b>${esc(r.name)}</b><small>${esc(r.disciplines[0].name)}</small></button>`).join('')}</div><div class="row"><button value="no">Cancel</button></div></form>`;
   dl.onclose=()=>{const v=dl.returnValue;let n;if(v==='guided'){db.draft=db.draft||newDraft();db.view='build';save();render();return;}if(v==='blank'){n=blank();n.setup=true;}else if(v&&v[0]==='r'){n=ready(JSON.parse(JSON.stringify(READY[+v.slice(1)])));}if(n){db.chars.push(n);db.cur=n.id;db.tab='sheet';save();render();}};dl.showModal();}
- if(b.id==='bdel'&&c)ask(`Delete ${c.name}? This cannot be undone unless you exported a backup.`,()=>{db.chars=db.chars.filter(x=>x.id!==c.id);db.cur=db.chars[0]?.id||null;save();render();});
+ if(b.id==='bdel'&&c)askDelete(c);
  if(b.id==='bdup'&&c){const n=JSON.parse(JSON.stringify(c));n.id=uid();n.name+=' (copy)';db.chars.push(n);db.cur=n.id;save();render();}
  if(b.id==='bexp'&&c){const txt=JSON.stringify(c,null,1);const dl=$('#dlg');dl.innerHTML=`<form method="dialog"><h2>Back up or share ${esc(c.name)}</h2><p>Save this file, or copy the text and send it to your GM. Import it on any device to load the character.</p><textarea rows="8" readonly id="exptxt"></textarea><div class="row"><button type="button" id="cpy">Copy text</button><button type="button" id="dlf">Download file</button><button value="no" class="primary">Done</button></div><p class="note" id="expmsg"></p></form>`;
   dl.querySelector('#exptxt').value=txt;

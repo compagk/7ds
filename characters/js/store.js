@@ -1,7 +1,7 @@
 /* Characters and rules files: in the person's account when signed in, on this device otherwise.
    Characters share the "characters" table with 7 Deadly Seas; data.system says which game one belongs to
-   (none = 7 Deadly Seas, which this page only lists and never writes). */
-import { sb, S, q } from '../../campaigns/js/core.js';
+   (none = 7 Deadly Seas, which this page lists and can delete, but never edits). */
+import { sb, S, q, esc, confirmBox } from '../../campaigns/js/core.js';
 import { FORMAT } from './rulesfile.js';
 
 const GUEST = 'pp-chars', LOCAL_RULES = 'pp-rules', UNSAVED = 'pp-unsaved';
@@ -53,18 +53,36 @@ export async function save(ch) {
     for (let i = 0; !done; i++) {
       if (i > 6) throw new Error('Someone else keeps changing this character. Try again in a moment.');
       const mine = () => sb.from('characters'), now = await q(mine().select('data,version').eq('owner', S.user.id).eq('id', ch.id).maybeSingle());
+      // Deleted in another tab or on another device: saving must not bring it back.
+      if (!now && base) throw Object.assign(new Error('This character was deleted. You can bring it back from the Characters page.'), { gone: true });
       out = now ? merge3(base, data, now.data) : data; const v = { name: out.name || '', data: out, updated_at: new Date().toISOString() };
       // Only over the version just read: a change by the GM in between is read again, never lost.
       done = await q(now ? mine().update(v).eq('owner', S.user.id).eq('id', ch.id).eq('version', now.version).select('version').maybeSingle() : mine().insert({ owner: S.user.id, id: ch.id, ...v }).select('version').maybeSingle());
     }
     heard(ch.id, { data: out, version: done.version }); if (wait[key]) rest(null); return out;
-  } catch (e) { rest({ base, data }); throw e; }
+  } catch (e) { rest(e.gone ? null : { base, data }); throw e; }
 }
 async function retry() { for (const [k, u] of Object.entries(read(UNSAVED, {}))) if (k.startsWith(S.user.id)) { const now = await q(sb.from('characters').select('data').eq('owner', S.user.id).eq('id', u.data.id).maybeSingle()); if (now) bases.set(u.data.id, u.base || now.data); await save(u.data); } }
 export async function remove(id) {
   if (guest()) { const all = read(GUEST, {}); delete all[id]; put(GUEST, all); return; }
-  await q(sb.from('characters').delete().eq('owner', S.user.id).eq('id', id)); const w = read(UNSAVED, {}); delete w[S.user.id + id]; put(UNSAVED, w);
+  await q(sb.from('characters').delete().eq('owner', S.user.id).eq('id', id)); const w = read(UNSAVED, {}); delete w[S.user.id + id]; put(UNSAVED, w); bases.delete(id); seen.delete(id);
 }
+/* Asks first, and says which campaigns the character plays in. Answers whether it was deleted. */
+export async function askRemove(c, before) {
+  const plays = guest() ? [] : (await q(sb.rpc('my_campaigns')).catch(() => [])).filter(x => x.character?.id === c.id).map(x => `<b>${esc(x.name)}</b>`);
+  const text = `<b>${esc(c.name || 'This character')}</b> will be deleted.${plays.length ? ` It also leaves ${plays.join(' and ')}, where you can then choose another character.` : ''} ${guest() ? 'This can’t be undone.' : 'If you change your mind, you can bring it back from the Characters page.'}`;
+  if (!await confirmBox(text, 'Delete', true)) return false;
+  await before?.(); await remove(c.id); return true;
+}
+/* Characters this person deleted, newest first. The database keeps the last version of each. */
+export async function deleted() {
+  if (guest()) return [];
+  const [old, now] = await Promise.all([q(sb.from('character_history').select('id,char_id,saved_at,name:data->>name,people:data->>people,level:data->>level,system:data->>system').eq('owner', S.user.id).eq('reason', 'deleted').order('saved_at', { ascending: false }).limit(200)), q(sb.from('characters').select('id').eq('owner', S.user.id))]);
+  const skip = new Set(now.map(r => r.id));
+  return old.filter(r => !skip.has(r.char_id) && skip.add(r.char_id));
+}
+export const restore = historyId => q(sb.rpc('restore_character', { p_history: historyId }));
+
 /* Calls fn with the stored character whenever someone else (the GM, another device) changes it. */
 export function watch(id, fn) {
   if (guest()) return () => {};

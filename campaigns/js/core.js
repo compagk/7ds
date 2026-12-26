@@ -73,7 +73,7 @@ export function dialog(html, { wide = false, onOpen } = {}) {
   const d = $('#dlg');
   d.className = wide ? 'wide' : '';
   d.innerHTML = html;
-  d.onclose = null;
+  d.onclose = null; d.returnValue = ''; // (Esc keeps the last answer otherwise, and would repeat an earlier yes)
   if (!d.open) d.showModal();
   onOpen?.(d);
   const first = d.querySelector('[autofocus],input:not([type=hidden]),textarea,select');

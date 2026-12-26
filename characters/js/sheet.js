@@ -1,5 +1,5 @@
 /* The sheet used at the table: hit points, dice, what is spent, spells, gear and notes. */
-import { $, $$, esc, md, facts, plus, roll, mode, setMode, toast, act, confirmBox, myFigure, EMBED, CAMP, store } from './all.js';
+import { $, $$, esc, md, facts, plus, roll, mode, setMode, toast, act, myFigure, EMBED, CAMP, store } from './all.js';
 import { byName, byId } from './engine.js';
 import { gearCard, wireGear } from './gear.js';
 import { restPatch } from './rest.js';
@@ -36,7 +36,7 @@ export function sheet(root, C, tab, setTab) {
     $$('[data-extra]', root).forEach(i => i.onchange = () => C.set(ch => { const n = parseInt(i.value, 10) || 0; if (n) ch.extra[i.dataset.extra] = n; else delete ch.extra[i.dataset.extra]; }));
     $$('[data-off]', root).forEach(b => b.onclick = () => C.set(ch => { const s = ch.hbState = { ...(ch.hbState || {}) }, id = b.dataset.off; s[id] = { ...s[id], off: !s[id]?.off }; }));
     const nt = $('#notes', root); if (nt) nt.oninput = () => C.set(ch => { ch.notes = nt.value; }, { draw: false }); const xp = $('#xp', root); if (xp) xp.onchange = () => C.set(ch => { ch.xp = Math.max(0, parseInt(xp.value, 10) || 0); });
-    const p = $('#prt', root); if (p) p.onclick = () => print(); const del = $('#del', root); if (del) act(del, async () => { if (await confirmBox(`<b>${esc(C.ch.name || 'This character')}</b> will be deleted for good.`, 'Delete', true)) { await C.close(); await store.remove(C.ch.id); location.hash = '#/'; } });
+    const p = $('#prt', root); if (p) p.onclick = () => print(); const del = $('#del', root); if (del) act(del, async () => { if (await store.askRemove(C.ch, C.close)) location.hash = '#/'; });
     wireGear(root, C); showMode();
   }
   const showMode = () => $$('[data-mode]', root).forEach(b => { b.classList.toggle('on', b.dataset.mode === mode); b.setAttribute('aria-pressed', b.dataset.mode === mode); });

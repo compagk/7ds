@@ -31,15 +31,19 @@ async function authChanged(ev,ses){const u=ses?.user||null;
  if(ev==='PASSWORD_RECOVERY'){acctDialog('newpw');}
  if(u&&(!cloud.user||cloud.user.id!==u.id||KEY===GUEST_KEY)){cloud.user=u;switchStore('7ds-cloud-'+u.id);render();await cpull(true);}
  else if(u){cloud.user=u;if(ev==='INITIAL_SESSION'||ev==='SIGNED_IN')await cpull(false);}
- else if(!u&&cloud.user){cloud.user=null;const old=KEY;switchStore(GUEST_KEY);if(old!==GUEST_KEY){localStorage.removeItem(old);localStorage.removeItem(old+'-synced');}render();}
+ else if(!u&&cloud.user){cloud.user=null;const old=KEY;switchStore(GUEST_KEY);if(old!==GUEST_KEY){localStorage.removeItem(old);localStorage.removeItem(old+'-synced');localStorage.removeItem(old+'-gone');}render();}
  if(u)cloudLive();cbtn();}
+// Characters deleted here and not yet in the account (offline, say). Only these are ever deleted there: a character that
+// is missing on this device for any other reason comes back from the account instead.
+function goneIds(){try{return JSON.parse(localStorage.getItem(KEY+'-gone')||'[]');}catch(e){return [];}}
+function setGone(l){try{if(l.length)localStorage.setItem(KEY+'-gone',JSON.stringify(l));else localStorage.removeItem(KEY+'-gone');}catch(e){}}
 function saveSynced(){try{localStorage.setItem(KEY+'-synced',JSON.stringify(cloud.synced));}catch(e){}}
 async function cpull(first){if(!cloud.user)return;setState('saving');const n=cloud.pushes,was=cjson(db.chars),cur=db.cur;
- const {data,error}=await cloud.sb.from('characters').select('id,data,updated_at').is('data->>system',null);
+ const {data,error}=await cloud.sb.from('characters').select('id,data,updated_at').eq('owner',cloud.user.id).is('data->>system',null);
  if(error){setState(navigator.onLine?'error':'offline');return;}
  // A save ran while this was loading, so the answer may be older than what is on screen: ask again.
  if(cloud.busy||n!==cloud.pushes){clearTimeout(cloud.pullT);cloud.pullT=setTimeout(()=>cpull(first),400);return;}
- const remote=new Map(data.map(r=>[r.id,r.data]));const out=[];const toPush=[];
+ const dropping=goneIds(),remote=new Map(data.filter(r=>!dropping.includes(r.id)).map(r=>[r.id,r.data]));const out=[];const toPush=[];
  for(const [id,rd] of remote){const loc=db.chars.find(c=>c.id===id);const rh=hsh(cjson(rd));
   if(loc){const lh=hsh(cjson(loc));const localEdited=lh!==cloud.synced[id];const remoteSame=rh===cloud.synced[id];
    if(localEdited&&remoteSame){out.push(loc);toPush.push(id);}
@@ -50,7 +54,7 @@ async function cpull(first){if(!cloud.user)return;setState('saving');const n=clo
  const order=new Map(db.chars.map((c,i)=>[c.id,i]));out.sort((a,b)=>(order.get(a.id)??1e9)-(order.get(b.id)??1e9));
  const keepDraft=db.view==='build';db.chars=out;if(typeof PCHAR!=='undefined'&&PCHAR&&first&&db.chars.some(c=>c.id===PCHAR))db.cur=PCHAR;if(!db.chars.find(c=>c.id===db.cur))db.cur=db.chars[0]?.id||null;saveSynced();
  try{localStorage.setItem(KEY,JSON.stringify(db));}catch(e){}if(!keepDraft&&(first||cur!==db.cur||was!==cjson(db.chars)))redraw();
- setState('saved');if(toPush.length)await cpush();
+ setState('saved');if(toPush.length||dropping.length)await cpush();
  if(first)offerGuest();}
 function guestChars(){try{const s=JSON.parse(localStorage.getItem(GUEST_KEY)||'null');return (s&&s.chars)||[];}catch(e){return [];}}
 function offerGuest(){const g=guestChars().filter(c=>!db.chars.some(x=>x.id===c.id));if(!g.length||!cloud.user)return;
@@ -62,11 +66,13 @@ async function uploadGuest(){const g=guestChars().filter(c=>!db.chars.some(x=>x.
 function cloudDirty(){if(!cloud.user)return;clearTimeout(cloud.pushT);setState('saving');cloud.pushT=setTimeout(cpush,1200);}
 async function cpush(){if(!cloud.user)return;if(cloud.busy){cloud.again=true;return;}cloud.busy=true;cloud.again=false;cloud.pushes++;setState('saving');
  try{const rows=[];const hs={};for(const c of db.chars){const j=cjson(c);const h=hsh(j);if(cloud.synced[c.id]!==h){rows.push({owner:cloud.user.id,id:c.id,name:c.name||'',data:JSON.parse(j),updated_at:new Date().toISOString()});hs[c.id]=h;}}
-  const gone=Object.keys(cloud.synced).filter(id=>!db.chars.some(c=>c.id===id));
-  if(rows.length){const {data:cur,error:e0}=await cloud.sb.from('characters').select('id,data').in('id',rows.map(r=>r.id));if(e0)throw e0;
+  const gone=goneIds();
+  if(rows.length){const {data:cur,error:e0}=await cloud.sb.from('characters').select('id,data').eq('owner',cloud.user.id).in('id',rows.map(r=>r.id));if(e0)throw e0;
+   // Deleted on another device since: leave it out here, and the next load takes it off this one.
+   const lost=rows.filter(r=>cloud.synced[r.id]&&!cur.some(x=>x.id===r.id));if(lost.length){for(const r of lost){rows.splice(rows.indexOf(r),1);delete hs[r.id];}clearTimeout(cloud.pullT);cloud.pullT=setTimeout(()=>cpull(false),50);}
    let merged=false;for(const r of rows){const rem=cur.find(x=>x.id===r.id);if(rem&&cloud.synced[r.id]&&hsh(cjson(rem.data))!==cloud.synced[r.id]){const c=db.chars.find(c=>c.id===r.id);const mg=norm(merge3(baseOf(r.id),JSON.parse(cjson(c||r.data)),rem.data));r.data=JSON.parse(cjson(mg));r.name=mg.name||'';hs[r.id]=hsh(cjson(mg));if(c)into(c,mg);merged=true;}}
-   const {error}=await cloud.sb.from('characters').upsert(rows,{onConflict:'owner,id'});if(error)throw error;Object.assign(cloud.synced,hs);rows.forEach(r=>setBase(r.id,r.data));if(merged){try{localStorage.setItem(KEY,JSON.stringify(db));}catch(e){}if(db.view!=='build')redraw();}}
-  if(gone.length){const {error}=await cloud.sb.from('characters').delete().in('id',gone);if(error)throw error;gone.forEach(id=>{delete cloud.synced[id];setBase(id,null);});}
+   if(rows.length){const {error}=await cloud.sb.from('characters').upsert(rows,{onConflict:'owner,id'});if(error)throw error;}Object.assign(cloud.synced,hs);rows.forEach(r=>setBase(r.id,r.data));if(merged){try{localStorage.setItem(KEY,JSON.stringify(db));}catch(e){}if(db.view!=='build')redraw();}}
+  if(gone.length){const {error}=await cloud.sb.from('characters').delete().eq('owner',cloud.user.id).in('id',gone);if(error)throw error;gone.forEach(id=>{delete cloud.synced[id];setBase(id,null);});setGone(goneIds().filter(id=>!gone.includes(id)));}
   saveSynced();setState('saved');}
  catch(e){console.warn('cloud save',e);setState(navigator.onLine?'error':'offline');}
  finally{cloud.busy=false;if(cloud.again)cpush();}}
