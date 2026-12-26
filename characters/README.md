@@ -40,14 +40,17 @@ Only rules their publishers released for reuse are here. The credits each licens
 and must stay there.
 
 - `dnd5e-2024`, `dnd5e-2014`: SRD 5.2.1 and SRD 5.1, CC BY 4.0
-- `pf2e`, `sf2e`: ORC License. Paizo's trademarks appear only in the required credits
+- `pf2e`, `sf2e`: ORC License. credits required
 - `fate`, `fitd`: CC BY 3.0
 - `cairn2e`: CC BY-SA 4.0, and that rules file is shared under the same license
 
-Names and hints (`js/games.js`) are chosen so they can stay in a paid product (terms read December 2026):
+Names (`js/games.js`; terms read December 2026). While the site is free, games go by their real names where that is allowed.
+**Before charging for anything, set `SELLING` to true there**: names that can stay in a paid product then take their place.
 
-- Fifth edition: the SRD allows "compatible with fifth edition" and "5E compatible", and no other mention of its publisher
-- Paizo's Compatibility License covers only free websites and no apps, so nothing may name, or play on, its trademarks
+- Fifth edition: the SRD allows "compatible with fifth edition" and "5E compatible", and no other mention of its publisher.
+  The publisher's fan policy gives no right to its trademarks either, so "D&D" is not used, free or not
+- Pathfinder and Starfinder: named under Paizo's Community Use Policy, for free sites only, with its notice at `#/credits`.
+  No Paizo logos. An app, or any payment, needs a commercial license or the other names
 - Fate and Forged in the Dark: say whose trademark it is, claim no endorsement, never use "Blades in the Dark" in a title
 - Cairn: no separate rule for the name was found
 

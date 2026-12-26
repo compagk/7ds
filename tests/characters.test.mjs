@@ -8,7 +8,7 @@ import { compute, blank, options, pick, unpick, summary } from '../characters/js
 import { calc, compile, fill } from '../characters/js/formula.js';
 import { lay, check } from '../characters/js/rulesfile.js';
 import { readRules, namedBase, EXAMPLE } from '../characters/js/rulesdoc.js';
-import { GAMES, sheetUrl } from '../characters/js/games.js';
+import { GAMES, sheetUrl, gamesFor } from '../characters/js/games.js';
 import { linesOf } from '../campaigns/js/brewsort.js';
 import * as sheet from '../campaigns/js/rules.js';
 
@@ -49,8 +49,13 @@ test('changing a pick drops what hung below it, and only offered picks count', (
   pick(ch, D.choices.find(c => c.path === 'class'), 'wizard'); assert.ok(!Object.keys(ch.picks).some(k => k.startsWith('class/fighter/')));
   unpick(ch, D.choices.find(c => c.path === 'class'), 'wizard'); assert.equal(ch.picks.class, undefined);
 });
-test('credits come with every built-in game, and no trademark or book title is in a name or hint', () => {
-  for (const g of GAMES) { assert.ok((g.credits || games[g.id].credits || '').length > 100, g.id); assert.doesNotMatch(`${g.name} ${g.short} ${g.about} ${g.note}`, /pathfinder|starfinder|paizo|find your|\bpath|player core|player.s handbook|dungeons\b|d&d|dragon|wizards of|greatest|blades in|evil hat/i); }
+test('every built-in game has its credits, and its name is one the publisher allows', () => {
+  const words = g => `${g.name} ${g.short} ${g.about} ${g.note}`, never = /dungeons\b|d&d|dragon|wizards of|player.s handbook|player core|paizo|evil hat/i;
+  for (const g of gamesFor(false)) { assert.ok((g.credits || games[g.id].credits || '').length > 100, g.id); assert.doesNotMatch(words(g), never); assert.doesNotMatch(g.name + g.short, /blades in/i); if (/pathfinder|starfinder/i.test(words(g))) assert.match(g.mark, /Community Use Policy.*prohibited from charging.*not published, endorsed/s); }
+  // once the site is sold: no trademark, play on one, book title or comparison
+  for (const g of gamesFor(true)) { assert.doesNotMatch(words(g), never); assert.doesNotMatch(words(g), /pathfinder|starfinder|find your|\bpath|greatest|blades in/i); assert.doesNotMatch(g.mark || '', /Community Use/); }
+  // a rules file that names a game keeps working whichever names are shown
+  for (const a of gamesFor(false)) { const b = gamesFor(true).find(g => g.id === a.id); assert.ok([b.name, ...b.was].includes(a.name), a.id); assert.ok([a.name, ...(a.was || [])].includes(b.name), a.id); }
 });
 
 test('the names of the publisher’s setting are nowhere in the two ORC games', () => {
