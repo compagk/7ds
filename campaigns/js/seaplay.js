@@ -20,6 +20,7 @@ const HULL = c => `<svg viewBox="0 0 40 100" preserveAspectRatio="none" aria-hid
 export function seaPlay(api) {
   let row = null, sec = null, forBoard = null, closed = false; // the saved sea of the open board, and the DM's own page of it
   let seen = 0, told = [], busy = false, folded = false, pick = null, mine = undefined, sheets = new Map(), where = new Map(), sel = null, soundOn = localStorage.getItem('7ds-sea-sound') !== '0';
+  let shown = Promise.resolve(), oldShot = 0, doneShot = 0, doneUntil = 0, steering = false, openNum = null; const gunPick = new Map(); // shown: until the picture has caught up with the story; doneShot: the last shot told, kept in view for a while
   const st = () => row?.state?.ships ? row.state : null;
   const G = () => api.board()?.grid || GRID, prop = id => api.props().find(p => p.id === id), token = id => api.tokens().find(t => t.id === id);
   const box = Object.assign(document.createElement('section'), { className: 'seadir', hidden: true }); box.setAttribute('aria-label', 'Ship battle'); box.setAttribute('aria-live', 'polite');
@@ -51,10 +52,11 @@ export function seaPlay(api) {
   function take(next, quiet) {
     row = next; const s = st();
     if (!s) { draw(); return; }
+    if (s.shot?.step === 'done' && s.shot.n !== doneShot) { doneShot = s.shot.n; if (quiet) oldShot = s.shot.n; else { doneUntil = Date.now() + 14000; setTimeout(draw, 14100); } }
     if (quiet) { seen = s.seq || 0; told = (s.log || []).slice(-3); }
     else {
       const fresh = (s.log || []).filter(l => l.i > seen);
-      if (fresh.length) { seen = s.seq; told = fresh.length > 4 ? fresh.slice(-4) : [...told, ...fresh].slice(-4); const fx = fresh.flatMap(l => l.fx || []); if (fx.length) { api.t3()?.sea()?.queue(fx); noises(fx); } }
+      if (fresh.length) { seen = s.seq; told = fresh.length > 4 ? fresh.slice(-4) : [...told, ...fresh].slice(-4); const fx = fresh.flatMap(l => l.fx || []); if (fx.length) { const pic = api.t3()?.sea(); if (pic) shown = pic.queue(fx, heard); noises(pic ? fx.filter(f => f.f !== 'shot') : fx); } }
     }
     for (const id of Object.keys(s.ships)) { const p = prop(id); if (p && !where.has(id)) where.set(id, { x: p.x, y: p.y, turn: p.turn }); }
     draw(); tick(); api.live();
@@ -135,6 +137,96 @@ export function seaPlay(api) {
   async function toGap(id, gap) { // in a battle: nearer or farther on the same side, drawing alongside when close
     const s = st(), h = prop(s.home), p = prop(id); if (!h || !p) return;
     await moveShip(id, X.spotAt(h, s.ships[s.home], s.ships[id], X.closing(X.bearingOf(h, p, G()), gap), gap, G(), h.turn));
+  }
+
+  // The DM steers the players' ship herself: she moves, and the others stay where they are.
+  async function sailHome(to) {
+    const s = st(); await moveShip(s.home, to);
+    await change(x => { gapsIn(x); const l = X.foesOf(x); if (x.ships[x.home].grap && !l.some(id => x.ships[id].grap && x.ships[id].gap <= 15)) { x.ships[x.home].grap = false; for (const id of l) x.ships[id].grap = false; } });
+  }
+  const STEER = {
+    near: ['⬆️', 'Closer', '30 feet'], off: ['⬇️', 'Pull away', '30 feet'], side: ['⇈', 'Come alongside', 'close enough to board'], lead: ['⤴️', 'Ahead of them', ''], tail: ['⤵️', 'Behind them', ''],
+    port: ['↶', 'Turn to port', ''], star: ['↷', 'Turn to starboard', ''], about: ['🔄', 'Come about', 'turn right round'],
+  };
+  async function steer(k) {
+    const s = st(), h = prop(s.home), hs = s.ships[s.home], id = X.foesOf(s).includes(sel) ? sel : X.nearest(s), p = id && prop(id), os = id && s.ships[id]; if (!h) return;
+    const turn = { port: -45, star: 45, about: 180 }[k]; if (turn) return sailHome({ x: h.x, y: h.y, turn: ((h.turn + turn) % 360 + 360) % 360 });
+    if (!p) return; const brg = X.bearingOf(p, h, G()), gap = X.gapOf(p, os, h, hs, G());
+    if (k === 'side') return sailHome(X.spotAt(p, os, hs, brg < 180 ? 90 : 270, 10, G(), p.turn));
+    if (k === 'lead' || k === 'tail') return sailHome(X.spotAt(p, os, hs, k === 'lead' ? 0 : 180, Math.max(30, Math.min(120, gap)), G(), p.turn));
+    // Straight along the line between the two ships, until the water between the hulls is right.
+    const want = Math.max(0, gap + (k === 'near' ? -30 : 30)), at = f => ({ x: p.x + (h.x - p.x) * f, y: p.y + (h.y - p.y) * f, turn: h.turn }); let a = k === 'near' ? 0 : 1, b = k === 'near' ? 1 : 8;
+    for (let i = 0; i < 24; i++) { const f = (a + b) / 2; if (X.gapOf(p, os, at(f), hs, G()) < want) a = f; else b = f; }
+    const to = at(b); if (to.x < 0.02 || to.x > 0.98 || to.y < 0.03 || to.y > 0.97) { toast('That is the edge of this board. Drag the ships back to the middle first.', { err: true }); return; }
+    return sailHome(to);
+  }
+  async function command(k) {
+    const s = st(), foe = X.nearest(s); let roll = null;
+    if (k === 'patch') { const c = X.crewRoll(s, sec, s.home, { act: 'patch' }), x = await dice(c.expr, c.label, { mode: c.mode, as: s.ships[s.home].name }); roll = { total: x.total }; }
+    await change((a, c) => { X.command(a, c, k, foe, roll); });
+  }
+  // The buttons for the players' ship: on the Sea list, and on the battle card when it is opened there.
+  function steerHtml(s) {
+    const h = X.homeOf(s), n = h.num, foe = X.foesOf(s).includes(sel) ? sel : X.nearest(s), F = foe && s.ships[foe], b = (a, k, icon, t, sub, no = '') => `<button class="small" data-${a}="${k}" ${no ? `disabled title="${no}"` : ''}>${icon} ${t}${sub ? ` <small>${sub}</small>` : ''}</button>`;
+    return `<div class="sd-steer"><div>${Object.entries(STEER).slice(0, F ? 5 : 0).map(([k, [i, t, sub]]) => b('steer', k, i, t, sub)).join('')}${F ? `<span class="note">measured from ${esc(F.name)}, ${F.gap} ft off</span>` : ''}</div>
+      <div>${Object.entries(STEER).slice(5).map(([k, [i, t, sub]]) => b('steer', k, i, t, sub)).join('')}</div>
+      <div role="group" aria-label="Sailing speed">${X.SAILS.map((t, i) => `<button class="small ${i === s.speed ? 'on' : ''}" data-speed="${i}">${t}</button>`).join('')}</div>
+      <div>${b('order', 'brace', '🛡', 'Brace', '', h.brace && 'Already braced')}${b('order', 'aim', '📐', 'Line up the shot', '', h.aimed && 'Already lined up')}${b('order', 'patch', '🔨', 'Patch the hull', `${n.bundles} left`, n.bundles <= 0 ? 'No repair bundles left' : n.hull >= n.max ? 'Not a scratch on her' : n.patched && h.cond !== 'disabled' ? 'Only once in a battle' : '')}${h.grap ? b('order', 'cut', '✂️', 'Cut the lines') : F ? b('order', 'hook', '🪝', 'Hook their rail', '', F.gap > 15 && 'Needs to be within 15 feet') : ''}</div></div>`;
+  }
+  const speedTo = v => change(a => { a.speed = v; });
+
+  // ---------------------------------------------------------------- the DM's fire buttons
+  const nameOf = id => st().ships[id]?.name || 'A ship', gunners = () => crewTokens().filter(t => t.member_user && shipOf(t) === st().home);
+  const gunFor = (s, a, b) => { const l = X.guns(s, sec, a, b), p = l.find(g => g.m === gunPick.get(a)); return [l, p && !p.used ? p : X.nextGun(l) || p || l[0]]; };
+  function gunsHtml(s) {
+    const near = X.nearest(s), foes = X.foesOf(s).filter(prop), going = s.shot && s.shot.step !== 'done'; if (!foes.length) return '';
+    const pickGun = (id, l, g) => l.length > 1 ? `<select data-gun="${id}" aria-label="Weapon of ${esc(nameOf(id))}">${l.map(x => `<option value="${x.m}" ${x === g ? 'selected' : ''}>${x.label}${l.filter(y => y.k === x.k).length > 1 ? ' ' + (l.filter(y => y.k === x.k).indexOf(x) + 1) : ''}${x.used ? ' (fired)' : ''}</option>`).join('')}</select>` : '';
+    const small = g => !g ? 'She carries no weapons' : g.no || `${g.icon} ${g.label}${g.long ? ', long shot' : ''}${g.used ? ', already fired this round' : ''}`, off = g => !g || g.no || going || (busy && s.battle) ? 'disabled' : '';
+    const [hl, hg] = gunFor(s, s.home, near), who = gunners();
+    return `<div class="sd-guns">${foes.map(id => { const [l, g] = gunFor(s, id, s.home); return `<div><button class="foe" data-fire="${id}" ${off(g)}>💥 Fire on ${esc(nameOf(s.home))} <small>${esc(nameOf(id))} · ${small(g)}</small></button>${pickGun(id, l, g)}</div>`; }).join('')}
+      <div><button class="ours" data-askfire ${off(hg)}>🎲 Players fire on ${esc(nameOf(near))} <small>Asks them to roll · ${small(hg)}</small></button>${pickGun(s.home, hl, hg)}${who.length > 1 ? `<select data-who aria-label="Who rolls"><option value="">whoever is first</option>${who.map(t => `<option value="${t.id}" ${gunPick.get('who') === t.id ? 'selected' : ''}>${esc(t.label)}</option>`).join('')}</select>` : ''}</div></div>`;
+  }
+  // The buttons above, on the Sea list and on the battle card alike.
+  function wireHelm(el, after = () => {}) {
+    const each = (q, fn) => $$(q, el).forEach(x => act(x, () => busy ? toast('One moment: the last order is still playing out.') : fn(x)));
+    $$('[data-gun]', el).forEach(x => x.onchange = () => { gunPick.set(x.dataset.gun, x.value); drawn = ''; draw(); after(); });
+    $$('[data-who]', el).forEach(x => x.onchange = () => { gunPick.set('who', x.value); });
+    each('[data-fire]', x => run(async () => { const s = st(), id = x.dataset.fire, [, g] = gunFor(s, id, s.home); gunPick.delete(id); if (g && !g.no) await shoot(id, s.home, g.m); after(); }));
+    each('[data-askfire]', () => run(async () => { const s = st(), b = X.nearest(s), [, g] = gunFor(s, s.home, b), who = gunPick.get('who'); gunPick.delete(s.home); if (!g || g.no) return; if (!gunners().length) { toast('No player is on deck, so the crew rolls.'); await shoot(s.home, b, g.m); } else await askShot(s.home, b, g.m, gunners().some(t => t.id === who) ? who : null); after(); }));
+    each('[data-steer]', x => run(async () => { await steer(x.dataset.steer); after(); })); each('[data-order]', x => run(async () => { await command(x.dataset.order); after(); }));
+    each('.sd-steer [data-speed]', async x => { await speedTo(+x.dataset.speed); after(); });
+  }
+  const askShot = async (a, b, m, who) => { folded = false; const old = row.orders.ship; await change((s, c) => X.aimShot(s, c, { a, b, m, ask: true, who }) ? {} : false, { done: old ? { ship: old.id } : {} }); };
+  async function shoot(a, b, m) { if (await change((s, c) => X.aimShot(s, c, { a, b, m, by: nameOf(a) }) ? {} : false)) await crewShot(); }
+  const sailorAt = id => { const t = id && token(id); return t ? { n: t.label, me: X.person(t.member_user ? sheetFor(t.member_user) : null, null) } : null; };
+  // The DM's browser rolls to hit, for the ship's crew or for the sailor who was asked.
+  async function crewShot() {
+    const x = st().shot, w = sailorAt(x.who), by = w?.n || nameOf(x.a), r = X.shotRoll(st(), x, w?.me), y = await dice(r.expr, r.label, { mode: r.mode, as: by });
+    await loose(x.n, { nat: natOf(y), total: y.total, mode: r.mode }, by);
+  }
+  // The d20 is down: the shot flies, and once it has struck the damage is rolled and told.
+  async function loose(n, roll, by, done = {}) { const out = await change((s, c) => X.looseShot(s, c, n, roll, by), { done }); if (out?.dice) await damage(); else if (out) await Promise.race([shown, wait(9000)]); }
+  async function damage() {
+    const x = st().shot; await Promise.race([shown, wait(9000)]);
+    const y = await dice(x.dice, `${X.MOUNTS[x.k].label} damage`, { as: x.by }); await change((s, c) => X.landShot(s, c, x.n, y.total));
+  }
+  const callOff = () => { const o = row.orders.ship; return change(s => { delete s.shot; }, { done: o ? { ship: o.id } : {} }); };
+  // What everyone sees of a shot while it happens.
+  const shotUp = s => !!s?.shot && (s.shot.step !== 'done' || (s.shot.n !== oldShot && s.shot.n === doneShot && Date.now() < doneUntil));
+  function shotHtml(s) {
+    const x = s.shot, k = X.MOUNTS[x.k], A = s.ships[x.a], B = s.ships[x.b]; if (!A || !B) return '';
+    const title = `<h3>${k.icon} ${esc(A.name)} ${x.step === 'ask' ? 'takes aim at' : 'fires on'} ${esc(B.name)}</h3>`, gm = api.gm;
+    if (x.step === 'ask') {
+      const t = myTok(), who = x.who && token(x.who), o = row.orders.ship, rolling = o?.do === 'shot' && o.shot === x.n && api.tokens().find(y => y.member_user === o.by), mineToo = t && (!x.who || x.who === t.id), r = X.shotRoll(s, x, gm ? sailorAt(x.who)?.me : X.person(mine, null));
+      if (o?.do === 'shot' && o.shot === x.n && o.rolls.length) return `<div class="sd-shot">${title}<p>${esc(rolling?.label || 'The gunner')} has rolled…</p></div>`;
+      return `<div class="sd-shot ask">${title}${gm ? `<p>${who ? `Waiting for ${esc(who.label)} to roll` : 'Waiting for a player to roll'}${rolling ? `: ${esc(rolling.label)} has the dice` : ''}…</p><div class="row sd-dice"><button data-rollfor ${busy ? 'disabled' : ''}>🎲 Roll for them <small>${esc(need(r))}</small></button><form class="sd-typed" data-shottyped data-bonus="${r.bonus}"><input type="number" min="1" max="20" required placeholder="the d20 shows" aria-label="What the real d20 shows"><button class="small">Real die ${r.bonus ? sg(r.bonus) : ''}</button></form><button class="small" data-shotoff>Call it off</button></div>`
+        : mineToo ? `<button class="primary sd-roll" data-shotroll>🎲 Roll to hit <small>${esc(need(r))}</small></button>` : `<p class="note">${who ? esc(who.label) : 'The gunner'} takes aim…</p>`}</div>`;
+    }
+    const mode = x.mode === 'advantage' ? ' with advantage' : x.mode === 'disadvantage' ? ' with disadvantage' : '', ac = x.ac ?? (gm ? X.hullOf(s, sec, x.b)?.ac : null);
+    const roll = x.step === 'aim' ? '<p class="note">The gunner takes aim. The dice are rolling…</p>' : `<div class="sd-res"><span>${esc(x.by)} rolls${x.nat != null ? ` a ${x.nat}${mode}, for` : ''}</span> <b class="n">${x.total}</b>${ac != null ? `<span>against armor ${ac}</span>` : ''}<b class="tag ${x.hit ? 'hit' : 'miss'}">${x.hit ? x.nat === 20 ? 'Critical hit!' : 'Hit!' : 'Miss'}</b></div>`;
+    const dmg = x.step === 'hit' ? `<p class="note">Rolling ${esc(x.dice)} damage…</p>` : x.step === 'done' && x.hit ? `<div class="sd-res"><span>${esc(x.dice)} damage</span> <b class="n">${x.dmg}</b><b class="tag ${x.got ? 'hit' : 'miss'}">${x.got === x.dmg ? 'straight through' : x.got ? `${x.got} gets through` : 'the timbers hold'}</b></div>` : '';
+    const hull = x.max && x.step !== 'aim' ? `<div class="sd-hull"><span>${esc(B.name)}</span><i class="sd-bar"><i style="--was:${100 * x.was / x.max}%;width:${100 * x.now / x.max}%"></i></i><b>${x.now}/${x.max}</b></div>` : gm && x.step === 'done' && x.hit ? (h => h ? `<div class="sd-hull"><span>${esc(B.name)}</span><i class="sd-bar"><i style="--was:${100 * Math.min(h.max, h.hull + x.got) / h.max}%;width:${100 * h.hull / h.max}%"></i></i><b>${h.hull}/${h.max}</b></div>` : '')(X.hullOf(s, sec, x.b)) : '';
+    return `<div class="sd-shot ${x.step}">${title}${roll}${dmg}${hull}${gm && x.step !== 'done' && !busy ? '<div class="row end"><button class="small" data-shotoff>Call it off</button><button class="primary" data-shotgo>Carry on ▶</button></div>' : ''}</div>`;
   }
 
   // ---------------------------------------------------------------- making a scene
@@ -240,8 +332,8 @@ export function seaPlay(api) {
     if (!sel || !others.includes(sel)) sel = X.nearest(s) && others.includes(X.nearest(s)) ? X.nearest(s) : others[0] || null;
     const h = prop(s.home), at = sel && h ? Math.round(X.bearingOf(h, prop(sel), G()) / 45) * 45 % 360 : null;
     const pad = [315, 0, 45, 270, null, 90, 225, 180, 135];
-    const nums = id => { const x = s.ships[id], n = X.hullOf(s, sec, id) || X.newHull(x.kind); return `<details class="seanum" data-num="${id}"><summary>⚙️ ${esc(x.name)}: hull ${n.hull}/${n.max}, armor ${n.ac}</summary><div class="seagrid">${[['hull', 'Hull', n.hull], ['max', 'Hull at full', n.max], ['ac', 'Armor', n.ac], ['thr', 'Shrugs off under', n.thr], ['bundles', 'Repair bundles', n.bundles], ['shots', 'Shots', n.shots], ['speed', 'Speed (ft)', x.speed], ['hand', 'Handling', x.hand], ['hands', 'Deck crew', x.hands]].map(([k, l, v]) => `<label><span>${l}</span><input type="number" data-n="${k}" value="${v}"></label>`).join('')}</div>
-      <label class="fld"><span>Name</span><input data-n="name" maxlength="40" value="${esc(x.name)}"></label><label class="fld"><span>Weapons</span><select data-n="mounts">${[['', 'None'], ['ballista', 'Ballista'], ['cannon', 'Light cannon'], ['harpoon', 'Harpoon'], ['ballista,ballista', 'Two ballistas'], ['cannon,ballista', 'Cannon and ballista'], ['cannon,cannon', 'Two cannons'], ['cannon,cannon,ballista', 'Two cannons and ballista'], ['ballista,harpoon', 'Ballista and harpoon']].map(([v, l]) => `<option value="${v}" ${v === x.mounts.map(m => m.k).join() ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+    const nums = id => { const x = s.ships[id], n = X.hullOf(s, sec, id) || X.newHull(x.kind); return `<details class="seanum" data-num="${id}" ${openNum === id ? 'open' : ''}><summary>⚙️ ${esc(x.name)}: hull ${n.hull}/${n.max}, armor ${n.ac}</summary><div class="seagrid">${[['hull', 'Hull', n.hull], ['max', 'Hull at full', n.max], ['ac', 'Armor', n.ac], ['thr', 'Shrugs off under', n.thr], ['bundles', 'Repair bundles', n.bundles], ['shots', 'Shots', n.shots], ['speed', 'Speed (ft)', x.speed], ['hand', 'Handling', x.hand], ['hands', 'Deck crew', x.hands]].map(([k, l, v]) => `<label><span>${l}</span><input type="number" data-n="${k}" value="${v}"></label>`).join('')}</div>
+      <label class="fld"><span>Name</span><input data-n="name" maxlength="40" value="${esc(x.name)}"></label><div class="seaguns"><span>Weapons</span>${x.mounts.map((m, i) => `<div><select data-mk="${i}" aria-label="Weapon ${i + 1}">${Object.entries(X.MOUNTS).map(([k, y]) => `<option value="${k}" ${k === m.k ? 'selected' : ''}>${y.label}</option>`).join('')}</select><select data-ma="${i}" aria-label="Where weapon ${i + 1} fires from">${X.ARCS.map(([k, l]) => `<option value="${k}" ${k === X.arcOf(m) ? 'selected' : ''}>${l}</option>`).join('')}</select><button class="small" data-mx="${i}" aria-label="Remove weapon ${i + 1}" title="Remove">✕</button></div>`).join('')}${x.mounts.length < 8 ? '<button class="small" data-madd>➕ A weapon</button>' : ''}</div>
       ${id !== s.home ? `<button class="small danger" data-shipdel="${id}">Remove this ship</button>` : ''}</details>`; };
     const pir = api.tokens().filter(t => t.kind === 'monster'), figs = figures(), crew = api.tokens().filter(t => t.kind === 'pc' || t.kind === 'npc');
     const who = t => { const f = b && sec.foes?.find(x => x.id === t.id); return `<li><span class="vdot" style="background:${esc(t.color)}"></span><span class="main">${esc(t.label)}${shipOf(t) ? '' : ' <span class="tag gm">overboard</span>'}</span>${f ? `<label class="seahp"><input type="number" data-fhp="${t.id}" value="${f.hp}" aria-label="Hit points of ${esc(t.label)}">/${f.max}</label>` : ''}<select data-fig="${t.id}" aria-label="Model for ${esc(t.label)}"><option value="">No model</option>${(figs.some(m => m.id === t.model_id) || !t.model_id ? figs : [...api.models().filter(m => m.id === t.model_id), ...figs]).map(m => `<option value="${m.id}" ${m.id === t.model_id ? 'selected' : ''}>${esc(m.name.replace(/^.{1,40}? - (?=.)/, ''))}</option>`).join('')}</select><button class="small" data-off="${t.id}" aria-label="Remove ${esc(t.label)}" title="Remove">✕</button></li>`; };
@@ -253,9 +345,9 @@ export function seaPlay(api) {
         <label class="seagap"><span>Distance</span><input type="range" id="seagap" min="0" max="400" step="5" value="${s.ships[sel].gap ?? 100}"><output>${s.ships[sel].gap ?? 100} ft</output></label>
         <div class="seg seaturn" role="group" aria-label="Heading"><button class="small" data-turn="same">⇈ Same course</button><button class="small" data-turn="in">↘ Bow at us</button><button class="small" data-turn="cross">⇄ Across</button><button class="small" data-turn="against">⇅ Opposite</button></div>` : '<p class="note">Only your ship is in sight.</p>'}
       <div class="row"><select id="seaadd" aria-label="Another ship"><option value="">➕ A ship comes into sight…</option>${shipModels().map(m => `<option value="${m.id}">${esc(short(m.name))}</option>`).join('')}</select></div>
+      ${b ? '' : gunsHtml(s)}<h3>Sail ${esc(s.ships[s.home].name)} yourself</h3>${steerHtml(s)}
       ${b ? '<button class="danger" id="seaend" style="width:100%">🏁 End the battle</button>' : `<button class="primary" id="seafight" style="width:100%" ${others.some(id => s.ships[id].side === 'foe') ? '' : 'disabled'}>⚔️ ${s.muster ? 'Gathering initiative…' : 'Battle stations!'}</button>`}
       <h3>Sky and sea</h3><div class="seg seasky" role="group" aria-label="Sky">${X.SKIES.map(([k, n]) => `<button class="small ${k === s.sky ? 'on' : ''}" data-sky="${k}">${n}</button>`).join('')}</div>
-      <div class="seg seasky" role="group" aria-label="Sailing speed" style="margin-top:6px">${X.SAILS.map((n, i) => `<button class="small ${i === s.speed ? 'on' : ''}" data-speed="${i}">${n}</button>`).join('')}</div>
       <label class="check"><input type="checkbox" id="seawx" ${s.wx === 'severe' ? 'checked' : ''}> Rough water (steering is harder: DC 15)</label><label class="check"><input type="checkbox" id="seasnd" ${soundOn ? 'checked' : ''}> Battle sounds from my browser</label>
       <h3>Crew</h3><ul class="list vtt-list seacrew">${crew.map(who).join('') || '<li class="muted">Nobody on deck yet.</li>'}</ul><div class="row"><button class="small" id="seaparty">👥 Party on deck</button><button class="small" id="seasailor">➕ A sailor I play</button></div>
       <h3>Pirates</h3><ul class="list vtt-list seacrew">${pir.map(who).join('') || '<li class="muted">None.</li>'}</ul>${sel ? `<div class="row seapir">${PIRATES.map(([k, l]) => `<button class="small" data-pir="${k}">➕ ${l}</button>`).join('')}</div>` : ''}
@@ -272,7 +364,7 @@ export function seaPlay(api) {
     $('#seaadd', el).onchange = async e => { const m = api.models().find(x => x.id === e.target.value); if (!m) return; e.target.disabled = true; try { await addShip(m); toast(`${esc(short(m.name))} comes into sight.`); } catch (x) { fail(x); api.panel(); } };
     if (b) act($('#seaend', el), async () => { if (await confirmBox('End the ship battle? The ships stay where they are.', 'End it')) await endBattle('The guns fall silent.'); }); else act($('#seafight', el), muster);
     $$('[data-sky]', el).forEach(x => act(x, async () => { await change(a => { a.sky = x.dataset.sky; a.wx = x.dataset.sky === 'storm' ? 'severe' : a.sky !== 'storm' && s.sky === 'storm' ? 'fair' : a.wx; }); api.panel(); }));
-    $$('[data-speed]', el).forEach(x => act(x, async () => { await change(a => { a.speed = +x.dataset.speed; }); api.panel(); }));
+    wireHelm(el, api.panel);
     $('#seawx', el).onchange = e => change(a => { a.wx = e.target.checked ? 'severe' : 'fair'; }).catch(fail);
     $('#seasnd', el).onchange = e => { soundOn = e.target.checked; localStorage.setItem('7ds-sea-sound', soundOn ? '1' : '0'); };
     act($('#seaparty', el), async () => { const rows = await partyRows(row.board_id, freePlaces(s.home, h, s.ships[s.home])); if (!rows.length) { toast(api.party().length ? 'The whole party is already here.' : 'No players have joined this campaign yet.'); return; } await addTokens(rows); await refresh(['tokens']); await enlist(); });
@@ -283,13 +375,19 @@ export function seaPlay(api) {
     $$('[data-fhp]', el).forEach(x => x.onchange = () => change((a, c) => { const f = c.foes.find(y => y.id === x.dataset.fhp), p = a.battle?.foes.find(y => y.id === x.dataset.fhp); if (!f) return false; f.hp = Math.max(0, Math.min(f.max, +x.value || 0)); if (p) { p.down = f.hp <= 0; p.hurt = f.hp < f.max / 2; } }).catch(fail));
     $$('[data-num]', el).forEach(d => $$('[data-n]', d).forEach(i => i.onchange = () => change((a, c) => {
       const id = d.dataset.num, x = a.ships[id], n = X.hullOf(a, c, id) || (c.ships[id] = X.newHull(x.kind)), k = i.dataset.n, v = Math.max(k === 'hand' || k === 'q' ? -5 : 0, Math.min(9999, Math.round(+i.value || 0)));
-      if (k === 'name') x.name = i.value.trim().slice(0, 40) || x.name; else if (k === 'mounts') x.mounts = i.value.split(',').filter(Boolean).map((m, j) => ({ id: 'm' + (j + 1), k: m, used: false }));
+      if (k === 'name') x.name = i.value.trim().slice(0, 40) || x.name;
       else if (['speed', 'hand', 'hands'].includes(k)) x[k] = v; else n[k] = v;
       n.hull = Math.min(n.hull, n.max); x.cond = X.condOf(n); if (x.cond !== 'disabled') { x.flood = null; x.stable = false; }
     }).catch(fail)));
+    $$('[data-num]', el).forEach(d => {
+      d.ontoggle = () => { if (d.open) openNum = d.dataset.num; else if (openNum === d.dataset.num) openNum = null; };
+      const arm = fn => change(a => { const x = a.ships[d.dataset.num]; fn(x.mounts); if (a.shot && a.shot.step !== 'done') delete a.shot; x.mounts.forEach((m, i) => { m.id = 'm' + (i + 1); }); }).then(api.panel).catch(fail);
+      $$('[data-mk]', d).forEach(e => e.onchange = () => arm(l => { l[+e.dataset.mk] = { k: e.value, used: false }; })); $$('[data-ma]', d).forEach(e => e.onchange = () => arm(l => { l[+e.dataset.ma].arc = e.value; }));
+      $$('[data-mx]', d).forEach(e => act(e, () => arm(l => { l.splice(+e.dataset.mx, 1); }))); $$('[data-madd]', d).forEach(e => act(e, () => arm(l => { l.push({ k: 'cannon', used: false }); })));
+    });
     $$('[data-shipdel]', el).forEach(x => act(x, async () => {
       const id = x.dataset.shipdel; if (!await confirmBox(`Remove ${esc(s.ships[id].name)} and whoever is aboard?`, 'Remove', true)) return;
-      const gone = aboard(id).filter(t => t.kind !== 'pc'); await change((a, c) => { delete a.ships[id]; delete c.ships[id]; if (a.battle) a.battle.order = a.battle.order.filter(o => o.k !== id); });
+      const gone = aboard(id).filter(t => t.kind !== 'pc'); await change((a, c) => { delete a.ships[id]; delete c.ships[id]; if (a.battle) a.battle.order = a.battle.order.filter(o => o.k !== id); if (a.shot && [a.shot.a, a.shot.b].includes(id)) delete a.shot; });
       if (gone.length) await q(sb.from('vtt_tokens').delete().in('id', gone.map(t => t.id))); await q(sb.from('vtt_props').delete().eq('id', id)); api.sync('tokens', 'props'); await refresh(['tokens', 'props']);
     }));
   }
@@ -312,7 +410,7 @@ export function seaPlay(api) {
   async function muster() {
     await refreshSheets(); if (!crewTokens().length) { toast('Put somebody on deck first: 👥 Party on deck, or a sailor you play.', { err: true }); return; }
     await change((s, c) => {
-      gapsIn(s); s.muster = true; s.battle = null; c.foes = pirateTokens().map(t => foeOf(t, s)); c.wavered = false; c.calls = {}; c.judge = null; s.crew = Object.fromEntries(crewTokens().map(t => [t.id, sailorOf(t)]));
+      gapsIn(s); delete s.shot; s.muster = true; s.battle = null; c.foes = pirateTokens().map(t => foeOf(t, s)); c.wavered = false; c.calls = {}; c.judge = null; s.crew = Object.fromEntries(crewTokens().map(t => [t.id, sailorOf(t)]));
       X.log(s, 'All hands on deck! Everyone, roll for initiative.', 'big'); return { done: 'all' };
     });
     api.panel();
@@ -338,7 +436,7 @@ export function seaPlay(api) {
       if (!n) return false;
     });
   }
-  async function endBattle(line, more) { await change((s, c) => { more?.(s, c); if (line) X.log(s, line, 'big'); s.battle = null; delete s.muster; for (const x of Object.values(s.ships)) { x.brace = x.aimed = false; } c.judge = null; c.calls = {}; return { done: 'all' }; }); pick = null; api.panel(); }
+  async function endBattle(line, more) { await change((s, c) => { more?.(s, c); if (line) X.log(s, line, 'big'); s.battle = null; delete s.muster; delete s.shot; for (const x of Object.values(s.ships)) { x.brace = x.aimed = false; } c.judge = null; c.calls = {}; return { done: 'all' }; }); pick = null; api.panel(); }
 
   // ---------------------------------------------------------------- playing it out
   const sheetFor = uid => api.gm ? sheets.get(uid) : uid === S.user.id ? mine : null;
@@ -361,7 +459,12 @@ export function seaPlay(api) {
   // The DM's browser looks for something it can settle: a choice that needs no (more) dice.
   let tock = 0;
   function tick() {
-    if (!api.gm || busy || closed) return; const s = st(), b = s?.battle, cur = s && X.current(s); if (!b || !cur) return;
+    if (!api.gm || busy || closed) return; const s = st(), b = s?.battle, cur = s && X.current(s), g = row?.orders?.ship;
+    if (s?.shot?.step === 'ask' && g?.do === 'shot' && g.shot === s.shot.n && g.rolls.length) { // a player rolled to hit
+      clearTimeout(tock); busy = true; const r = g.rolls[0], by = api.tokens().find(t => t.member_user === g.by)?.label || 'The gunner', n = s.shot.n;
+      tock = setTimeout(() => { busy = false; run(() => loose(n, { nat: r.nat, total: r.total, mode: r.mode }, by, { ship: g.id })); }, 1500); return;
+    }
+    if (!b || !cur) return;
     const key = cur.t === 'pc' ? cur.k : cur.t === 'ship' && cur.k === s.home ? 'ship' : null, o = key && row.orders[key]; if (!o) return;
     if (key === 'ship') { if (o.do === 'sail') run(() => runShip(s.home, o.play, o.id)); return; }
     const c = ctxOf(key); if (!c || sec.judge?.id === o.id) return;
@@ -406,10 +509,11 @@ export function seaPlay(api) {
   // A ship's own turn: her course, and one job for the hands on deck, who roll by themselves.
   async function runShip(id, play, orderId) {
     const s = st(); if (!play || X.current(s)?.k !== id || s.battle.acted) { if (orderId) await change(() => {}, { done: { ship: orderId } }); return; }
-    const c = X.crewRoll(s, sec, id, play); let r = null, dmg = null;
-    if (c) { const x = await dice(c.expr, c.label, { mode: c.mode, as: s.ships[id].name }); r = { total: x.total, nat: natOf(x) }; await beat(1300); if (c.kind === 'fire' && X.isHit(c, r)) { const n = r.nat === 20 ? 2 : 1, y = await dice(`${c.dice[0] * n}d${c.dice[1]}`, `${c.label} damage`, { as: s.ships[id].name }); dmg = y.total; await beat(1300); } }
-    const out = await change((a, b) => X.sail(a, b, id, play, r, dmg), { done: orderId ? { ship: orderId } : {} });
+    const c = X.crewRoll(s, sec, id, play); let r = null;
+    if (c) { const x = await dice(c.expr, c.label, { mode: c.mode, as: s.ships[id].name }); r = { total: x.total, nat: natOf(x) }; await beat(1300); }
+    const out = await change((a, b) => X.sail(a, b, id, play, r), { done: orderId ? { ship: orderId } : {} });
     for (const m of out?.moves || []) await toGap(m.ship, m.gap);
+    if (out?.fire) await shoot(id, X.otherSide(st(), id), out.fire);
   }
   // The pirates' turn, one after another, the way the DM set it (or as suggested).
   async function runPirates(plan) {
@@ -442,21 +546,22 @@ export function seaPlay(api) {
   let drawn = '';
   function draw() {
     if (closed) return; const s = st(), was = box.hidden;
-    box.hidden = !s || (!s.battle && !s.muster && !told.length); api.m.querySelector('.vtt')?.classList.toggle('atsea', !!(s?.battle || s?.muster));
+    box.hidden = !s || (!s.battle && !s.muster && !told.length && !shotUp(s)); api.m.querySelector('.vtt')?.classList.toggle('atsea', !!(s?.battle || s?.muster));
     if (box.hidden) { drawn = ''; box.innerHTML = ''; return; }
     if (box.contains(document.activeElement) && document.activeElement.matches('input,textarea,select') && !busy && document.activeElement.value !== document.activeElement.defaultValue && document.activeElement.matches('input,textarea')) { clearTimeout(draw.t); draw.t = setTimeout(draw, 400); return; }
     const b = s.battle, cur = b && X.current(s), html = body(s, b, cur); if (html === drawn && !was) return; drawn = html;
-    box.innerHTML = html; box.classList.toggle('folded', folded); box.classList.toggle('quiet', !b && !s.muster); wire(s, b, cur); const c = $('.sd-c.cur', box); if (c) c.parentNode.scrollLeft = c.offsetLeft - c.parentNode.offsetLeft - 12;
+    box.innerHTML = html; box.classList.toggle('folded', folded); box.classList.toggle('quiet', !b && !s.muster && !shotUp(s)); wire(s, b, cur); const c = $('.sd-c.cur', box); if (c) c.parentNode.scrollLeft = c.offsetLeft - c.parentNode.offsetLeft - 12;
   }
   const story = () => `<div class="sd-story">${told.slice(-3).map((l, i, a) => `<p class="${l.k} ${i === a.length - 1 ? 'new' : ''}">${esc(l.t)}${l.r != null ? ` <small>${l.r}${l.d ? ` · ${l.d} damage` : ''}</small>` : ''}</p>`).join('')}</div>`;
   function body(s, b, cur) {
     const head = (t, mid = '<span class="spacer"></span>') => `<div class="sd-head"><b>${t}</b>${mid}<button class="small" data-fold aria-expanded="${!folded}">${folded ? '▴ Open' : '▾ Fold'}</button></div>`;
     if (s.muster) return head('⚔️ Battle stations') + story() + musterHtml(s);
-    if (!b) return story();
+    if (!b) return (shotUp(s) ? shotHtml(s) : '') + story();
     const home = s.ships[s.home], n = home.num, foes = X.foesOf(s).map(id => s.ships[id]);
     const chips = b.order.map((o, i) => { const sl = b.sailors[o.k], c = o.t === 'pc' && sl ? ctxOf(o.k) : null; return `<span class="sd-c ${o.t} ${i === b.turn ? 'cur' : ''} ${c && c.me.hp <= 0 ? 'down' : ''}">${ICON[o.t]} ${esc(o.n)}${c && (api.gm || sl.uid === S.user.id || !sl.uid) ? ` <small>${c.me.hp}/${c.me.max}</small>` : ''}</span>`; }).join('');
     const look = `<div class="sd-ships"><span><b>⛵ ${esc(home.name)}</b> ${bar(n.hull, n.max)} ${n.hull}/${n.max}${home.brace ? ' 🛡' : ''}${home.aimed ? ' 📐' : ''}${home.grap ? ' 🪝' : ''}</span>${foes.map(f => { const h = api.gm && sec.ships[Object.keys(s.ships).find(k => s.ships[k] === f)]; return `<span class="foe"><b>🏴‍☠️ ${esc(f.name)}</b> ${COND[f.cond]}${h ? ` (${h.hull}/${h.max})` : ''} · <b class="sd-gap">${f.gap} ft</b> ${X.rangeWord(f.gap ?? 999)}</span>`; }).join('')}</div>`;
-    return head(`Round ${b.round}`, `<div class="sd-order">${chips}</div>`) + look + story() + `<div class="sd-turn">${turnHtml(s, b, cur)}</div>`;
+    const going = s.shot && s.shot.step !== 'done', helmB = api.gm && !going ? `<button class="small ${steering ? 'on' : ''}" data-helm aria-expanded="${steering}">🧭 Sail ${esc(home.name)}</button>` : '';
+    return head(`Round ${b.round}`, `<div class="sd-order">${chips}</div>${helmB}`) + look + (going ? shotHtml(s) + story() : `${api.gm ? `<div class="sd-dm">${gunsHtml(s)}${steering ? steerHtml(s) : ''}</div>` : ''}${shotUp(s) ? shotHtml(s) : ''}${story()}<div class="sd-turn">${turnHtml(s, b, cur)}</div>`);
   }
   function musterHtml(s) {
     if (api.gm) return `<div class="sd-turn"><div class="sd-muster">${Object.entries(s.crew || {}).map(([k, x]) => { const r = row.orders[k]?.rolls?.[0], init = X.person(x.uid ? sheets.get(x.uid) : null).init; return `<label><span>${esc(x.n)}</span><input type="number" data-init="${k}" value="${r ? r.total : ''}" placeholder="${x.uid ? 'waiting…' : 'd20 ' + sg(init)}"></label>`; }).join('')}</div>
@@ -479,7 +584,7 @@ export function seaPlay(api) {
     if (cur.t === 'ship') {
       const own = cur.k === s.home, x = s.ships[cur.k];
       if (!own && !api.gm) return `<h3>${esc(x.name)} is on the move…</h3>`;
-      if (row.orders.ship || busy) return `<h3>${esc(x.name)} answers the helm…</h3>`;
+      if (row.orders.ship?.do === 'sail' || busy) return `<h3>${esc(x.name)} answers the helm…</h3>`;
       if (b.acted) return endBox + `<div class="row"><b>${esc(x.name)} has moved.</b><span class="spacer"></span>${api.gm ? nextB : '<span class="note">The DM calls the next turn.</span>'}</div>`;
       const pl = X.shipPlays(s, sec, cur.k); if (!pl.length && !api.gm) return '<h3>Open water ahead…</h3>';
       return endBox + `<h3>${own ? `Where does ${esc(x.name)} go? <small>${api.gm ? 'The players choose together, or you do' : 'Decide together: anyone can press'}</small>` : `${esc(x.name)}'s turn`}</h3><div class="sd-cards">${pl.map((p, i) => `<button data-play="${i}" class="${i ? '' : 'first'}"><span>${p.icon}</span><b>${esc(p.t)}</b><small>${esc(p.s)}</small></button>`).join('')}</div>${api.gm ? `<div class="row end">${nextB}</div>` : ''}`;
@@ -535,7 +640,9 @@ export function seaPlay(api) {
   function wire(s, b, cur) {
     const each = (sl, fn) => $$(sl, box).forEach(x => act(x, () => fn(x))), key = cur?.t === 'pc' ? cur.k : null;
     const f = $('[data-fold]', box); if (f) f.onclick = () => { folded = !folded; drawn = ''; draw(); };
-    const go = fn => run(fn);
+    const go = fn => run(fn); if (api.gm) wireHelm(box); each('[data-helm]', () => { steering = !steering; draw(); });
+    each('[data-shotroll]', async () => { const n = st().shot.n, r = X.shotRoll(st(), st().shot, X.person(mine, null)); await order('ship', { p_order: { do: 'shot', shot: n } }); const y = await dice(r.expr, r.label, { mode: r.mode }); if (st()?.shot?.n === n && st().shot.step === 'ask') await order('ship', { p_roll: y.id }); });
+    each('[data-rollfor]', () => go(crewShot)); each('[data-shotoff]', callOff); each('[data-shotgo]', () => go(() => st().shot?.step === 'hit' ? damage() : crewShot()));
     each('[data-calloff]', () => change(x => { delete x.muster; delete x.crew; return { done: 'all' }; }).then(api.panel));
     each('[data-begin]', () => begin(Object.fromEntries($$('[data-init]', box).filter(i => i.value !== '').map(i => [i.dataset.init, Math.round(+i.value)]))));
     each('[data-minit]', async x => { const t = myTok(), i = +x.dataset.minit; await order(t.id, { p_order: { do: 'init' } }); const r = await dice('1d20' + (i ? sg(i) : ''), 'Initiative at sea'); await order(t.id, { p_roll: r.id }); });
@@ -548,6 +655,7 @@ export function seaPlay(api) {
     each('[data-foeid]', x => { pick.foe = x.dataset.foeid; draw(); }); each('[data-w]', x => choose(key, { do: 'attack', foe: pick.foe, w: +x.dataset.w })); each('[data-ally]', x => choose(key, { do: 'help', ally: x.dataset.ally }));
     each('[data-roll]', () => { const n = X.rollFor(ctxOf(key), row.orders[key]); if (n) return rollIt(key, n); });
     const form = (sl, fn) => { const x = $(sl, box); if (x) x.onsubmit = async e => { e.preventDefault(); try { document.activeElement?.blur(); await fn(x); } catch (y) { fail(y); } }; };
+    form('[data-shottyped]', x => { const nat = Math.round(+$('input', x).value), sh = st().shot; return go(() => loose(sh.n, { nat, total: nat + +x.dataset.bonus }, sailorAt(sh.who)?.n || 'The gunner')); });
     form('[data-typed]', x => order(key, { p_typed: Math.round(+$('input', x).value) }));
     form('[data-own]', x => choose(key, { do: 'own', text: $('textarea', x).value.trim().slice(0, 240) }));
     form('[data-call]', x => { const o = row.orders[key]; return change((a, c) => { a.battle.calls = { ...a.battle.calls, [o.id]: { stat: x.stat.value, adv: +x.adv.value } }; c.calls = { ...c.calls, [o.id]: +x.dc.value || 13 }; }); });
@@ -557,6 +665,8 @@ export function seaPlay(api) {
 
   // ---------------------------------------------------------------- sounds (the DM's soundboard)
   const SOUND = { shot: 'cannon', melee: 'clash', sail: 'surge', sink: 'splash', flood: 'splash' };
+  // With the 3D sea in view, the guns are heard when they are seen.
+  const heard = (f, when) => { if (!api.gm || !soundOn) return; const id = when === 'land' ? f.hit ? 'ship-hit' : 'splash' : f.k === 'cannon' ? 'cannon' : null; if (id) import('./sound.js').then(m => m.press('fx', { id })).catch(x => console.warn(x)); };
   async function noises(fx) {
     if (!api.gm || !soundOn) return;
     try { const { press } = await import('./sound.js'); let at = 0; for (const f of fx) { const id = f.f === 'shot' && f.k !== 'cannon' ? null : SOUND[f.f]; if (id) { setTimeout(() => press('fx', { id }), at); } if (f.f === 'shot') setTimeout(() => press('fx', { id: f.hit ? 'ship-hit' : 'splash' }), at + 1500); at += 900; } } catch (x) { console.warn(x); }

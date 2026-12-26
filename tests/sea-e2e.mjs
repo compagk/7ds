@@ -89,6 +89,9 @@ await step('right-clicking the water sends a ship there', async () => {
   await G.click('[data-lay="225"]'); await G.waitForTimeout(500); await G.$eval('#seagap', e => { e.value = 110; e.dispatchEvent(new Event('change')); }); await G.waitForTimeout(700);
 });
 await step('another sky reaches the player', async () => { await G.click('[data-sky=dusk]'); await until('dusk', async () => (await sea()).state.sky === 'dusk'); await shot(G, 'sea-01-dm'); await shot(M, 'sea-02-player'); await G.click('[data-sky=day]'); });
+await step('before any battle the DM can already fire, and everyone sees it', async () => {
+  await G.click('.sd-guns [data-fire]'); await M.waitForSelector('.sd-shot .sd-res', { timeout: 30000 }); await until('the end of it', async () => (await sea()).state.shot?.step === 'done', 40000); assert.equal((await sea()).state.ships[foeId((await sea()).state)].mounts[0].used, false); await G.waitForTimeout(1500); await shot(G, 'sea-13-sea-list');
+});
 await step('battle stations: the player rolls initiative on their own screen', async () => {
   await G.click('#seafight'); await M.click('[data-minit]'); await M.waitForSelector('text=Waiting for the others'); await until('the roll at the DM', () => G.$eval('[data-init]', e => +e.value > 0)); await shot(G, 'sea-03-muster');
   await G.click('[data-begin]'); await M.waitForSelector('.sd-order'); const s = (await sea()).state; assert.equal(s.battle.order.length, 4); assert.equal(s.battle.foes.length, 4); assert.equal((await secret()).foes.length, 4); assert.equal(JSON.stringify(s).includes('"thr"') && !!s.ships[foeId(s)].num, false);
@@ -103,6 +106,31 @@ await step('a shot that hits asks for damage, and the pirate hull drops', async 
   await turnTo(maraKey, s => { s.ships[s.home].aimed = true; }); await M.click('.sd-cards button:has-text("Fire the")'); await G.waitForSelector('[data-typed] input'); await G.fill('[data-typed] input', '20'); await G.click('[data-typed] button'); // the DM types what the real die showed
   await M.waitForSelector('[data-roll]:has-text("damage")'); const was = (await secret()).ships[foeId((await sea()).state)].hull; await M.click('[data-roll]'); const dmg = await until('damage', async () => was - (await secret()).ships[foeId((await sea()).state)].hull); assert.ok(dmg >= 5, 'hull lost ' + dmg);
   await M.waitForTimeout(1500); await shot(M, 'sea-06-fire');
+});
+const fired = n => until('the shot to be told', async () => { const x = (await sea()).state.shot; return x?.n > n && x.step === 'done' && x; }, 60000), shotNo = async () => (await sea()).state.shot?.n || 0;
+await step('the DM fires on the players\' ship: everyone sees the roll, the hit and the hull go down', async () => {
+  await turnTo(maraKey, s => { s.ships[foeId(s)].q = 40; s.ships[foeId(s)].mounts = [{ id: 'm1', k: 'cannon', used: false }, { id: 'm2', k: 'harpoon', used: false }]; }); const s = (await sea()).state, was = s.ships[s.home].num.hull, n = await shotNo(); await until('the button', () => G.locator('[data-fire]:has-text("Light cannon")').count());
+  await G.click('.seadir [data-fire]'); await M.waitForSelector('.sd-shot .sd-res', { timeout: 30000 }); await shot(M, 'sea-09-under-fire'); const x = await fired(n); assert.equal(x.k, 'cannon'); assert.equal((await sea()).state.log.flatMap(l => l.fx || []).findLast(f => f.f === 'shot').arc, 'sides');
+  const h = (await sea()).state.ships[s.home].num.hull; if (x.nat !== 1) { assert.ok(x.hit && x.dmg >= 4); assert.equal(h, was - x.got); await M.waitForSelector('.sd-shot.done .sd-hull'); assert.match(await M.textContent('.sd-shot'), new RegExp(`${h}/`)); } else assert.equal(h, was);
+  assert.equal(await M.locator('[data-fire],[data-askfire],[data-helm],[data-steer]').count(), 0, 'only the DM has these buttons'); await shot(G, 'sea-10-hit');
+});
+await step('the DM asks the players to fire: Mara rolls, the rest happens by itself', async () => {
+  const s = (await sea()).state, id = foeId(s), was = (await secret()).ships[id].hull, n = await shotNo(); await G.click('.seadir [data-askfire]'); await M.waitForSelector('[data-shotroll]'); await shot(M, 'sea-11-asked'); await M.click('[data-shotroll]'); const x = await fired(n);
+  assert.equal(x.by, 'Mara'); assert.equal(x.ac, undefined, 'the pirates\' armor stays with the DM'); assert.equal((await secret()).ships[id].hull, x.hit ? was - x.got : was); assert.equal(Object.keys((await sea()).orders).length, 0);
+  await G.click('.seadir [data-askfire]'); await G.fill('[data-shottyped] input', '20'); await G.click('[data-shottyped] button'); const y = await fired(x.n); assert.ok(y.hit); assert.match(y.dice, /^(6|8|4)d10$/);
+  await G.click('.seadir [data-askfire]'); await M.waitForSelector('[data-shotroll]'); await G.click('[data-shotoff]'); await until('it to be called off', async () => !(await sea()).state.shot); await M.waitForSelector('.sd-shot', { state: 'detached' });
+});
+await step('weapons are chosen one by one, with where each fires from', async () => {
+  if (await G.locator('.seapad').count() === 0) await G.click('[data-tab=sea]'); const id = foeId((await sea()).state), d = `[data-num="${id}"]`, list = async () => (await sea()).state.ships[id].mounts.map(m => m.k + ':' + X.arcOf(m)).join(); await G.click(`${d} summary`);
+  assert.equal(await list(), 'cannon:sides,harpoon:deck'); await G.selectOption(`${d} [data-ma="0"]`, 'bow'); await until('a bow gun', async () => (await list()).startsWith('cannon:bow')); await G.click(`${d} [data-madd]`); await until('a third weapon', async () => await list() === 'cannon:bow,harpoon:deck,cannon:sides'); await G.click(`${d} [data-mx="2"]`); await until('two again', async () => await list() === 'cannon:bow,harpoon:deck');
+  const r = await sea(), s = r.state, c = await secret(); c.ships[id].hull = 60; Object.assign(s.ships[id], { cond: 'sound', flood: null }); ok(await gm.sb.rpc('sea_save', { p_board: r.board_id, p_rev: r.rev, p_state: s, p_secret: c, p_done: 'all' }));
+});
+await step('the DM sails the players\' ship: helm, sails and crew orders, everyone stays aboard', async () => {
+  const s = (await sea()).state, at = async () => (await props()).find(p => p.id === s.home), a = await at(); await G.click('[data-helm]'); const tell = k => G.click(`.seadir [data-steer="${k}"]`);
+  await tell('star'); await until('the turn', async () => (await at()).turn === (a.turn + 45) % 360); await G.waitForTimeout(400); await tell('port'); await until('the turn back', async () => (await at()).turn === a.turn);
+  await G.waitForTimeout(400); const gap = async () => (await sea()).state.ships[foeId(s)].gap, g = await gap(); await tell('off'); await until('more water', async () => Math.abs(await gap() - g - 30) <= 2); await G.waitForTimeout(400); await tell('side'); await until('alongside', async () => await gap() <= 12); await G.waitForTimeout(400); await tell('tail'); await until('astern', async () => await gap() > 12);
+  await G.click('.seadir .sd-steer [data-speed="3"]'); await until('full sail', async () => (await sea()).state.speed === 3); await G.waitForTimeout(300); await G.click('.seadir [data-order=brace]'); await until('braced', async () => (await sea()).state.ships[s.home].brace); await shot(G, 'sea-12-helm');
+  const { out } = await onDecks(); assert.equal(out.Mara, s.home); assert.equal(out.Captain, foeId(s)); await G.click('[data-helm]');
 });
 await step('a player may swing across and fight there; ending the turn moves on', async () => {
   const fid = foeId((await sea()).state); await turnTo(maraKey, s => { s.ships[fid].gap = 10; }); await M.click('.sd-cards button:has-text("Board them!")');
@@ -127,7 +155,7 @@ await step('the pirates attack by the plan and a wound reaches the sheet', async
 });
 await step('at zero a player rolls death saves', async () => { ok(await gm.sb.rpc('gm_update_character', { p_campaign: cid, p_user: mara.id, p_patch: { hp: 0 }, p_reason: '' })); await turnTo(maraKey); await M.click('.sd-cards button:has-text("Death save")'); await G.fill('[data-typed] input', '12'); await G.click('[data-typed] button'); await until('a save on the sheet', async () => ok(await gm.sb.from('characters').select('data').eq('owner', mara.id).single()).data.death.s === 1); });
 await step('a sinking pirate ship goes down and the DM calls the victory', async () => {
-  const r = await sea(), s = r.state, c = await secret(), f = foeId(s); c.ships[f].hull = 0; s.ships[f].cond = 'disabled'; s.ships[f].flood = 2; s.battle.turn = s.battle.order.findIndex(o => o.k === f); s.battle.acted = true; ok(await gm.sb.rpc('sea_save', { p_board: r.board_id, p_rev: r.rev, p_state: s, p_secret: c, p_done: 'all' }));
+  const r = await sea(), s = r.state, c = await secret(), f = foeId(s); c.ships[f].hull = 0; s.ships[f].cond = 'disabled'; s.ships[f].stable = false; s.ships[f].flood = 2; s.battle.turn = s.battle.order.findIndex(o => o.k === f); s.battle.acted = true; ok(await gm.sb.rpc('sea_save', { p_board: r.board_id, p_rev: r.rev, p_state: s, p_secret: c, p_done: 'all' }));
   await G.waitForTimeout(600); await G.click('[data-next]'); await G.waitForSelector('text=The pirate ship is gone'); await G.waitForTimeout(2500); await shot(M, 'sea-08-sinks'); await G.click('[data-end="0"]'); await until('the end', async () => (await sea()).state.battle === null);
 });
 await step('the flat map shows the ships, and leaving the sea restores the usual view', async () => {
