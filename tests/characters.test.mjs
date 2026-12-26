@@ -79,3 +79,8 @@ test('the campaign pages read other games from the summary, and 7 Deadly Seas as
   assert.equal(sheet.hpMax(seas), 28); assert.equal(sheet.ac(seas), 13); assert.equal(sheet.saveBonus(seas, 'STR'), 5); assert.deepEqual(sheet.attacksOf(seas)[0], { name: 'Cutlass', hit: 5, roll: '1d20+5', dmg: '1d6+3', type: 'slashing' });
   assert.equal(sheetUrl(undefined, 'k1', { embed: true, campaign: 'c', tab: 'play' }), '../builder/?embed=1&campaign=c&char=k1#play'); assert.equal(sheetUrl('pf2e', 'k1'), '../characters/?char=k1');
 });
+
+test('rules files that name a game by its earlier name still find it', async () => {
+  const { namedBase } = await import('../characters/js/rulesdoc.js'), { GAMES } = await import('../characters/js/games.js');
+  for (const g of GAMES) for (const n of [g.name, g.short, ...(g.was || [])]) assert.equal(namedBase([{ t: 'Starts from: ' + n }], GAMES), g.id, n);
+});
