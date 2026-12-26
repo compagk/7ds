@@ -214,6 +214,11 @@ const figureFor = user => { const p = S.party.find(x => x.user_id === user); ret
 // The figure that stands on a token: only a player character's, and only when the DM gave it no model.
 const figureOf = t => t.kind === 'pc' && t.member_user && !t.model_id && t.own_figure !== false ? figureFor(t.member_user) : null;
 
+// Some tokens only name a place: the label floats above the spot and no token stands there. The DM
+// chooses that per token (label_only); untouched, it goes for markers without a 3D model.
+const usualLabel = (kind, model) => kind === 'marker' && !model;
+const labelOnly = t => t.label_only ?? usualLabel(t.kind, t.model_id);
+
 // Asks for lists (or 'all'), or for one board, shortly: changes that come together are fetched once.
 function later(part, boardId, wait = 150) {
   const my = st; if (!my) return;
@@ -509,7 +514,8 @@ function drawTokens() {
   const el = $('#vtokens', st.m); if (!el || !st.board) return;
   const { w, h } = mapSize(), s = cell();
   el.innerHTML = (st.sea?.flat(w, h) || '') + st.tokens.filter(t => dmView() || !t.hidden).map(t => { const d = Math.max(18, t.size * s); const mine = t.member_user === S.user.id;
-    const glow = litColor(t);
+    const glow = litColor(t), name = labelOnly(t);
+    if (name) return `<button class="vtok vname ${t.hidden ? 'hid' : ''} ${mine ? 'mine' : ''} ${glow ? 'lit' : ''}" data-tok="${t.id}" style="${glow ? `--c:${glow};` : ''}left:${t.x * w - d / 2}px;top:${t.y * h - d / 2}px;width:${d}px;height:${d}px" title="${esc(t.label)}${t.hidden ? ' (hidden from players)' : ''}" aria-label="${esc(t.label)}"><span style="font-size:${Math.max(11, Math.min(18, d * 0.2))}px">${esc(t.label)}</span></button>`;
     return `<button class="vtok ${t.hidden ? 'hid' : ''} ${mine ? 'mine' : ''} ${glow ? 'lit' : ''}" data-tok="${t.id}" style="${glow ? `--c:${glow};` : ''}left:${t.x * w - d / 2}px;top:${t.y * h - d / 2}px;width:${d}px;height:${d}px;background:${esc(t.color)};font-size:${Math.max(9, Math.min(16, d / 3))}px" title="${esc(t.label)}${t.hidden ? ' (hidden from players)' : ''}" aria-label="${esc(t.label)}">${t.turn || ((t.model_id || figureOf(t)) && 'turn' in t) ? `<i class="vface" style="transform:rotate(${t.turn}deg)"></i>` : ''}${esc(initials(t.label))}<span>${esc(t.label)}</span></button>`; }).join('');
   st.t3?.update('pieces');
   if (!st.fight) return;
@@ -629,8 +635,9 @@ function wireBoard() {
     if (st.tool === 'move' && t) {
       e.preventDefault(); board.setPointerCapture(e.pointerId);
       st.drag = { id: t.id, sent: 0, moved: false, x0: t.x, y0: t.y, cx: e.clientX, cy: e.clientY };
+      const gx = labelOnly(t) ? t.x - p.x : 0, gy = labelOnly(t) ? t.y - p.y : 0; // (a label is held above its spot)
       board.onpointermove = ev => { if (!st.drag.moved && ev.pointerType === 'touch' && Math.hypot(ev.clientX - st.drag.cx, ev.clientY - st.drag.cy) < 8) return;
-        const q2 = snap({ ...pos(ev), size: t.size }); t.x = q2.x; t.y = q2.y; st.drag.moved = true; moveMarker(t); // (tokens hop from square to square)
+        const at = pos(ev), q2 = snap({ x: at.x + gx, y: at.y + gy, size: t.size }); t.x = q2.x; t.y = q2.y; st.drag.moved = true; moveMarker(t); // (tokens hop from square to square)
         if (Date.now() - st.drag.sent > 120) { st.drag.sent = Date.now(); st.rt?.send({ type: 'broadcast', event: 'drag', payload: { id: t.id, x: t.x, y: t.y } }); } };
       board.onpointerup = async () => { board.onpointermove = st.gm ? brushCursor : null; board.onpointerup = null; const moved = st.drag.moved; st.drag = null;
         if (!moved) { if (st.gm) tapToken(t); return; }
@@ -783,6 +790,7 @@ function ctx3d() {
       return { l: wide && side && side.left - v.left < 120 ? side.right - v.left : 0, b: card ? Math.max(0, v.bottom - card.top) : 0 };
     },
     modelUrl,
+    labelOnly,
     figure: figureOf, figureUrl: id => keptFile(id),
     initials,
     selectedProp: () => st.selProp,
@@ -871,14 +879,15 @@ function mapMenu(cx, cy, target) {
     const t = st.tokens.find(x => x.id === target.id); if (!t) return;
     st.selTok = t.id;
     items.push(pingHere({ x: t.x, y: t.y }));
-    if ('turn' in t && (gm || (!st.preview && t.member_user === S.user.id))) items.push(...turnItems('tokens', t.id));
+    if ('turn' in t && !labelOnly(t) && (gm || (!st.preview && t.member_user === S.user.id))) items.push(...turnItems('tokens', t.id));
     if (gm) {
       items.push({ label: '➕ Bigger', keep: true, run: () => sizeToken(t.id, 1) }, { label: '➖ Smaller', keep: true, run: () => sizeToken(t.id, -1) },
         '-', { label: '✏️ Edit token…', run: () => tokenDialog(t) },
         ...(t.kind === 'pc' && S.party.some(p => p.user_id === t.member_user && p.char_id) ? [{ label: '🧍 Player’s figure…', run: async () => (await import('./party.js')).figureOf(t.member_user) }] : []),
+        { label: labelOnly(t) ? '♟ Show it as a token' : '🏷 Show only its label', run: () => { t.label_only = !labelOnly(t); drawTokens(); return savePiece('tokens', t.id, { label_only: t.label_only }).then(refreshPanel, x => { fail(x); reload(); }); } },
         { label: t.hidden ? '👁 Show to players' : '🙈 Hide from players', run: async () => { await q(sb.from('vtt_tokens').update({ hidden: !t.hidden }).eq('id', t.id)); sync('tokens'); await reload(['tokens']); refreshPanel(); } },
         { label: '⧉ Copy token', run: async () => {
-          const row = { board_id: t.board_id, campaign_id: t.campaign_id, label: t.label, kind: t.kind === 'pc' ? 'npc' : t.kind, color: t.color, size: t.size, ...('turn' in t ? { turn: t.turn } : {}), hidden: t.hidden, model_id: t.model_id ?? null, member_user: null, x: Math.min(1, t.x + 0.03), y: Math.min(1, t.y + 0.03) };
+          const row = { board_id: t.board_id, campaign_id: t.campaign_id, label: t.label, kind: t.kind === 'pc' ? 'npc' : t.kind, color: t.color, size: t.size, ...('turn' in t ? { turn: t.turn } : {}), hidden: t.hidden, label_only: t.label_only ?? null, model_id: t.model_id ?? null, member_user: null, x: Math.min(1, t.x + 0.03), y: Math.min(1, t.y + 0.03) };
           await q(sb.from('vtt_tokens').insert(row, { defaultToNull: false })); await reload(['tokens']); refreshPanel(); } },
         '-', { label: '🗑 Remove token', danger: true, run: async () => { if (!await confirmBox(`Remove the token "${esc(t.label)}"?`, 'Remove', true)) return; await q(sb.from('vtt_tokens').delete().eq('id', t.id)); sync('tokens'); await reload(['tokens']); refreshPanel(); } });
     } else if (!st.preview && t.member_user === S.user.id) items.push({ label: '🧑 Open my sheet', run: () => rtab('sheet') });
@@ -920,7 +929,7 @@ function mapMenu(cx, cy, target) {
   items.push(pingHere(at));
   if (gm) {
     items.push(...(st.sea?.menu(at) || []));
-    items.push({ label: '♟ Add a token here…', run: () => tokenDialog(null, { x: at.x, y: at.y }) });
+    items.push({ label: '♟ Add a token here…', run: () => tokenDialog(null, { x: at.x, y: at.y }) }, { label: '🏷 Add a floating label here…', run: () => tokenDialog(null, { ...LABEL, x: at.x, y: at.y }) });
     if (st.models.length) items.push({ label: '🧊 Place a model here…', keep: true, run: () => modelPicker(cx, cy, at) });
     if (st.board.fog) {
       const r = Math.round(brushR() * 1e4) / 1e4, pt = [Math.round(at.x * 1e4) / 1e4, Math.round(at.y * 1e4) / 1e4];
@@ -1096,7 +1105,7 @@ const turnItems = (part, id) => [{ label: '↻ Turn 45° (R)', keep: true, run: 
 function turnKey(e) {
   if (e.code !== 'KeyR' || e.repeat || e.ctrlKey || e.metaKey || e.altKey || !st?.board || st.preview || $('#dlg[open]')) return;
   if (e.target?.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(e.target?.tagName)) return;
-  const mine = t => t && (st.gm || t.member_user === S.user.id), tok = id => { const t = st.tokens.find(x => x.id === id); return mine(t) ? ['tokens', t] : null; };
+  const mine = t => t && (st.gm || t.member_user === S.user.id), tok = id => { const t = st.tokens.find(x => x.id === id); return mine(t) && !labelOnly(t) ? ['tokens', t] : null; };
   const prop = id => { const p = st.gm && st.props.find(x => x.id === id); return p ? ['props', p] : null; };
   const over = st.view3d ? st.t3?.under() : { kind: 'token', id: $('#vtokens .vtok:hover', st.m)?.dataset.tok };
   const under = over?.kind === 'token' ? tok(over.id) : over?.kind === 'prop' ? prop(over.id) : null, own = st.gm ? null : st.tokens.find(mine);
@@ -1521,16 +1530,16 @@ function tokensPanel(el) {
   if (!el.isConnected) return; // closed meanwhile
   if (!st.board) { el.innerHTML = '<p class="muted">Create or pick a board first.</p>'; return; }
   const players = S.party.filter(p => p.role === 'player' && p.status === 'active');
-  el.innerHTML = `<div class="row"><button class="small primary" id="tparty">👥 Add the party</button><button class="small" id="tnew">➕ Token</button></div>
-    ${folderList('tokens', [...st.tokens].sort((a, b) => Object.keys(TOKEN_FOLDERS).indexOf(a.kind) - Object.keys(TOKEN_FOLDERS).indexOf(b.kind)), t => TOKEN_FOLDERS[t.kind] || 'Other', t => `<li><span class="vdot" style="background:${esc(t.color)}"></span><a href="#" class="main" data-t="${t.id}">${esc(t.label)}</a>${t.hidden ? '<span class="tag gm">hidden</span>' : ''}<button class="small" data-vis="${t.id}" title="${t.hidden ? 'Show to players' : 'Hide from players'}">${t.hidden ? '👁 Show' : '🙈 Hide'}</button></li>`, { empty: 'No tokens on this board.' })}
-    <p class="note">Drag tokens on the map. Click one to edit it. Players can move only their own.</p>`;
+  el.innerHTML = `<div class="row"><button class="small primary" id="tparty">👥 Add the party</button><button class="small" id="tnew">➕ Token</button><button class="small" id="tlabel" title="A name that floats above a spot, with no token">🏷 Label</button></div>
+    ${folderList('tokens', [...st.tokens].sort((a, b) => Object.keys(TOKEN_FOLDERS).indexOf(a.kind) - Object.keys(TOKEN_FOLDERS).indexOf(b.kind)), t => TOKEN_FOLDERS[t.kind] || 'Other', t => `<li>${labelOnly(t) ? '<span title="Shows as a floating label">🏷</span>' : `<span class="vdot" style="background:${esc(t.color)}"></span>`}<a href="#" class="main" data-t="${t.id}">${esc(t.label)}</a>${t.hidden ? '<span class="tag gm">hidden</span>' : ''}<button class="small" data-vis="${t.id}" title="${t.hidden ? 'Show to players' : 'Hide from players'}">${t.hidden ? '👁 Show' : '🙈 Hide'}</button></li>`, { empty: 'No tokens on this board.' })}
+    <p class="note">Drag tokens and labels on the map. Click one to edit it. Right-click a token to show only its label, floating above the spot. Players can move only their own.</p>`;
   act($('#tparty', el), async () => {
     const have = new Set(st.tokens.map(t => t.member_user).filter(Boolean));
     if (players.every(p => have.has(p.user_id))) { toast('The whole party already has tokens here.'); return; }
     await addParty(); tokensPanel(el);
   });
   wireFolders(el);
-  act($('#tnew', el), () => tokenDialog(null));
+  act($('#tnew', el), () => tokenDialog(null)); act($('#tlabel', el), () => tokenDialog(null, LABEL));
   $$('[data-t]', el).forEach(a => a.onclick = e => { e.preventDefault(); tokenDialog(st.tokens.find(t => t.id === a.dataset.t)); });
   $$('[data-vis]', el).forEach(b => act(b, async () => { const t = st.tokens.find(x => x.id === b.dataset.vis); await q(sb.from('vtt_tokens').update({ hidden: !t.hidden }).eq('id', t.id)); sync('tokens'); await reload(['tokens']); tokensPanel(el); }));
 }
@@ -1629,24 +1638,30 @@ const guideTable = {
   async showHandout(id) { await q(sb.rpc('vtt_spotlight', { p_campaign: S.camp.id, p_handout: id })); toast('Showing it to the table.'); showHandout(id); await reload(['state']); livePanel('handouts'); },
 };
 
+const LABEL = { kind: 'marker', color: COLORS.marker };
 function tokenDialog(t, preset = {}) {
   const v = t || { label: '', kind: 'monster', color: COLORS.monster, size: 1, hidden: true, ...preset };
-  const d = dialog(`<form id="tf"><h2>${t ? 'Edit token' : 'New token'}</h2>
+  const d = dialog(`<form id="tf"><h2>${t ? (labelOnly(t) ? 'Edit label' : 'Edit token') : labelOnly(v) ? 'New floating label' : 'New token'}</h2>
     <div class="grid2"><label class="fld"><span>Label</span><input name="label" required maxlength="60" value="${esc(v.label)}"></label>
     <label class="fld"><span>Kind</span><select name="kind">${['pc', 'npc', 'monster', 'marker'].map(k => `<option value="${k}" ${v.kind === k ? 'selected' : ''}>${{ pc: 'Player character', npc: 'NPC', monster: 'Monster', marker: 'Marker' }[k]}</option>`).join('')}</select></label>
     <label class="fld"><span>Colour</span><input type="color" name="color" value="${esc(v.color)}"></label>
     <label class="fld"><span>Size in squares</span><input type="number" name="size" min="0.25" max="10" step="0.25" value="${v.size}"></label></div>
-    ${t && 'turn' in t ? `<label class="fld"><span>Turn: <b id="tturnv">${Math.round(v.turn)}°</b></span><input type="range" name="turn" min="0" max="345" step="15" value="${Math.round(v.turn / 15) * 15 % 360}"></label>` : ''}
+    <label class="fld"><span>Shows on the map as</span><select name="as"><option value="">A token with its label</option><option value="label" ${labelOnly(v) ? 'selected' : ''}>A floating label only, no token</option></select></label>
+    ${t && 'turn' in t && !labelOnly(t) ? `<label class="fld"><span>Turn: <b id="tturnv">${Math.round(v.turn)}°</b></span><input type="range" name="turn" min="0" max="345" step="15" value="${Math.round(v.turn / 15) * 15 % 360}"></label>` : ''}
     <label class="fld"><span>Belongs to (can move it)</span><select name="member"><option value="">Only the DM</option>${S.party.filter(p => p.role === 'player' && p.status === 'active').map(p => `<option value="${p.user_id}" ${v.member_user === p.user_id ? 'selected' : ''}>${esc(p.char_name || p.display_name)}</option>`).join('')}</select></label>
     ${st.models.length || figureFor(v.member_user) ? `<label class="fld"><span>3D model (shown in the 🧊 3D view)</span><select name="model">${figureFor(v.member_user) && 'own_figure' in v ? `<option value="own" ${!v.model_id && v.own_figure ? 'selected' : ''}>The player's own figure</option>` : ''}<option value="" ${!v.model_id && v.own_figure === false ? 'selected' : ''}>None: a standing token</option>${st.models.map(x => `<option value="${x.id}" ${v.model_id === x.id ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select></label>` : ''}
     <label class="check"><input type="checkbox" name="hidden" ${v.hidden ? 'checked' : ''}> Hidden from players</label>
     <div class="row end">${t ? '<button type="button" class="danger" id="tdel">Remove</button><span class="spacer"></span>' : ''}<button type="button" id="tcancel">Cancel</button><button class="primary">Save</button></div></form>`);
   act($('#tcancel', d), () => closeDialog());
   const turn = $('[name=turn]', d); if (turn) turn.oninput = () => { $('#tturnv', d).textContent = turn.value + '°'; };
-  $('[name=kind]', d).onchange = e => { if (!t) $('[name=color]', d).value = COLORS[e.target.value]; };
+  // How it shows follows the kind and the model until the DM chooses it.
+  const as = $('[name=as]', d), form = $('#tf', d); let chose = v.label_only != null; as.onchange = () => { chose = true; };
+  const follow = () => { if (!chose) as.value = usualLabel(form.kind.value, form.model?.value) ? 'label' : ''; };
+  form.kind.onchange = e => { if (!t) form.color.value = COLORS[e.target.value]; follow(); };
+  if (form.model) form.model.onchange = follow;
   $('#tf', d).onsubmit = async e => {
     e.preventDefault(); const f = e.target;
-    const row = { label: f.label.value.trim(), kind: f.kind.value, color: f.color.value, size: Math.max(0.25, Math.min(10, +f.size.value || 1)), member_user: f.member.value || null, hidden: f.hidden.checked };
+    const row = { label: f.label.value.trim(), kind: f.kind.value, color: f.color.value, size: Math.max(0.25, Math.min(10, +f.size.value || 1)), member_user: f.member.value || null, hidden: f.hidden.checked, label_only: chose ? !!as.value : null };
     if (f.model) { const own = f.model.value === 'own'; row.model_id = own ? null : f.model.value || null; if ($('option[value=own]', f.model)) row.own_figure = own || !!row.model_id; }
     if (f.turn) row.turn = +f.turn.value;
     try {
