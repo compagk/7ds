@@ -3,12 +3,13 @@
 // file as the person signed in, so a link to it shows nothing to anyone else.
 //   { doc, page }          a book of the reference library, at a page of its PDF
 //   { handout }            a handout of the open campaign
+//   { own }                a rulebook this person keeps on this device (shelf.js)
 //   { file, title }        a file by its stored path ('lib:' paths are book pictures)
 import { S, esc, toast } from './core.js';
 
-export function readHref({ doc, page, handout, file, title, embed }) {
+export function readHref({ doc, page, handout, own, file, title, embed }) {
   const u = new URL('../../reader/', import.meta.url), set = (k, v) => v && u.searchParams.set(k, v);
-  set('doc', doc); set('handout', handout); set('file', file); set('title', title); set('c', S.camp?.id); set('embed', embed && '1');
+  set('doc', doc); set('handout', handout); set('own', own); set('file', file); set('title', title); set('c', S.camp?.id); set('embed', embed && '1');
   if (page) u.hash = 'page=' + page;
   return u.href;
 }

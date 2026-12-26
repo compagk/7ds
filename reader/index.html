@@ -10,6 +10,7 @@
 <style>
 /* The reading window: books, handouts, maps and chat files, in a window of their own beside the game.
      ?doc=<book>#page=<page of its PDF>   ?handout=<id>   ?file=<stored path>&title=…
+     ?own=<id>   a rulebook the person keeps on this device (../campaigns/js/shelf.js), which needs no sign-in
      &c=<campaign> colors it and offers the rest of what that campaign shares;  &embed=1 shows it inside another page
    It opens only what the signed-in person may open: the server decides. Nothing here saves a file. Pages
    are drawn as pictures when you reach them, and only those parts of a book are fetched. */
@@ -42,7 +43,7 @@ html,body{height:auto;min-height:100%}body{overflow-x:auto}
 import { sb, SB_URL, S, $, esc, q, fmt, keptFile } from '../campaigns/js/core.js';
 const qs = new URLSearchParams(location.search), camp = qs.get('c') || '', embed = qs.has('embed');
 // Links from before the handbook moved behind sign-in still open it.
-const want = { doc: qs.get('doc') || (/handbook\.pdf$/.test(qs.get('file') || '') ? 'player-handbook' : ''), handout: qs.get('handout'), file: qs.get('file') };
+const want = { doc: qs.get('doc') || (/handbook\.pdf$/.test(qs.get('file') || '') ? 'player-handbook' : ''), handout: qs.get('handout'), own: qs.get('own'), file: qs.get('file') };
 const say = html => { $('#pages').innerHTML = `<div id="msg">${html}</div>`; };
 const name = t => { $('#title').textContent = t; document.title = t + ' · Plot & Party'; };
 const show = (...ids) => ids.forEach(i => $(i).hidden = false);
@@ -57,6 +58,11 @@ start().catch(e => { if (!(e instanceof Closed)) console.warn(e); name('Not avai
 
 async function start() {
   const { data: { session } } = await sb.auth.getSession();
+  if (want.own) {
+    S.user = session?.user || null; const b = await (await import('../campaigns/js/shelf.js')).bookFile(want.own);
+    if (!b) throw new Closed('<p>This book is not on this device. Books you add stay in the browser you added them in. Open it there, or add the PDF here too.</p>');
+    name(b.title); return pdfFrom(b.size, async (from, to) => new Uint8Array(await b.file.slice(from, to).arrayBuffer()));
+  }
   if (!session) {
     name('Sign in to read'); say('<p>Sign in to open this. Then come back to this window.</p><p><a class="btn primary" href="../campaigns/" target="_blank" rel="opener">Sign in</a></p>');
     const again = async () => { if ((await sb.auth.getSession()).data.session) location.reload(); };
@@ -108,8 +114,6 @@ function zooms(fn) { $('#zin').onclick = () => fn(1.25); $('#zout').onclick = ()
 
 // A PDF, read piece by piece with the person's own sign-in. There is no link to the file that would work elsewhere.
 async function pdf(bucket, path) {
-  const pdfjs = await import('../vendor/pdfjs/pdf.min.mjs');
-  pdfjs.GlobalWorkerOptions.workerSrc = new URL('../vendor/pdfjs/pdf.worker.min.mjs', import.meta.url).href;
   const at = `${SB_URL}/storage/v1/object/authenticated/${bucket}/${path.split('/').map(encodeURIComponent).join('/')}`;
   const { data: info, error } = await sb.storage.from(bucket).info(path);
   if (error || !info?.size) throw new Closed('<p>This file is not shared with you, or it is not there any more.</p>');
@@ -121,9 +125,14 @@ async function pdf(bucket, path) {
       const all = new Uint8Array(await r.arrayBuffer()); return r.status === 206 ? all : all.slice(a, b);
     } catch (e) { if (go > 1) throw e; await new Promise(f => setTimeout(f, 600 * (go + 1))); }
   };
-  const CHUNK = 262144, n0 = Math.min(CHUNK, info.size), from = new pdfjs.PDFDataRangeTransport(info.size, await piece(0, n0));
+  return pdfFrom(info.size, piece);
+}
+async function pdfFrom(bytes, piece) {
+  const pdfjs = await import('../vendor/pdfjs/pdf.min.mjs');
+  pdfjs.GlobalWorkerOptions.workerSrc = new URL('../vendor/pdfjs/pdf.worker.min.mjs', import.meta.url).href;
+  const CHUNK = 262144, n0 = Math.min(CHUNK, bytes), from = new pdfjs.PDFDataRangeTransport(bytes, await piece(0, n0));
   let bad; const broke = new Promise((_, no) => bad = no); broke.catch(() => {});
-  let got = n0; from.requestDataRange = (a, b) => piece(a, b).then(d => { got += d.length; $('#load').style.width = Math.min(100, got / info.size * 100) + '%'; from.onDataRange(a, d); }, bad);
+  let got = n0; from.requestDataRange = (a, b) => piece(a, b).then(d => { got += d.length; $('#load').style.width = Math.min(100, got / bytes * 100) + '%'; from.onDataRange(a, d); }, bad);
   const doc = await Promise.race([pdfjs.getDocument({ range: from, disableAutoFetch: true, disableStream: true, rangeChunkSize: CHUNK }).promise, broke]);
   broke.catch(e => { $('#title').textContent = 'Connection lost: ' + e.message; });
   $('#load').style.width = '0';
