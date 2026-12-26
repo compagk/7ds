@@ -142,7 +142,7 @@ export function openSea(t) {
   const splinters = pos => { burst(30, pos, 6, 7, { size: 0.32, life: 1.6, c: [0.46, 0.3, 0.17], a: 1, g: 14, drag: 0.1 }); burst(12, pos, 2, 2, { size: 1.6, grow: 1.6, life: 1.9, c: [0.35, 0.3, 0.27], a: 0.55 }); burst(8, pos, 2, 2, { size: 1.5, life: 0.35, c: [1, 0.78, 0.35], a: 0.95 }); };
 
   // ---- ships and who rides them
-  const ships = new Map(); // prop id -> { x, z, r now; h: her course, yaw: how far the bow points off it; to, way, k0, dur of a move; shock, heel, sink }
+  const ships = new Map(); // prop id -> { x, z, r now; h: her course, yaw: how far the bow points off it, sw: how far she has swung to fire; to, way, k0, dur of a move; shock, heel, sink }
   const E = o => { o.rotation.order = 'YXZ'; };
   const isShip = p => !!ctx.sea()?.ships?.[p.id];
   const eu = new T.Vector3(), v3 = new T.Vector3(), v4 = new T.Vector3(), ray = new T.Raycaster();
@@ -155,7 +155,7 @@ export function openSea(t) {
       const x = o.position.x, z = o.position.z, r = -p.turn * Math.PI / 180, s = st.ships[p.id]; let m = ships.get(p.id);
       const L = (s.L || 6) * cell, B = (s.B || 2) * cell, held = t.dragging() === p.id;
       if (!m) {
-        ships.set(p.id, m = { x, z, r, h: r, yaw: 0, vx: 0, vz: 0, to: { x, z, r }, way: null, t: 0, dur: 1, shock: 0, shockV: 0, heel: 0, sink: 0, run: 0, track: [] });
+        ships.set(p.id, m = { x, z, r, h: r, yaw: 0, swing: 0, sw: 0, vx: 0, vz: 0, to: { x, z, r }, way: null, t: 0, dur: 1, shock: 0, shockV: 0, heel: 0, sink: 0, run: 0, track: [] });
         // A ship that comes into sight sails in from farther out.
         const h = propObjs.get(st.home); if (!first && h && h !== o) { v3.set(x - h.position.x, 0, z - h.position.z).normalize(); m.x = x + v3.x * cell * 45 - Math.sin(r) * cell * 25; m.z = z + v3.z * cell * 45 - Math.cos(r) * cell * 25; steer(p.id, m, L, B, 7); }
       } else if (Math.hypot(m.to.x - x, m.to.z - z) > 1e-4 || Math.abs(turnTo(m.to.r, r)) > 1e-4) {
@@ -191,7 +191,8 @@ export function openSea(t) {
     if (dt) { m.vx = (m.x - was.x) / dt; m.vz = (m.z - was.z) / dt; }
     const [fx, fz] = ahead(m.h), side = vx * fz - vz * fx, on = Math.max(flow, cell * 3.5) , want = calm || m.sunk ? 0 : clamp(Math.atan2(side, Math.max(on * 0.7, on + vx * fx + vz * fz)), -0.85, 0.85) * free;
     m.yaw += (want - m.yaw) * (1 - Math.exp(-dt * 3.2)); if (!m.way && !want && Math.abs(m.yaw) < 0.002) m.yaw = 0;
-    m.r = m.h + m.yaw; return dt ? turnTo(was.r, m.r) / dt : 0;
+    m.sw += ((m.way ? 0 : m.swing) - m.sw) * (1 - Math.exp(-dt * 2.2)); if (!m.swing && Math.abs(m.sw) < 0.002) m.sw = 0;
+    m.r = m.h + m.yaw + m.sw; return dt ? turnTo(was.r, m.r) / dt : 0;
   }
   // The wake lies where she has been: her track through the water, seen from her stern.
   const LINK = 1.2;
@@ -293,7 +294,7 @@ export function openSea(t) {
       if (r.jump) { const k = clamp((now - r.jump.at) / 1.1, 0, 1); if (k < 1) { v4.copy(r.jump.from); v3.lerpVectors(v4, v3, smooth(k)); v3.y += Math.sin(k * Math.PI) * cell * 3.4; } else r.jump = null; }
       o.position.copy(v3); (o.userData.shown ??= new T.Vector3()).copy(v3); o.quaternion.copy(m.o.quaternion); if (o.userData.turn) o.rotateY(o.userData.turn); if (o.userData.fall) { o.userData.fall = Math.min(1, o.userData.fall + dt * 2); o.rotateX(-o.userData.fall * 1.45); }
     }
-    hooked(); shots(dt); particles(dt); view(dt);
+    hooked(); for (let i = guns.length - 1; i >= 0; i--) if (!guns[i].step(sailed)) guns.splice(i, 1); shots(dt); particles(dt); view(dt);
     if (rain.visible) { const c = controls.target; for (let i = 0; i < RAIN; i++) { const d = drops[i]; d[1] -= dt * 1.7; if (d[1] < 0) d[1] += 1; const x = c.x + d[0] * 70, y = d[1] * 34, z = c.z + d[2] * 70; rainA.set([x, y, z, x + 0.28, y + 1.15, z + 0.1], i * 6); } rainG.attributes.position.needsUpdate = true;
       if (!calm && (nextFlash -= dt) < 0) { nextFlash = 9 + Math.random() * 14; U.flash.value = 1; } }
     U.flash.value *= Math.exp(-dt * 5);
@@ -327,14 +328,44 @@ export function openSea(t) {
   const wait = s => new Promise(r => setTimeout(r, s * 1000));
   const spotOf = id => { const o = tokObjs.get(id); return o ? o.position.clone().setY(o.position.y + cell * 0.9) : null; };
   const hitShip = (m, k = 1) => { m.shockV += (Math.random() < 0.5 ? -1 : 1) * 0.55 * k; };
-  async function play(f) {
+  // Where a shot leaves ship a: a gun port on the side that faces b, the foredeck, the bow or the stern.
+  function muzzle(a, b, f) {
+    const s = Math.sin(a.r), c = Math.cos(a.r), end = k => new T.Vector3(a.x + s * a.L * k, a.o.position.y + deckOf(a) + 0.7 * cell, a.z + c * a.L * k);
+    if (f.arc === 'deck') return end(0.62).setY(a.o.position.y + deckOf(a) + 1.1 * cell); if (f.arc === 'bow') return end(0.97); if (f.arc === 'stern') return end(-0.97);
+    return rail(a, b, (((f.at || 0) - ((f.of || 1) - 1) / 2) * 0.36 - 0.08) * a.L, 0.1);
+  }
+  // How far ship a must swing so that the weapon bears on b.
+  function bear(a, b, arc) {
+    const rel = turnTo(a.h, Math.atan2(b.x - a.x, b.z - a.z)), side = Math.sign(rel) || 1, off = Math.abs(rel);
+    if (arc === 'sides') return side * (off - clamp(off, 1.05, 2.1)); if (arc === 'bow') return side * (off - Math.min(off, 0.5)); if (arc === 'stern') return side * (off - Math.max(off, Math.PI - 0.5)); return 0;
+  }
+  const barrel = new T.CylinderGeometry(0.17, 0.24, 1.7, 12), iron = new T.MeshStandardMaterial({ color: 0x1d1c1f, roughness: 0.45, metalness: 0.6 });
+  // A gun is run out, fires and jumps back. It belongs to the ship, so it moves with her.
+  function runOut(a, from, dir) {
+    const o = new T.Mesh(barrel, iron); o.scale.setScalar(cell * 0.8); a.o.updateMatrixWorld(true); const at = a.o.worldToLocal(from.clone()), d = v3.copy(dir).applyQuaternion(a.o.quaternion.clone().invert()).normalize().clone();
+    o.quaternion.setFromUnitVectors(new T.Vector3(0, 1, 0), d); a.o.add(o); let t = 0, fired = -1; const place = k => o.position.copy(at).addScaledVector(d, cell * k); place(-0.9);
+    guns.push({ step(dt) { t += dt; if (fired >= 0) { fired += dt; place(fired < 0.12 ? 0.25 - fired * 8 : Math.min(0.1, -0.7 + (fired - 0.12) * 0.9)); if (fired > 2.2) { o.removeFromParent(); return false; } } else { place(Math.min(0.25, -0.9 + t * 2.3)); if (t > 6) { o.removeFromParent(); return false; } } return true; }, fire() { fired = 0; } }); return guns.at(-1);
+  }
+  const guns = [];
+  // Numbers that float up from a ship: the damage, or a miss.
+  function floater(m, text, colour) {
+    const c = document.createElement('canvas'); c.width = 512; c.height = 160; const g = c.getContext('2d'); g.font = '800 120px "Alegreya Sans", sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.lineWidth = 18; g.lineJoin = 'round'; g.strokeStyle = '#1b0f08'; g.strokeText(text, 256, 84); g.fillStyle = colour; g.fillText(text, 256, 84);
+    const map = new T.CanvasTexture(c); map.colorSpace = T.SRGBColorSpace; const o = new T.Sprite(new T.SpriteMaterial({ map, transparent: true, depthTest: false, fog: false })); o.renderOrder = 9; G.add(o); let t = 0;
+    const step = dt => { t += dt; const d = camera.position.distanceTo(o.position.set(m.x, m.L * (0.75 + Math.min(1, t * 0.5) * 0.45), m.z)), k = d * 0.15 * (t < 0.2 ? 0.6 + t * 2 : 1); o.scale.set(k * 3.2, k, 1); o.material.opacity = clamp((3 - t) * 1.5, 0, 1); if (t < 3) return true; G.remove(o); map.dispose(); o.material.dispose(); return false; };
+    step(0); guns.push({ step });
+  }
+  async function play(f, hear) {
     const a = ships.get(f.a), b = ships.get(f.b), s = ships.get(f.s);
     if (f.f === 'shot' && a && b) {
-      focus(a, b); await wait(film ? 0.7 : 0.1); const from = rail(a, b, a.L * 0.2, 0.7), to = rail(b, a, rnd(b.L * 0.45), -0.35);
-      if (!f.hit) { const over = Math.random() < 0.5; v3.set(to.x - from.x, 0, to.z - from.z).normalize(); const c = over ? b.B * 2 + cell * 4 : -cell * 3.5; to.x += v3.x * c; to.z += v3.z * c; to.y = 0; }
-      smoke(from, f.k === 'cannon' ? 20 : 5); if (f.k === 'cannon') burst(8, from, 1.5, 1, { size: 1.6, life: 0.25, c: [1, 0.8, 0.4], a: 1 }); hitShip(a, f.k === 'cannon' ? 0.35 : 0.12);
-      return new Promise(r => throwIt(from, to, f.k, () => { if (f.hit) { splinters(to); if (f.hit === 1) { hitShip(b, 1); shake = 0.5; } else splash(to.clone().setY(0), 14); } else splash(to); wait(0.8).then(r); }));
+      const arc = f.arc || 'sides', cannon = f.k === 'cannon', stay = ctx.sea()?.ships?.[f.a]?.grap; focus(a, b);
+      for (let i = 0; i < 60 && a.way && a.t < a.dur; i++) await wait(0.1); // (she arrives first)
+      a.swing = stay || calm ? 0 : bear(a, b, arc); for (let i = 0; i < 30 && Math.abs(a.sw - a.swing) > 0.06 && !dead; i++) await wait(0.1);
+      let from = muzzle(a, b, f); const to = rail(b, a, rnd(b.L * 0.45), -0.35), out = to.clone().sub(from).setY(0).normalize(), gun = cannon ? runOut(a, from, out) : null; await wait(cannon ? 0.8 : film ? 0.5 : 0.1); if (dead) return;
+      from = muzzle(a, b, f); if (cannon) from.addScaledVector(out, cell * 0.9); if (!f.hit) { const over = Math.random() < 0.5, c = over ? b.B * 2 + cell * 4 : -cell * 3.5; to.x += out.x * c; to.z += out.z * c; to.y = 0; }
+      gun?.fire(); hear?.(f, 'fire'); smoke(from, cannon ? 26 : 5); if (cannon) { burst(12, from, 1.5, 1, { size: 1.8, life: 0.28, c: [1, 0.8, 0.4], a: 1 }); shake = 0.3; } hitShip(a, cannon ? 0.4 : 0.1);
+      return new Promise(r => throwIt(from, to, f.k, () => { hear?.(f, 'land'); if (f.hit) { splinters(to); if (f.hit === 1) { hitShip(b, 1); shake = 0.5; } else splash(to.clone().setY(0), 14); } else { splash(to); floater(b, 'Miss', '#cfe6ee'); } a.swing = 0; wait(0.8).then(r); }));
     }
+    if (f.f === 'dmg' && s) { floater(s, '-' + f.n, '#ffb35c'); return wait(0.5); }
     if (f.f === 'arrow') { const p = spotOf(f.a), q = spotOf(f.b); if (p && q) return new Promise(r => { if (!f.hit) { q.x += rnd(cell * 1.6); q.y += cell; } throwIt(p, q, 'arrow', () => { if (f.hit) burst(6, q, 2, 2, { size: 0.35, life: 0.5, c: [0.75, 0.15, 0.1], a: 0.9, g: 8 }); wait(0.35).then(r); }); }); }
     if (f.f === 'melee') { const p = spotOf(f.a), q = spotOf(f.b); if (p && q) { const mid = p.lerp(q, 0.65); burst(12, mid, 5, 3, { size: 0.22, life: 0.4, c: [1, 0.9, 0.55], a: 1, g: 9 }); if (f.hit) burst(8, q, 2, 2, { size: 0.38, life: 0.6, c: [0.72, 0.12, 0.08], a: 0.9, g: 9 }); } return wait(0.55); }
     if (f.f === 'mend' && s) { for (let i = 0; i < 4; i++) { burst(6, rail(s, { x: s.x + rnd(9), z: s.z + rnd(9) }, rnd(s.L * 0.5), -0.3), 1.5, 2.5, { size: 0.3, life: 0.7, c: [1, 0.86, 0.45], a: 1, g: 6 }); await wait(0.16); } return; }
@@ -348,7 +379,7 @@ export function openSea(t) {
     if (f.f === 'cross') return wait(1.1);
   }
   let chain = Promise.resolve();
-  const queue = list => { for (const f of list) chain = chain.then(() => dead ? null : Promise.race([play(f), wait(6)])).catch(e => console.warn(e)); return chain; };
+  const queue = (list, hear) => { for (const f of list) chain = chain.then(() => dead ? null : Promise.race([play(f, hear), wait(f.f === 'shot' ? 14 : 6)])).catch(e => console.warn(e)); return chain; };
 
   // ---- the camera: it glides to the action unless this person is steering it
   let glide = null, touched = -99, shake = 0, film = localStorage.getItem('7ds-sea-film') !== '0' && !calm, dead = false, shaken = new T.Vector3();
@@ -383,7 +414,7 @@ export function openSea(t) {
 
   return {
     step, placed, queue, whole, deck, height, filming: () => film, film(v) { film = v; localStorage.setItem('7ds-sea-film', v ? '1' : '0'); },
-    ready: () => ships.size > 0, shipAt: id => { const m = ships.get(id); return m && { x: m.x, z: m.z, r: m.r, moving: !!m.way || m.yaw !== 0 }; }, // (also used by the browser tests)
+    ready: () => ships.size > 0, shipAt: id => { const m = ships.get(id); return m && { x: m.x, z: m.z, r: m.r, moving: !!m.way || m.yaw !== 0 || m.sw !== 0 }; }, // (also used by the browser tests)
     rides: id => tokObjs.get(id)?.userData.ride?.ship || null, busy: () => flying.length > 0,
     close() { dead = true; scene.remove(G); scene.fog = null; G.traverse(o => { o.geometry?.dispose?.(); o.material?.dispose?.(); }); },
   };

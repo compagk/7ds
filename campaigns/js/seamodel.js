@@ -16,7 +16,7 @@ export const HULLS = { // the usual numbers for each kind of vessel; the DM can 
   longboat: { label: 'Longboat', ac: 12, max: 25, thr: 0, speed: 40, hand: 2, hands: 0, mounts: [] },
   cutter: { label: 'Cutter', ac: 13, max: 70, thr: 5, speed: 120, hand: 3, hands: 6, mounts: ['ballista'] },
   sloop: { label: 'Sloop', ac: 14, max: 120, thr: 5, speed: 100, hand: 2, hands: 6, mounts: ['ballista'] },
-  brig: { label: 'Brig', ac: 15, max: 200, thr: 10, speed: 80, hand: 1, hands: 14, mounts: ['cannon', 'ballista'] },
+  brig: { label: 'Brig', ac: 15, max: 200, thr: 10, speed: 80, hand: 1, hands: 14, mounts: ['cannon', 'cannon', 'harpoon'] },
   frigate: { label: 'Frigate', ac: 16, max: 320, thr: 15, speed: 80, hand: 0, hands: 30, mounts: ['cannon', 'cannon', 'ballista'] },
 };
 export const hullFor = squares => squares < 6 ? 'longboat' : squares < 12.5 ? 'cutter' : squares < 18 ? 'sloop' : squares < 30 ? 'brig' : 'frigate';
@@ -25,6 +25,10 @@ export const MOUNTS = {
   cannon: { label: 'Light cannon', icon: '💣', bonus: 5, near: 150, far: 600, dice: [4, 10], type: 'bludgeoning' },
   harpoon: { label: 'Harpoon', icon: '🪝', bonus: 4, near: 60, far: 120, dice: [2, 10], type: 'piercing' },
 };
+// Where a weapon stands: cannons along the sides, so she turns her side to what she fires at; ballistas
+// and harpoons on the foredeck, on a mount that turns. The DM can say otherwise for any weapon.
+export const ARCS = [['sides', 'From the sides'], ['deck', 'Foredeck, turns any way'], ['bow', 'Over the bow'], ['stern', 'Over the stern']];
+export const arcOf = m => m.arc || (m.k === 'cannon' ? 'sides' : 'deck');
 export const CREW = { // everyday pirates; the DM can change any of them
   deckhand: { label: 'Deckhand', re: /deckhand|bandit/i, ac: 12, hp: 11, hit: 3, dmg: '1d6+1', far: 0, init: 1 },
   sharpshooter: { label: 'Sharpshooter', re: /sharp|marks|archer/i, ac: 13, hp: 16, hit: 4, dmg: '1d8+2', far: 320, near: 80, init: 2 },
@@ -256,11 +260,11 @@ export function play(ctx, o) {
     if (n === 1) {
       spend(); m.used = true; home.num.shots--; home.aimed = false; b.acted = true;
       const hit = roll.nat === 20 || (roll.nat !== 1 && roll.total >= (hullOf(st, sec, at)?.ac ?? 13));
-      if (!hit) { log(st, say('fireMiss', V), 'miss', [{ f: 'shot', k: m.k, a: hid, b: at, hit: 0 }], tag); return out; }
+      if (!hit) { log(st, say('fireMiss', V), 'miss', fxShot(st, hid, at, m, 0), tag); return out; }
       b.hits = { ...b.hits, [o.id]: roll.nat === 20 ? 'crit' : 'hit' };
       log(st, `${roll.nat === 20 ? 'A perfect shot' : 'A hit'}! ${a}, roll the damage.`, 'hit', null, tag); out.done = false; return out;
     }
-    return shot(st, sec, hid, at, m.k, roll.total, V, tag, out);
+    bite(st, sec, hid, at, m, roll.total, (d, dull) => log(st, d ? say(SAY.fireHit[m.k], V) : say(dull ? 'dull' : 'fireMiss', V), d ? 'hit' : 'miss', fxShot(st, hid, at, m, d ? 1 : 0.5, d), d ? { ...tag, d } : tag)); return out;
   }
   if (o.do === 'helm') {
     spend(); b.acted = true; const ok = roll.total >= (o.goal === 'aim' ? (st.wx === 'severe' ? 15 : 13) : dcAgainst(st, at));
@@ -296,15 +300,59 @@ export function hurtFoe(st, sec, id, n) {
   f.hp = Math.max(0, f.hp - n); if (pub) { pub.down = f.hp <= 0; pub.hurt = f.hp < f.max / 2; }
   if (f.hp <= 0 && !f.counted) { f.counted = true; const s = st.ships[f.from]; if (s) s.hands = Math.max(0, s.hands - 1); }
 }
-// A mounted shot that hit: from ship a to ship b.
-function shot(st, sec, a, b, k, dmg, V, tag, out) {
-  const got = dmg, fx = [{ f: 'shot', k, a, b, hit: 1 }];
-  st.seq ||= 0; const before = st.log?.length || 0, d = hurtShip(st, sec, b, dmg);
-  const late = st.log?.slice(before) || []; if (late.length) st.log = st.log.slice(0, before); // the hit is told before what it led to
-  if (d) log(st, say(SAY.fireHit[k], V), 'hit', fx, { ...tag, d }); else log(st, say(got ? 'dull' : 'fireMiss', V), 'miss', [{ ...fx[0], hit: 0.5 }], tag);
-  for (const l of late) log(st, l.t, l.k, l.fx);
-  if (k === 'harpoon' && st.ships[b].gap != null && Math.min(st.ships[a].gap ?? 999, st.ships[b].gap ?? 999) <= 60) st.ships[a].grap = st.ships[b].grap = true;
-  return out;
+// How a shot is shown: which weapon, where it stands, and (last) the damage that floats up.
+function fxShot(st, a, b, m, hit, d) { const l = st.ships[a].mounts.filter(x => arcOf(x) === arcOf(m)); return [{ f: 'shot', k: m.k, a, b, hit, arc: arcOf(m), at: l.indexOf(m), of: l.length }, ...(d ? [{ f: 'dmg', s: b, n: d }] : [])]; }
+// A mounted shot that hit: from ship a to ship b. tell(damage that got through, whether it bounced off)
+// writes the hit before what it led to.
+function bite(st, sec, a, b, m, dmg, tell) {
+  st.seq ||= 0; const before = st.log?.length || 0, seq = st.seq, d = hurtShip(st, sec, b, dmg), late = st.log?.slice(before) || [];
+  if (late.length) { st.log = st.log.slice(0, before); st.seq = seq; }
+  tell(d, !d); for (const l of late) log(st, l.t, l.k, l.fx);
+  if (m.k === 'harpoon' && st.ships[b].gap != null && Math.min(st.ships[a].gap ?? 999, st.ships[b].gap ?? 999) <= 60) st.ships[a].grap = st.ships[b].grap = true;
+  return d;
+}
+
+// ------------------------------------------------------------------ the DM's fire buttons
+// One shot, told step by step in st.shot, which everyone sees:
+//   ask   the players are asked for the roll      aim  the crew takes aim, the dice are about to roll
+//   hit   the d20 is down and it struck: the shot flies, damage is being rolled
+//   done  it is over: a miss, or the damage
+// { n, a, b: from ship, to ship, m: weapon, k: its kind, step, by, who: the sailor asked, nat, total, mode,
+//   dice, dmg, got: what got through; was, now, max: the players' ship's hull }
+export const otherSide = (st, id) => st.ships[id]?.side === 'home' ? nearest(st) : st.home;
+const between = (st, a, b) => (st.ships[a].side === 'home' ? st.ships[b] : st.ships[a]).gap ?? 200;
+// The weapons of ship a, each with why it can't fire (no) and whether it already did this round.
+export function guns(st, sec, a, b = otherSide(st, a)) {
+  const s = st.ships[a], num = hullOf(st, sec, a); if (!s || !b || !st.ships[b]) return [];
+  return s.mounts.map(m => { const k = MOUNTS[m.k], gap = between(st, a, b); return { m: m.id, k: m.k, label: k.label, icon: k.icon, used: !!(st.battle && m.used), long: gap > k.near,
+    no: ['disabled', 'sunk'].includes(s.cond) ? 'The mounts are awash' : num && num.shots <= 0 ? 'No shots left' : gap > k.far ? `Out of range (${k.far} ft)` : '' }; });
+}
+export const nextGun = l => l.find(g => !g.no && !g.used) || l.find(g => !g.no) || null;
+export function aimShot(st, sec, { a, b, m, ask = false, who = null, by = '' }) {
+  const g = guns(st, sec, a, b).find(x => x.m === m); if (!g || g.no || (st.shot && st.shot.step !== 'done')) return false;
+  st.shots = (st.shots || 0) + 1; st.shot = { n: st.shots, a, b, m, k: g.k, step: ask ? 'ask' : 'aim', who, by }; return true;
+}
+// The roll to hit: me = the sailor at the weapon (null: the ship's own crew).
+export function shotRoll(st, shot, me) {
+  const s = st.ships[shot.a], k = MOUNTS[shot.k], long = between(st, shot.a, shot.b) > k.near, bonus = me ? me.ab.DEX + (me.siege ? me.pb : 0) : k.bonus + (s.q || 0);
+  return { expr: '1d20' + (bonus ? sgn(bonus) : ''), bonus, label: `${s.name}: ${k.label.toLowerCase()}`, mode: s.aimed && !long ? 'advantage' : long && !s.aimed ? 'disadvantage' : 'normal' };
+}
+// The d20 is down. roll = { nat, total, mode }, by = whose hand it was. Returns the damage dice, or null for a miss.
+export function looseShot(st, sec, n, roll, by) {
+  const x = st.shot; if (!x || x.n !== n || !['ask', 'aim'].includes(x.step)) return false;
+  const s = st.ships[x.a], t = st.ships[x.b], m = s.mounts.find(y => y.id === x.m), k = MOUNTS[x.k], home = t.side === 'home', V = { a: by || 'the crew', t: t.name, s: s.name };
+  const hit = isHit({ ac: hullOf(st, sec, x.b)?.ac ?? 13 }, roll); Object.assign(x, { nat: roll.nat ?? null, total: roll.total, mode: roll.mode || 'normal', by: by || 'the crew', step: hit ? 'hit' : 'done', hit });
+  if (st.battle) m.used = true; const num = hullOf(st, sec, x.a); if (num) num.shots = Math.max(0, num.shots - 1); s.aimed = false;
+  if (home) { const h = hullOf(st, sec, x.b); Object.assign(x, { ac: h.ac, was: h.hull, now: h.hull, max: h.max }); }
+  if (hit) x.dice = `${k.dice[0] * (roll.nat === 20 ? 2 : 1)}d${k.dice[1]}`;
+  log(st, hit ? say(SAY.fireHit[x.k], V) : say('fireMiss', V), hit ? (home ? 'bad' : 'hit') : home ? 'good' : 'miss', fxShot(st, x.a, x.b, m, hit ? 1 : 0), { r: roll.total });
+  return { dice: x.dice || null };
+}
+export function landShot(st, sec, n, dmg) {
+  const x = st.shot; if (!x || x.n !== n || x.step !== 'hit') return false;
+  const t = st.ships[x.b], home = t.side === 'home', m = st.ships[x.a].mounts.find(y => y.id === x.m) || { k: x.k };
+  const d = bite(st, sec, x.a, x.b, m, dmg, d => log(st, d ? `${t.name} takes ${d} damage!` : `The timbers of ${t.name} hold. No damage gets through.`, d ? (home ? 'bad' : 'hit') : home ? 'good' : 'miss', d ? [{ f: 'dmg', s: x.b, n: d }] : null));
+  Object.assign(x, { step: 'done', dmg, got: d }); if (home) x.now = hullOf(st, sec, x.b).hull; return { got: d };
 }
 
 // ------------------------------------------------------------------ a ship's own turn
@@ -326,32 +374,41 @@ export function shipPlays(st, sec, id) {
   if (s.side === 'foe' && num.hull <= Math.max(20, num.max / 4)) out.sort((a, b) => (b.icon === '💨') - (a.icon === '💨'));
   return out;
 }
-// The dice a ship's play needs before it happens: [] or the crew's roll (their damage follows a hit).
+// The dice a ship's play needs before it happens: the crew's roll, or null. (A shot is told by st.shot, after she moved.)
 export function crewRoll(st, sec, id, o) {
-  const s = st.ships[id], t = s.side === 'home' ? nearest(st) : st.home, m = s.mounts.find(x => !x.used), k = m && MOUNTS[m.k];
-  if (o.act === 'fire' && k) return { kind: 'fire', m: m.id, k: m.k, expr: '1d20' + sgn(k.bonus + s.q), label: `${s.name}: ${k.label.toLowerCase()}`, mode: s.aimed && o.gap <= k.near ? 'advantage' : !s.aimed && o.gap > k.near ? 'disadvantage' : 'normal', dice: k.dice, ac: hullOf(st, sec, t)?.ac ?? 13, t };
+  const s = st.ships[id];
   if (o.act === 'patch') return { kind: 'patch', expr: '1d20' + sgn(2 + s.q), label: `${s.name}: repairs`, mode: 'normal' };
   return null;
 }
-// roll = { total, nat } for crewRoll, dmg = the damage total after a hit.
-export function sail(st, sec, id, o, roll, dmg) {
+// roll = { total, nat } for crewRoll. Returns the weapon to fire next, if that is her play.
+export function sail(st, sec, id, o, roll) {
   const s = st.ships[id], other = s.side === 'home' ? nearest(st) : st.home, foe = s.side === 'home' ? other : id, F = st.ships[foe], num = hullOf(st, sec, id), was = F?.gap ?? 0, out = { moves: [] };
   if (F && o.gap !== was) {
     const v = speedOf(s), g = Math.max(was - v, Math.min(was + v, Math.max(0, o.gap))); out.moves.push(mv(st, foe, g));
     log(st, g < was ? pick([`${s.name} surges in, closing to ${F.gap} feet!`, `Sails crack full. ${s.name} cuts the gap to ${F.gap} feet.`]) : `${s.name} heels over and runs. ${F.gap} feet between you.`, 'move', [{ f: 'sail', s: id }]);
   }
   const c = crewRoll(st, sec, id, o), V = { a: 'the crew', t: st.ships[other]?.name, s: s.name };
-  if (c?.kind === 'fire' && roll) {
-    s.mounts.find(m => m.id === c.m).used = true; num.shots--; s.aimed = false;
-    if (dmg == null) log(st, say('fireMiss', V), s.side === 'foe' ? 'good' : 'miss', [{ f: 'shot', k: c.k, a: id, b: c.t, hit: 0 }], { r: roll.total });
-    else shot(st, sec, id, c.t, c.k, dmg, V, { r: roll.total }, out);
-  } else if (c?.kind === 'patch' && roll) {
+  if (o.act === 'fire') out.fire = nextGun(guns(st, sec, id, other).filter(g => !g.used))?.m || null;
+  else if (c?.kind === 'patch' && roll) {
     num.bundles--; const ok = roll.total >= 13;
     if (s.cond === 'disabled') { if (ok) s.stable = true; log(st, say(ok ? 'stable' : 'stableMiss', V), 'say', [{ f: 'mend', s: id }]); }
     else { const got = Math.min(ok ? 10 : 5, num.max - num.hull); num.hull += got; num.patched = true; s.cond = condOf(num); log(st, `The crew of ${s.name} hammers fresh planks over the damage.`, 'say', [{ f: 'mend', s: id }]); }
   } else if (o.act === 'brace') { s.brace = true; log(st, say('brace', V), 'say', [{ f: 'brace', s: id }]); }
   if (st.battle) st.battle.acted = true;
   return out;
+}
+// The DM gives the players' ship an order for her crew, at once and outside the turns.
+export function command(st, sec, what, foe, roll) {
+  const s = homeOf(st), F = foe && st.ships[foe], V = { a: 'the crew', s: s.name, t: F?.name }, fx = f => [{ f, s: st.home, b: foe }];
+  if (what === 'brace') { s.brace = true; log(st, say('brace', V), 'good', fx('brace')); }
+  if (what === 'aim') { s.aimed = true; log(st, say('aim', { ...V, t: V.t || 'the horizon' }), 'good', fx('lurch')); }
+  if (what === 'hook' && F) { s.grap = F.grap = true; log(st, say('hook', V), 'good', fx('hook')); }
+  if (what === 'cut') { for (const x of Object.values(st.ships)) x.grap = false; log(st, say('shake', V), 'good', fx('lurch')); }
+  if (what === 'patch' && roll) {
+    const h = s.num, ok = roll.total >= 13; h.bundles--;
+    if (s.cond === 'disabled') { if (ok) s.stable = true; log(st, say(ok ? 'stable' : 'stableMiss', V), ok ? 'good' : 'bad', fx('mend'), { r: roll.total }); }
+    else { const got = Math.min(ok ? 10 : 5, h.max - h.hull); h.hull += got; h.patched = true; s.cond = condOf(h); log(st, say(ok ? 'patch' : 'patchMiss', { ...V, n: got }), 'good', fx('mend'), { r: roll.total }); }
+  }
 }
 export const isHit = (c, roll) => roll.nat === 20 || (roll.nat !== 1 && roll.total >= c.ac);
 
