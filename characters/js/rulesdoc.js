@@ -174,15 +174,15 @@ export function readRules(lines, { base = null, baseId = '', name = '' } = {}) {
   return { rules: R, notes };
 }
 
-/* "Starts from: Fifth Edition Dungeons, 2024 rules" anywhere near the top names the game. */
+/* "Starts from: Fifth Edition (5E), 2024 rules" anywhere near the top names the game. */
 export function namedBase(lines, games) {
-  for (const l of lines.slice(0, 40)) { const m = /^(?:starts? from|based on|base|game):\s*(.+)$/i.exec((l.t || '').trim()); if (!m) continue; const v = m[1].toLowerCase(); if (/nothing|scratch|none|own/.test(v)) return ''; const g = games.find(g => [g.id, g.name, g.short, ...(g.was || [])].some(n => n.toLowerCase() === v)); if (g) return g.id; if (/starfinder|find your stars|sci-?fi/.test(v)) return 'sf2e'; if (/pathfinder|find your path|\bpf|second edition|\b2e/.test(v)) return 'pf2e'; if (/2014/.test(v)) return 'dnd5e-2014'; if (/5e|fifth|d&d|dungeons|2024|spelljammer/.test(v)) return 'dnd5e-2024'; return games.find(g => v.includes(g.name.toLowerCase().split(/[ ,]/)[0]))?.id ?? null; }
+  for (const l of lines.slice(0, 40)) { const m = /^(?:starts? from|based on|base|game):\s*(.+)$/i.exec((l.t || '').trim()); if (!m) continue; const v = m[1].toLowerCase(); if (/nothing|scratch|none|own/.test(v)) return ''; const g = games.find(g => [g.id, g.name, g.short, ...(g.was || [])].some(n => n.toLowerCase() === v)); if (g) return g.id; if (/starfinder|sci-?fi/.test(v)) return 'sf2e'; if (/pathfinder|three-action|\bpf|second edition|\b2e/.test(v)) return 'pf2e'; if (/2014/.test(v)) return 'dnd5e-2014'; if (/5e|fifth|d&d|dungeons|2024|spelljammer/.test(v)) return 'dnd5e-2024'; return games.find(g => v.includes(g.name.toLowerCase().split(/[ ,]/)[0]))?.id ?? null; }
   return null;
 }
 
 export const EXAMPLE = `# Sky Harbor
 
-Starts from: Fifth Edition Dungeons, 2024 rules
+Starts from: Fifth Edition (5E), 2024 rules
 Credits: Example rules by Plot & Party. Change anything.
 Remove: Sorcerer, Orc
 

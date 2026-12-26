@@ -7,6 +7,7 @@ people of the publisher's setting are Reserved Material, so they are left out.""
 import glob, json, os, re, sys
 from collections import Counter
 from common import load, slug, text, write
+import neutral
 
 SRC = os.path.join(sys.argv[1], 'packs')
 AB = ['str', 'dex', 'con', 'int', 'wis', 'cha']; ABN = ['Strength', 'Dexterity', 'Constitution', 'Intelligence', 'Wisdom', 'Charisma']
@@ -268,7 +269,7 @@ def build(g):
     FOCUS = {'bard': 1, 'champion': 1, 'druid': 1, 'oracle': 2, 'sorcerer': 1, 'witch': 1, 'wizard': 1, 'witchwarper': 1}
     for c in classes:
         if c['id'] in FOCUS: c['add'] = {'focus': str(FOCUS[c['id']])}
-    write(g, core, feats=feats, spells=spells, gear=gear)
+    write(g, core, feats=feats, spells=spells, gear=gear); neutral.run(g)
     print(len(feats), 'feats', len(spells), 'spells', len(gear), 'gear', [a['name'] for a in ancs], [c['name'] for c in classes])
 
 if __name__ == '__main__':

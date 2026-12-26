@@ -21,5 +21,5 @@ export async function home(m) {
 
 export async function credits(m) {
   const all = await Promise.all(GAMES.map(g => rulesFor(g.id).catch(() => null)));
-  m.innerHTML = `<div class="pagehead"><div><h1>Where the rules come from</h1><p>Only rules their publishers released for others to use are built in.</p></div><a class="btn" href="#/">All characters</a></div>${GAMES.map((g, i) => `<section class="card"><h3>${esc(g.name)}</h3>${md(all[i]?.credits || 'The rules could not be loaded. Try again when you are online.').replace(/(https?:\/\/[^\s<]+[^\s<.,)])/g, '<a href="$1" target="_blank" rel="noopener">$1</a>')}</section>`).join('')}`;
+  m.innerHTML = `<div class="pagehead"><div><h1>Where the rules come from</h1><p>Only rules their publishers released for others to use are built in. Names and trademarks belong to their owners, and none of them made, sponsored or approved this site.</p></div><a class="btn" href="#/">All characters</a></div>${GAMES.map((g, i) => `<section class="card"><h3>${esc(g.name)}</h3>${md((all[i]?.credits || 'The rules could not be loaded. Try again when you are online.') + (g.mark ? '\n\n' + g.mark : '')).replace(/(https?:\/\/[^\s<]+[^\s<.,)])/g, '<a href="$1" target="_blank" rel="noopener">$1</a>')}</section>`).join('')}`;
 }
