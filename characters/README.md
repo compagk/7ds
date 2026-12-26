@@ -43,6 +43,9 @@ the order shown, `gm` for the game master's) with `.md` pages and `.json` lists 
 makes them; its first lines name the sources. A list too long to fetch at once keeps its texts in pieces of `pieces` entries.
 Deleting the folder and the id in `BOOKS` removes a game's rules without touching its builder.
 
+Under every game's rules a person can keep PDFs they own (`campaigns/js/shelf.js`): they stay in the browser's own storage and
+are never uploaded, unless a GM shares one of up to 25 MB with a campaign as a handout.
+
 ## Licenses
 
 Only rules their publishers released for reuse are here. The credits each license asks for are shown at `#/credits`

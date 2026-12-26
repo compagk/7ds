@@ -4,6 +4,7 @@ import { entryRoute, chips, connected, loadNodes, nodeFor } from './ways.js';
 import { pinButton } from './screenwin.js';
 import { googleUrl, inviteDialog } from './invites.js';
 import { readHref, readLink } from './popout.js';
+import { campGame } from '../../characters/js/games.js';
 
 export const KINDS = { quest: ['Quests', 'Quest', '📜'], npc: ['NPCs', 'NPC', '🧑'], faction: ['Factions', 'Faction', '🏴'], location: ['Locations', 'Location', '🏝'], event: ['World events', 'Event', '🌊'], item: ['Important items', 'Item', '💎'], lore: ['Lore', 'Lore', '📚'] };
 const STATUS = { quest: ['active', 'rumor', 'completed', 'failed'], npc: ['', 'ally', 'friendly', 'neutral', 'wary', 'hostile', 'dead'], faction: ['', 'allied', 'friendly', 'neutral', 'unfriendly', 'hostile'], location: ['', 'unvisited', 'visited', 'cleared'], event: ['', 'upcoming', 'underway', 'past'], item: ['', 'held', 'lost', 'sought'], lore: [''] };
@@ -296,14 +297,16 @@ const inBookOrder = async rows => { try { return (await import('./booksort.js'))
 export async function handoutsPage(m, focus) {
   const gm = isGM();
   const rows = await inBookOrder(await q(sb.from('handouts').select('*').eq('campaign_id', S.camp.id).order('created_at', { ascending: false })));
-  m.innerHTML = `<div class="pagehead"><div><h1>${gm ? 'Handouts & maps' : 'Shared handouts'}</h1><p>${gm ? 'Upload letters, maps and pictures. Players only see what you reveal, and the files themselves stay locked until then.' : 'Letters, maps and pictures your Dungeon Master has shared. Each one can be opened in a window of its own, to keep in view while you play.'}</p></div>${gm ? '<div class="row"><button id="hbook">📚 Load from the book</button><button class="primary" id="nh">➕ New handout</button></div>' : ''}</div>
+  m.innerHTML = `<div class="pagehead"><div><h1>${gm ? 'Handouts & maps' : 'Shared handouts'}</h1><p>${gm ? 'Upload letters, maps and pictures. Players only see what you reveal, and the files themselves stay locked until then.' : 'Letters, maps and pictures your Dungeon Master has shared. Each one can be opened in a window of its own, to keep in view while you play.'}</p></div><div class="row"><button id="tobooks">📕 Your rulebooks</button>${gm ? '<button id="hbook">📚 Load from the book</button><button class="primary" id="nh">➕ New handout</button>' : ''}</div></div>
    ${rows.length ? `<div class="cards">${rows.map(h => `<article class="card" id="h-${h.id}" ${h.id === focus ? 'style="border-color:var(--brass);border-width:2px"' : ''}><div class="row"><h3 style="margin:0">${esc(h.title)}</h3><span class="tag">${h.kind}</span>${gm ? audTag(h) : ''}<span class="spacer"></span>${readLink({ handout: h.id })}</div>
      ${h.file_path ? (/\.pdf$/i.test(h.file_path) ? `<p><a class="btn" data-read href="${esc(readHref({ handout: h.id }))}">📄 Open PDF</a></p>` : `<a data-read href="${esc(readHref({ handout: h.id }))}" title="Open in a window of its own"><img data-file="${esc(h.file_path)}" alt="${esc(h.title)}" loading="lazy" onload="this.style.minHeight=''" style="min-height:220px;width:100%;max-height:420px;object-fit:contain;border-radius:8px;margin-top:8px;background:var(--paper2)"></a>`) : ''}
      ${h.body ? `<div class="prose" style="margin-top:8px">${fmt(h.body)}</div>` : ''}${h.revealed_at ? `<p class="note">Shared ${esc(ago(h.revealed_at))}</p>` : ''}
      ${gm ? `<div class="row" style="margin-top:8px"><button class="small" data-he="${h.id}">Edit</button>${h.audience !== 'party' ? `<button class="small primary" data-hr="${h.id}">Reveal to party</button>` : `<button class="small" data-hh="${h.id}">Hide again</button>`}<button class="small" data-hs="${h.id}" title="Pops it up on every player's screen">🎭 Show to the table</button><button class="small" data-pin="${h.id}" title="Add to your GM screen">🖥 GM screen</button></div>` : ''}</article>`).join('')}</div>`
-     : `<div class="empty">${gm ? 'No handouts yet.' : 'Nothing has been shared with you yet.'}</div>`}`;
+     : `<div class="empty">${gm ? 'No handouts yet.' : 'Nothing has been shared with you yet.'}</div>`}<div id="ownbooks" style="margin-top:18px"></div>`;
   hydrateFiles(m).catch(fail); // not waited for: the buttons below must work while the pictures load
+  const own = $('#ownbooks', m); import('./shelf.js').then(s => s.shelf(own, { game: campGame(S.camp), share: gm ? () => handoutsPage(m) : null })).catch(fail);
   if (focus) $('#h-' + focus, m)?.scrollIntoView({ behavior: 'smooth' });
+  $('#tobooks', m).onclick = () => $('#ownbooks', m).scrollIntoView({ behavior: 'smooth' });
   if (!gm) { on('handouts', () => handoutsPage(m, focus)); return; }
   act($('#nh', m), () => handoutDialog(null, () => handoutsPage(m)));
   act($('#hbook', m), () => bookHandoutsDialog(() => handoutsPage(m)));

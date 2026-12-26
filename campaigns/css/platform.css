@@ -929,3 +929,5 @@ body.filming{overflow:hidden}
 .rw-line{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .rw-credit{margin:6px 0 0;font-size:13px}
 .rw-ask{border:1px solid var(--line);border-radius:10px;background:var(--paper2);padding:12px;margin:12px 0}.rw-ask .fld{margin-bottom:8px}.rw-ask .note{flex:1 1 200px}
+
+.shelf { max-width: 78ch; } .shelf h3 { margin-top: 0; } .shelf .list { margin: 0 0 12px; }
