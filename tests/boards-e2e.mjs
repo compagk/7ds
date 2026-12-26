@@ -136,7 +136,7 @@ await step('a landscape alone starts a new board, and the one it came from stays
   const rows = async () => ok(await gm.sb.from('vtt_boards').select('*').eq('campaign_id', cid)), pieces = async () => JSON.stringify(await toks(second));
   const before = (await rows()).find(b => b.id === second), stood = await pieces(), shown = await live();
   if (!await G.locator('#nland').isVisible().catch(() => false)) await G.click('[data-tab=boards]');
-  await G.click('#nland'); await G.waitForSelector('#lform'); assert.equal(await G.locator('.vland').count(), 42);
+  await G.click('#nland'); await G.waitForSelector('#lform'); assert.equal(await G.locator('.vland').count(), 43);
   await G.fill('#lfind', 'lookout'); assert.equal(await G.locator('.vland:visible').count(), 1); await G.screenshot({ path: `${SHOTS}/boards-land-find.png` });
   await G.fill('#lfind', ''); await G.locator('.vland:has(input[value="26"])').click(); await G.screenshot({ path: `${SHOTS}/boards-land-pick.png` }); await G.click('#lcancel');
   await G.click('#bland'); await G.waitForSelector('#lform input[value="01"]:checked', { state: 'attached' }); await G.click('#lform button.primary');
@@ -152,7 +152,7 @@ await step('the picker groups landscapes by the kind of place', async () => {
   assert.equal((await heads()).length, 7); await G.screenshot({ path: `${SHOTS}/boards-kinds.png` });
   await G.click('.vkinds >> text=Caves'); assert.equal((await heads()).length, 1); assert.equal(await G.locator('.vland:visible').count(), 3);
   await G.fill('#lfind', 'harbor quay'); assert.equal(await G.locator('.vland:visible').count(), 0); await G.waitForSelector('#lnone:visible');
-  await G.click('.vkinds >> text=All'); assert.equal(await G.locator('.vland:visible').count(), 1); await G.fill('#lfind', ''); assert.equal(await G.locator('.vland:visible').count(), 42); await G.click('#lcancel');
+  await G.click('.vkinds >> text=All'); assert.equal(await G.locator('.vland:visible').count(), 2); await G.fill('#lfind', ''); assert.equal(await G.locator('.vland:visible').count(), 43); await G.click('#lcancel');
 });
 await step('a copy has the ground, scenery and creatures, but not the party, the fight or a telling name', async () => {
   const model = ok(await gm.sb.from('vtt_models').insert({ campaign_id: cid, name: 'Building - Shed', path: `${cid}/gm/none-${run}.glb`, bytes: 10 }).select('id').single()).id;
