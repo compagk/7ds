@@ -36,7 +36,9 @@ with `as` left out (pick an entry) or `prof`, `raise`, `boost`, `text`. `rules/f
 
 Also: `abilities.style: "die"` (each ability is a die; `add: {STR: 1}` goes on its roll), `buy: {budget, max, basic}` with a
 step of kind `buy` (skills bought with points, kept in the character's `ranks`), and `check.boom`: `again`, `grow` or `crit`
-for dice that roll on (`js/dice.js`). `rules/<id>/play.md` is the game's "How to play" page (`#/play/<id>`, listed in `PLAY`).
+for dice that roll on (`js/dice.js`). `sheet: "action"` swaps the Play page for the one in `js/action.js` (nine dice, a roll tray,
+tokens, injury levels, sums in `js/turbo.js`), a step of kind `moves` lets a player write abilities down, and a step's `name`
+asks for the character's name there. `rules/<id>/play.md` is the game's "How to play" page (`#/play/<id>`, listed in `PLAY`).
 
 The games in `BOOKS` have their publisher's free rules at the same address, from `rules/<id>/book/`: `index.json` (parts, in
 the order shown, `gm` for the game master's) with `.md` pages and `.json` lists to search. `tools/rules/books.py <sources>`
@@ -57,6 +59,7 @@ and must stay there.
 - `kids-bikes`, `kids-brooms`, `blowing-up`, `cyberpunk-red`: not free to copy. Only how they work is used, in our own words
   (`tools/rules/own_words.mjs`); no book text, tables, named lists or settings. Cyberpunk RED follows R. Talsorian's Homebrew
   Content Policy: free, summaries only, no stat blocks, its notice at `#/credits`. No fan policy was found for the other three.
+  Never Stop Blowing Up was checked against its publisher's free PDF: it prints no license, so its text and its ability list stay out
   `sold: false` in `js/games.js` takes all four off the list when `SELLING` is true
 - `cairn2e`: CC BY-SA 4.0, and that folder is shared under the same license
 

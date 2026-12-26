@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import { compute, blank, options, pick, unpick, summary } from '../characters/js/engine.js';
 import { calc, compile, fill } from '../characters/js/formula.js';
 import { further } from '../characters/js/dice.js';
+import * as turbo from '../characters/js/turbo.js';
 import { lay, check } from '../characters/js/rulesfile.js';
 import { readRules, namedBase, EXAMPLE } from '../characters/js/rulesdoc.js';
 import { GAMES, PLAY, BOOKS, sheetUrl, gamesFor } from '../characters/js/games.js';
@@ -43,8 +44,15 @@ test('dice as abilities: the bonus goes on the roll, and the highest number roll
   const R = games['kids-bikes'], ch = blank(R); ch.picks = { age: ['teenager'] }; assert.equal(compute(R, ch).abilities[0].roll, null); Object.assign(ch.abil, { BRA: 20, BRW: 12 }); const D = compute(R, ch);
   assert.deepEqual(D.abilities.slice(0, 2).map(a => [a.shown, a.roll]), [['d20', '1d20'], ['d12+1', '1d12+1']]); assert.equal(summary(R, ch, D).abilities[1][3], 'd12+1');
   assert.equal(further('1d12+1', 13, 'again').expr, '1d12+13'); assert.equal(further('1d12+1', 12, 'again'), null); assert.equal(further('1d12+13', 25, 'again').expr, '1d12+25');
-  const up = further('1d4', 4, 'grow'); assert.equal(up.expr, '1d6+4'); assert.equal(up.grow, 6); assert.equal(further('1d20', 20, 'grow').grow, null); assert.equal(further('3d6', 18, 'grow'), null);
+  const up = further('1d4', 4, 'grow'); assert.equal(up.expr, '1d6+4'); assert.equal(up.grow, 6); assert.equal(further('1d20', 20, 'grow'), null); assert.equal(further('1d12+5', 17, 'grow').expr, '1d20+17'); assert.equal(further('3d6', 18, 'grow'), null);
   assert.equal(further('1d10+12', 22, 'crit').expr, '1d10+22'); assert.equal(further('1d10+12', 13, 'crit').expr, '-1d10+13'); assert.equal(further('1d10+12', 15, 'crit'), null);
+});
+test('action sheet: tokens, injury and how far a die is from blowing up', () => {
+  const ch = blank(games['blowing-up']); assert.equal(turbo.injury(ch), 0); turbo.setInjury(ch, 1); assert.equal(turbo.price(ch), 1); turbo.setInjury(ch, 2); assert.equal(turbo.price(ch), 2); assert.equal(turbo.tokens(ch), 0);
+  turbo.setInjury(ch, 3); assert.equal(turbo.tokens(ch), 10); assert.equal(turbo.price(ch), 1); assert.deepEqual(ch.conditions, ['Adrenalized']); turbo.setInjury(ch, 9); assert.equal(turbo.tokens(ch), 10); assert.equal(turbo.injury(ch), 4);
+  assert.equal(turbo.missing({ sides: 6, face: 5 }), 1); assert.equal(turbo.missing({ sides: 20, face: 5 }), null); assert.equal(turbo.missing({ sides: 6, face: 3, half: true }), null);
+  const t = { total: 3, tough: true }; assert.equal(turbo.verdict(t, 0), null); assert.equal(turbo.verdict(t, 3).ok, true); assert.equal(turbo.verdict(t, 7).hurt, false); assert.equal(turbo.verdict(t, 8).hurt, true); assert.equal(turbo.verdict(t, 4, 3).hurt, true); assert.equal(turbo.verdict({ total: 1 }, 9).hurt, false);
+  ch.picks['moves/a1'] = ['Old one']; assert.equal(turbo.movesOf(ch)[0].name, 'Old one'); turbo.setMoves(ch, [{ id: 'x', name: 'A', text: 'b' }]); assert.equal(ch.fields.abilities, 'A: b'); assert.equal(turbo.movesOf(ch).length, 1);
 });
 test('skill points: basics, double cost, and what a weapon skill does', () => {
   const R = games['cyberpunk-red'], ch = blank(R); for (const a of R.abilities.list) ch.abil[a.id] = 6; ch.picks = { role: ['solo'] }; assert.equal(R.skills.filter(s => s.basic).length, 13);
