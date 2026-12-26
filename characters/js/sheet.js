@@ -3,6 +3,7 @@ import { $, $$, esc, md, facts, plus, roll, mode, setMode, toast, act, myFigure,
 import { byName, byId } from './engine.js';
 import { gearCard, wireGear } from './gear.js';
 import { restPatch } from './rest.js';
+import { actionPlay, wireAction } from './action.js';
 import { keptFile } from '../../campaigns/js/core.js';
 import { itemCard, fillPics, sealImg, isPic } from '../../campaigns/js/itemcard.js';
 
@@ -10,12 +11,12 @@ const TABS = [['play', 'Play'], ['learn', 'Features'], ['tech', 'Spells'], ['gea
 const die = (label, r, extra = '') => r ? `data-roll="${esc(r)}" data-label="${esc(label)}" ${extra}` : 'disabled';
 
 export function sheet(root, C, tab, setTab) {
-  if (!TABS.some(t => t[0] === tab)) tab = 'play'; const openSet = new Set();
+  if (!TABS.some(t => t[0] === tab)) tab = 'play'; const openSet = new Set(), action = C.R.sheet === 'action';
   const draw = () => {
     const { R, ch, D } = C, y = scrollY, has = D.casts.length || D.spells.length || D.features.some(f => f.spell);
-    root.innerHTML = `<div class="sheethead">${ch.portrait ? `<img src="${esc(ch.portrait)}" alt="">` : ''}<div class="main"><h1>${esc(ch.name || 'Unnamed')}</h1><p class="muted">${esc([D.people, R.level ? `level ${D.level}` : '', R.short || R.name].filter(Boolean).join(' · '))}</p></div><div class="row">${D.todo.length ? `<a class="tag warn" href="#/build/${esc(ch.id)}/${esc(D.todo[0].step || '')}">${D.todo.length} still to choose</a>` : ''}<a class="btn small" href="#/build/${esc(ch.id)}">Edit or level up</a><button class="small" id="myfig" title="Your character as a figure on the 3D table">🧍 My figure</button>${EMBED ? '' : '<button class="small" id="prt">Print</button>'}</div></div>
-    <nav class="tabs" aria-label="Sheet">${TABS.filter(t => t[0] !== 'tech' || has).map(([k, n]) => `<a href="#" data-tab="${k}" class="${k === tab ? 'on' : ''}" ${k === tab ? 'aria-current="page"' : ''}>${n}</a>`).join('')}<span class="spacer"></span><span class="note save" id="savestate"></span></nav>
-    <div class="sheet">${({ play, learn, tech: spells, gear: () => gearCard(C), notes })[tab === 'tech' && !has ? 'learn' : tab](C)}</div>`;
+    root.innerHTML = `<div class="sheethead">${ch.portrait ? `<img src="${esc(ch.portrait)}" alt="">` : ''}<div class="main"><h1>${esc(ch.name || 'Unnamed')}</h1><p class="muted">${esc([D.people, R.level ? `level ${D.level}` : '', R.short || R.name].filter(Boolean).join(' · '))}</p></div><div class="row">${D.todo.length ? `<a class="tag warn" href="#/build/${esc(ch.id)}/${esc(D.todo[0].step || '')}">${D.todo.length} still to choose</a>` : ''}<a class="btn small" href="#/build/${esc(ch.id)}">${R.level ? 'Edit or level up' : 'Edit'}</a><button class="small" id="myfig" title="Your character as a figure on the 3D table">🧍 My figure</button>${EMBED ? '' : '<button class="small" id="prt">Print</button>'}</div></div>
+    <nav class="tabs" aria-label="Sheet">${TABS.filter(t => t[0] === 'tech' ? has : t[0] !== 'learn' || !action || D.features.length).map(([k, n]) => `<a href="#" data-tab="${k}" class="${k === tab ? 'on' : ''}" ${k === tab ? 'aria-current="page"' : ''}>${n}</a>`).join('')}<span class="spacer"></span><span class="note save" id="savestate"></span></nav>
+    <div class="sheet">${({ play: action ? actionPlay : play, learn, tech: spells, gear: () => gearCard(C), notes })[tab === 'tech' && !has ? 'learn' : tab](C)}</div>`;
     $$('details[data-d]', root).forEach(d => { if (openSet.has(d.dataset.d)) d.open = true; d.ontoggle = () => d.open ? openSet.add(d.dataset.d) : openSet.delete(d.dataset.d); }); wire(); fillPics(root, keptFile); C.status(); scrollTo(0, y);
   };
   function wire() {
@@ -37,7 +38,7 @@ export function sheet(root, C, tab, setTab) {
     $$('[data-off]', root).forEach(b => b.onclick = () => C.set(ch => { const s = ch.hbState = { ...(ch.hbState || {}) }, id = b.dataset.off; s[id] = { ...s[id], off: !s[id]?.off }; }));
     const nt = $('#notes', root); if (nt) nt.oninput = () => C.set(ch => { ch.notes = nt.value; }, { draw: false }); const xp = $('#xp', root); if (xp) xp.onchange = () => C.set(ch => { ch.xp = Math.max(0, parseInt(xp.value, 10) || 0); });
     const p = $('#prt', root); if (p) p.onclick = () => print(); const del = $('#del', root); if (del) act(del, async () => { if (await store.askRemove(C.ch, C.close)) location.hash = '#/'; });
-    wireGear(root, C); showMode();
+    if (action && tab === 'play') wireAction(root, C); wireGear(root, C); showMode();
   }
   const showMode = () => $$('[data-mode]', root).forEach(b => { b.classList.toggle('on', b.dataset.mode === mode); b.setAttribute('aria-pressed', b.dataset.mode === mode); });
   document.addEventListener('mode', showMode); C.draw = draw; draw();

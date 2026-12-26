@@ -2,6 +2,7 @@
 import { $, $$, esc, dialog, closeDialog, toast, act, md, facts, plus, rollHere, gameName, S, signIn, CAMP } from './all.js';
 import { options, pick, unpick, byId, listOf } from './engine.js';
 import { gearCard, wireGear, addKit } from './gear.js';
+import { movesBox, wireMoves } from './action.js';
 
 const openMain = new Set();
 const optText = o => [facts(o), o.req ? `<p class="note"><b>Needs:</b> ${esc(o.req)}</p>` : '', o.text ? md(o.text) : ''].join('');
@@ -33,7 +34,7 @@ export function builder(root, C, step, go) {
     $$('[data-field]', root).forEach(i => i.oninput = () => C.set(ch => { ch.fields[i.dataset.field] = i.value; }, { draw: false }));
     const nm = $('#cname', root); if (nm) nm.oninput = () => C.set(ch => { ch.name = nm.value; }, { draw: false });
     $$('[data-kit]', root).forEach(b => b.onclick = () => { const [p, k] = JSON.parse(b.dataset.kit); C.set(ch => addKit(C, ch, p, k)); });
-    wireAbilities(root, C); wireBuy(root, C); wireGear(root, C, draw); wirePortrait(root, C);
+    wireAbilities(root, C); wireBuy(root, C); wireMoves(root, C); wireGear(root, C, draw); wirePortrait(root, C);
   }
   C.draw = draw; draw();
   return { go: id => { at = steps.find(s => s.id === id) || steps[0]; draw(); scrollTo(0, 0); $('.stepbody h2', root)?.scrollIntoView({ block: 'nearest' }); } };
@@ -41,11 +42,13 @@ export function builder(root, C, step, go) {
 
 function body(C, s) {
   const { R, D, ch } = C, own = D.choices.filter(c => c.step === s.id), out = [];
+  if (s.name) out.push(`<div class="choice"><label class="fld"><span>${esc(s.name)}</span><input id="cname" data-key="cname" value="${esc(ch.name)}" maxlength="80" autocomplete="off"></label></div>`);
   if (s.kind === 'abilities' && !R.abilities?.fixed) out.push(abilityBox(C));
   if (s.kind === 'abilities' && R.abilities?.fixed) out.push(`<div class="abils">${D.abilities.map(a => `<div class="abil"><small>${esc(a.name)}</small><b>${plus(a.mod)}</b>${a.score % 1 ? '<i title="One more boost raises it">½</i>' : ''}</div>`).join('')}</div>`);
   out.push(...own.map(c => choice(C, c)));
   if (s.kind === 'abilities' && !R.abilities?.fixed && own.length) out.push(totals(C));
   if (s.kind === 'buy') out.push(buyBox(C));
+  if (s.kind === 'moves') out.push(movesBox(C));
   if (s.kind === 'gear') out.push(kits(C), gearCard(C));
   if (s.kind === 'details') out.push(details(C));
   if (!own.length && !s.kind) out.push('<p class="empty">Nothing to choose here at this level.</p>');
