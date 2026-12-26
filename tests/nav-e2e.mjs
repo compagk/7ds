@@ -60,6 +60,17 @@ await step('Find opens entries and pages from the keyboard', async () => {
   await P.fill('#findq', 'plum'); await P.waitForSelector('#findl a >> text=Plum Isle'); await P.keyboard.press('Enter'); await P.waitForURL(at('codex/location', hid.id)); assert.equal(await P.locator('#finddlg[open]').count(), 0);
   await P.keyboard.press('/'); await P.fill('#findq', 'handouts'); await P.keyboard.press('Enter'); await P.waitForURL(at('handouts'));
 });
+await step('a quest lists its boards: those in its folder and those its steps use', async () => {
+  const mk = async (name, sort) => ok(await gm.sb.from('vtt_boards').insert({ campaign_id: cid, name, map_path: 'site:grounds/18.jpg', grid: 8, fog: false, reveals: [], sort }).select('id').single()).id;
+  const town = await mk('Islands - Plum Isle', 1), own = await mk('1.1 The Empty Pantry - Cellar, the thief', 2), else_ = await mk('1.2 Another - Attic', 3);
+  ok(await gm.sb.from('adventure_nodes').update({ content: { summary: 'Old Quill waits by the door.', run: { steps: [{ title: 'Look', board: { id: town, name: 'Plum Isle', path: 'site:grounds/18.jpg', grid: 8 } }] } } }).eq('id', scene));
+  await go('quests', quest.id); await P.click('.here [data-qboards]'); await P.waitForSelector('#qbnew'); assert.deepEqual(await P.locator('#dlg [data-qopen]').evaluateAll(l => l.map(x => x.dataset.qopen)), [own, town]);
+  assert.match(await P.textContent('#dlg .list'), /Cellar, the thief.*Forest clearing.*Plum Isle.*Islands/s); await P.screenshot({ path: `${SHOTS}/nav-quest-boards.png` });
+  await P.click(`[data-qopen="${own}"]`); await P.waitForURL(at('table')); await P.waitForSelector('#vtitle:text-is("1.1 The Empty Pantry - Cellar, the thief")');
+  await go('adventure', scene); await P.click('text=Open this quest’s boards'); await P.click('#qbnew'); await P.waitForURL(at('table')); await P.waitForSelector('#lform'); await P.click('.vland:has(input[value="14"])');
+  assert.equal(await P.inputValue('#lform [name=name]'), '1.1 The Empty Pantry - Cavern with three pools'); await P.click('#lcancel');
+  ok(await gm.sb.from('vtt_boards').delete().in('id', [town, own, else_]));
+});
 await step('a player: tabs, own sheet, crewmates, and nothing hidden in Find or links', async () => {
   P = await enter(pl); await go('home'); await P.waitForSelector('#nextup >> text=Say if you can come'); assert.equal(await P.locator('#ovquests >> text=Scenes').count(), 0);
   await P.click('#ovquests .golink >> text=The Empty Pantry'); await P.waitForSelector('.here .chip'); assert.deepEqual(await P.locator('.here .chip').allInnerTexts(), ['🧑 Old Quill']);

@@ -1,6 +1,7 @@
 // Quest log and codex, GM notes, journal, handouts and sessions.
 import { sb, S, $, $$, esc, q, toast, fail, act, dialog, closeDialog, on, isGM, route, fmt, ago, when, toLocalInput, uploadFile, hydrateFiles, confirmBox, nameOf, charOf, tell } from './core.js';
 import { entryRoute, chips, connected, loadNodes, nodeFor } from './ways.js';
+import { boardsButton, wireBoards } from './questboards.js';
 import { pinButton } from './screenwin.js';
 import { googleUrl, inviteDialog } from './invites.js';
 import { readHref, readLink } from './popout.js';
@@ -84,7 +85,7 @@ export async function codexPage(m, kind = 'quest', focus, quiet) {
   const noted = new Map(notes.map(n => [n.subject_id, n.body])), noteOf = id => noted.get(id);
   // Who and what an entry leads to: the scenes it is played in, and entries that name it or that it names.
   const about = new Map(every.map(r => [r.id, [r.summary, ...(r.data?.updates || []).map(u => u.text), noteOf(r.id)].filter(Boolean).join('\n')]));
-  const leads = r => { const n = gm && nodeFor(r, nodes); return `${n ? `<p style="margin:8px 0 0"><a class="btn small" href="${route('adventure', n.id)}">🗺 Open its scenes in the adventure guide</a></p>` : ''}${chips(connected(r, every, e => about.get(e.id)))}`; };
+  const leads = r => { const n = gm && nodeFor(r, nodes); return `${n ? `<p style="margin:8px 0 0"><a class="btn small" href="${route('adventure', n.id)}">🗺 Open its scenes in the adventure guide</a> ${boardsButton(n.id, r.kind === 'quest' ? 'quest' : 'place')}</p>` : ''}${chips(connected(r, every, e => about.get(e.id)))}`; };
   const tabs = kind === 'quest' && !gm ? '' : `<nav class="tabs">${Object.entries(KINDS).filter(([k]) => gm ? k !== 'quest' : true).map(([k, [l, , ic]]) => `<a href="${route(gm ? 'codex' : 'quests', k)}" class="${k === kind ? 'on' : ''}">${ic} ${l}</a>`).join('')}</nav>`;
   const groups = kind === 'quest' ? [['Active', r => !r.status || r.status === 'active'], ['Rumors and leads', r => r.status === 'rumor'], ['Completed', r => r.status === 'completed'], ['Failed', r => r.status === 'failed']] : [['', () => true]];
   const item = r => `<li id="x-${r.id}" class="${r.id === focus ? 'here' : ''}"><div class="main"><div class="t">${esc(r.name)} ${r.status && kind !== 'quest' ? `<span class="tag">${esc(r.status)}</span>` : ''}${r.value != null && (kind === 'faction' || kind === 'npc') ? ` <span class="tag ${r.value > 0 ? 'ok' : r.value < 0 ? 'warn' : ''}">${kind === 'faction' ? 'Reputation' : 'Attitude'} ${r.value > 0 ? '+' : ''}${r.value}</span>` : ''} ${gm ? audTag(r) : ''}</div>
@@ -97,6 +98,7 @@ export async function codexPage(m, kind = 'quest', focus, quiet) {
   if (gm) {
     act($('#add', m), () => codexDialog(kind, null, () => codexPage(m, kind)));
     act($('#frombook', m), () => bookCodexDialog(() => codexPage(m, kind)));
+    wireBoards(m);
     $$('[data-pin]', m).forEach(b => pinButton(b, () => { const r = rows.find(x => x.id === b.dataset.pin); return { k: 'codex', ref: r.id, t: r.name }; }));
     $$('[data-edit]', m).forEach(b => act(b, () => codexDialog(kind, rows.find(r => r.id === b.dataset.edit), () => codexPage(m, kind))));
     $$('[data-share]', m).forEach(b => act(b, async () => { const r = rows.find(x => x.id === b.dataset.share); await q(sb.from('codex').update({ audience: 'party' }).eq('id', r.id)); toast(`${esc(r.name)} is now visible to the party.`); codexPage(m, kind); }));
