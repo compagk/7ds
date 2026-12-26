@@ -56,6 +56,14 @@ await step('a player whose list is older still gets them, also on the next board
   await M.click('#v3d'); await M.click('#v3d'); await drawn(M, 1); await show(two); await M.waitForTimeout(1500); await drawn(M, 1); await M.screenshot({ path: `${SHOTS}/models-player.png` });
   assert.equal((await mara.sb.from('vtt_models').select('id').eq('campaign_id', cid)).data.length, 1);
 });
+await step('a model that comes with the site: the DM and the players see it, and no other odd path is taken', async () => {
+  const add = path => gm.sb.from('vtt_models').insert({ campaign_id: cid, name: 'Ruins - Stone rings', path, bytes: 603072 }).select().single();
+  for (const bad of ['site:grounds/01.jpg', 'site:models/../x.slim.glb', `${crypto.randomUUID()}/gm/x.glb`]) assert.match((await add(bad)).error?.message || '', /DM folder/, bad);
+  const m = ok(await add('site:models/stone-rings.slim.glb')), b = ok(await gm.sb.from('vtt_boards').insert({ campaign_id: cid, name: 'Rings', map_path: 'site:grounds/42.jpg', grid: 8, fog: false, reveals: [] }).select().single()).id;
+  ok(await gm.sb.from('vtt_props').insert({ board_id: b, campaign_id: cid, model_id: m.id, x: 0.5, y: 0.43, size: 3.4, lift: 0.1, locked: true })); await show(b);
+  for (const [p, who] of [[G, 'dm'], [M, 'player']]) { await p.waitForFunction(() => document.querySelector('#v3dwrap')?.__t3?.stats()?.triangles > 20000, null, { timeout: 30000 }); await drawn(p, 1); await p.waitForTimeout(500); await p.screenshot({ path: `${SHOTS}/models-rings-${who}.png` }); }
+  await show(two); await G.waitForTimeout(1500); await drawn(G, 1); ok(await gm.sb.from('vtt_boards').delete().eq('id', b)); ok(await gm.sb.from('vtt_models').delete().eq('id', m.id));
+});
 await step('a new upload is made lighter on the way in', async () => {
   await G.locator('#mupbox').evaluate(d => { d.open = true; }); await G.setInputFiles('#mup input[type=file]', { name: 'Nature - Planet.glb', mimeType: 'model/gltf-binary', buffer: data }); await G.click('#mup button'); await G.waitForSelector('text=Model added.', { timeout: 30000 });
   const r = (await rows()).find(x => x.name === 'Planet' || x.name === 'Nature - Planet'); assert.match(r.path, /\.slim\.glb$/); assert.ok(r.bytes < data.length * 0.6);

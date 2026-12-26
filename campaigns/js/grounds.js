@@ -42,5 +42,6 @@ const LIST = [
   ["38", "Island town with a lagoon", 37],
   ["39", "Coast with a walled camp", 37],
   ["40", "City with canals", 37],
-  ["41", "Highland fort by the coast", 37]];
+  ["41", "Highland fort by the coast", 37],
+  ["42", "Stone chamber with a round floor inlay", 8]];
 export const GROUNDS = LIST.map(([id, name, grid]) => ({ id, name, grid, path: `site:grounds/${id}.jpg`, thumb: `site:grounds/${id}t.jpg` }));

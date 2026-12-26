@@ -119,8 +119,8 @@ function askTogether(path) {
   asked ||= { paths: [], done: new Promise(ok => setTimeout(() => { const a = asked; asked = null; signMany(a.paths).catch(() => {}).then(ok); })) };
   asked.paths.push(path); return asked.done;
 }
-// 'site:<file>' is a picture that comes with the site itself, such as a painted ground.
-export const siteFile = path => /^site:[\w-]+\/[\w-]+\.(jpg|png)$/.test(path || '') ? new URL('../' + path.slice(5), import.meta.url).href : '';
+// 'site:<file>' comes with the site itself: a picture such as a painted ground, or a 3D model in campaigns/models.
+export const siteFile = path => /^site:([\w-]+\/[\w-]+\.(jpg|png)|models\/[\w-]+\.slim\.glb)$/.test(path || '') ? new URL('../' + path.slice(5), import.meta.url).href : '';
 // 'lib:<doc>/img/<file>' is a book image in the reference library, 'fig:<path>' a player's own figure.
 const placeOf = path => path.startsWith('lib:') ? ['library', path.slice(4)] : path.startsWith('fig:') ? ['figures', path.slice(4)] : ['files', path];
 export async function fileUrl(path) {

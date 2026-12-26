@@ -45,6 +45,10 @@ test('a file from a stranger: only sound values pass', () => {
   assert.equal(pack.boards[0].map, null); assert.equal(pack.boards[0].tokens[0].color, '#9b2c2c'); assert.equal(pack.boards[0].tokens[0].x, 1); assert.equal(pack.handouts.length, 0); assert.match(notes.join(), /missing/);
   assert.throws(() => checkPack({ format: 'adventure-pack-9' }), /newer version/); assert.throws(() => checkPack({}), /not an adventure file/);
 });
+test('a model that comes with the site needs no file in the zip', () => {
+  const m = file => checkPack({ format: 'adventure-pack-1', title: 'T', parts: [{ key: 'a', kind: 'chapter', title: 'A', content: {} }], models: [{ name: 'M', file, bytes: 5 }] }, () => false).pack.models.map(x => x.file);
+  assert.deepEqual(m('site:models/stone-rings.slim.glb'), ['site:models/stone-rings.slim.glb']); for (const bad of ['site:models/../js/x.slim.glb', 'site:grounds/01.jpg', 'site:models/x.glb']) assert.deepEqual(m(bad), [], bad);
+});
 test('links, pages and what is here already', () => {
   const p = checkPack({ format: 'adventure-pack-1', id: 'k', title: 'T', parts: [{ key: 'r', kind: 'adventure', title: 'T' }, { key: '1', parent: 'r', kind: 'scene', title: 'One', content: { page: 1, decisions: [{ option: 'go', next: '2' }], run: { steps: [{ title: 'x' }], next: [{ label: 'on', page: 2 }] } } }, { key: '2', parent: 'r', kind: 'scene', title: 'Two', content: { page: 2 } }] }).pack;
   pagesToKeys(p.parts); const c = relink(p.parts[1].content, { node: k => 'id' + k, board: () => null, file: x => x }); assert.equal(c.decisions[0].next, 'id2'); assert.equal(c.run.next[0].id, 'id2');
