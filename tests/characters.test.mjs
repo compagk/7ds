@@ -49,10 +49,14 @@ test('changing a pick drops what hung below it, and only offered picks count', (
   pick(ch, D.choices.find(c => c.path === 'class'), 'wizard'); assert.ok(!Object.keys(ch.picks).some(k => k.startsWith('class/fighter/')));
   unpick(ch, D.choices.find(c => c.path === 'class'), 'wizard'); assert.equal(ch.picks.class, undefined);
 });
-test('credits come with every built-in game, and no Paizo trademark is in a name', () => {
-  for (const g of GAMES) { assert.ok((g.credits || games[g.id].credits || '').length > 100, g.id); assert.doesNotMatch(`${g.name} ${g.short} ${g.about} ${g.note}`, /pathfinder|starfinder|paizo/i); }
+test('credits come with every built-in game, and no trademark or book title is in a name or hint', () => {
+  for (const g of GAMES) { assert.ok((g.credits || games[g.id].credits || '').length > 100, g.id); assert.doesNotMatch(`${g.name} ${g.short} ${g.about} ${g.note}`, /pathfinder|starfinder|paizo|find your|\bpath|player core|player.s handbook|dungeons\b|d&d|dragon|wizards of|greatest|blades in|evil hat/i); }
 });
 
+test('the names of the publisher’s setting are nowhere in the two ORC games', () => {
+  const bad = []; const look = (o, id) => { if (typeof o === 'string') { if (!o.includes('_') && /pathfinder|starfinder|paizo|golarion|lost omens|\bcayden|abadar|akiton|castrovel|veskarium|triune|damoritosh|\bdrift\b/i.test(o)) bad.push(`${id}: ${o.slice(0, 80)}`); } else if (o && typeof o === 'object') for (const [k, v] of Object.entries(o)) if (k !== 'id' && k !== 'credits') look(v, o.id || id); };
+  for (const g of ['pf2e', 'sf2e']) look(games[g], g); assert.deepEqual(bad, []);
+});
 test('a written document becomes rules on top of a game', () => {
   const lines = linesOf(EXAMPLE), id = namedBase(lines, GAMES), base = games[id]; assert.equal(id, 'dnd5e-2024');
   const { rules, notes } = readRules(lines, { base, baseId: id }); assert.deepEqual(notes, []); const c = check(rules, i => !!games[i]); assert.deepEqual(c.errors, []); assert.deepEqual(c.warnings, []);
