@@ -8,7 +8,7 @@
 // the book, because ids change when an adventure is loaded into a campaign. A scene without steps of its
 // own gets them from what it does have (runOf), so homebrew adventures can be run this way too.
 import { sb, S, $, $$, esc, q, toast, fail, act, on, tell, route, fmt } from './core.js';
-import { loadTree, scenesInOrder, pathOf, setProgress, statusOf, spokenOf, openFight } from './adventure.js';
+import { loadTree, scenesInOrder, pathOf, questOf, setProgress, statusOf, spokenOf, openFight } from './adventure.js';
 import { foesFor, partyLevels } from './fightmodel.js';
 import { difficulty } from './combat.js';
 import { cutDialog, clock } from './intro.js';
@@ -300,7 +300,7 @@ export async function guidedPanel(el, { launch = openFight, table = null } = {})
       const [k, by] = b.dataset.mark.split(','), key = st.at.node + ':' + i, m = [...(st.marks[key] || [0, 0])], j = k === 's' ? 0 : 1; m[j] = Math.max(0, Math.min(20, m[j] + +by));
       st = { ...st, marks: { ...st.marks, [key]: m } }; draw(); save().catch(fail); $(`[data-mark="${k},${by}"]`, el)?.focus();
     });
-    all('[data-map]', () => table ? table.putBoard(s.board).then(draw) : toTable(s.board)); all('[data-party]', () => table.putParty(s.board).then(draw));
+    all('[data-map]', () => table ? table.putBoard(forQuest(s.board)).then(draw) : toTable(forQuest(s.board))); all('[data-party]', () => table.putParty(s.board).then(draw));
     all('[data-film]', async () => cutDialog(s.film, { elsewhere: toFilm(s.film), played: () => { if (st.seen?.includes(s.film.f)) return; st = { ...st, seen: [...(st.seen || []), s.film.f] }; draw(); save().catch(fail); } }));
     all('[data-show]', b => showTable(hand.get(b.dataset.show)));
     all('[data-fight]', async b => {
@@ -319,6 +319,7 @@ export async function guidedPanel(el, { launch = openFight, table = null } = {})
   }
 
   // From its own page the map opens at the tabletop, with this guide beside it.
+  const forQuest = b => ({ ...b, quest: questOf(st.at.node) }); // (a map that has no board yet gets one in its quest's folder)
   const toTable = async (board, key, id) => { if (key) sessionStorage.setItem(key, id); sessionStorage.setItem('7ds-guide-board', JSON.stringify(board)); location.hash = route('table'); };
   const toFilm = film => () => { sessionStorage.setItem('7ds-guide-board', 'null'); sessionStorage.setItem('7ds-guide-film', JSON.stringify(film)); location.hash = route('table'); };
   async function showTable(h) {

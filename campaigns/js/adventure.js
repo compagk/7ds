@@ -24,6 +24,8 @@ export async function loadTree() {
 }
 const kids = id => cache.nodes.filter(n => n.parent_id === id).sort((a, b) => a.sort - b.sort);
 export const pathOf = id => { const out = []; let n = cache.nodes.find(x => x.id === id); while (n) { out.unshift(n); n = cache.nodes.find(x => x.id === n.parent_id); } return out; };
+// The quest a scene is part of: what stands right above it in the guide, unless that is the whole adventure.
+export const questOf = id => { const up = pathOf(id).at(-2); return up && up.kind !== 'adventure' ? up.title : ''; };
 export const scenesInOrder = () => { const out = []; const walk = p => kids(p).forEach(n => { if (n.kind === 'scene') out.push(n); walk(n.id); }); walk(null); return out; };
 export const statusOf = id => cache.prog.get(id)?.status;
 function rollup(id) {
