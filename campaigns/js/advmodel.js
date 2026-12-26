@@ -27,6 +27,7 @@ const slim = o => Object.fromEntries(Object.entries(o).filter(([, v]) => v != nu
 const plain = (v, d = 0) => typeof v === 'string' ? str(v, 12000) : typeof v === 'number' ? (isFinite(v) ? v : null) : typeof v === 'boolean' ? v : d > 5 ? null
   : Array.isArray(v) ? v.slice(0, 200).map(x => plain(x, d + 1)) : obj(v) ? Object.fromEntries(Object.entries(v).slice(0, 80).filter(([k]) => k !== '__proto__').map(([k, x]) => [str(k, 80), plain(x, d + 1)])) : null;
 const cropOf = c => { const o = obj(c); if (!o) return null; const [x, y, w, h] = ['x', 'y', 'w', 'h'].map(k => num(o[k], 0, 1, null)); return x == null || y == null || !(w > 0.01) || !(h > 0.01) || x + w > 1.001 || y + h > 1.001 ? null : { x, y, w, h }; };
+const SITE_MODEL = /^site:models\/[\w-]+\.slim\.glb$/; // (a model that comes with the site)
 const FILES = /^files\/[^\\]{1,300}$/, OURS = /^(lib:[a-z0-9-]+\/img\/[\w.-]+|site:[\w-]+\/[\w-]+\.(jpg|png))$/;
 
 const foeOf = f => {
@@ -64,7 +65,7 @@ export function checkPack(raw, has = () => true) {
   if (!obj(raw)) throw new Error('There is no adventure in this file.');
   if (raw.format === '7ds-library-1') raw = fromLibrary(raw);
   if (raw.format !== FORMAT) throw new Error(/^adventure-pack-/.test(raw.format || '') ? 'This adventure file was made by a newer version of the site. Reload the page and try again.' : 'This file is not an adventure file.');
-  const notes = [], lost = new Set(), file = p => { p = str(p, 400); if (!p) return null; if (OURS.test(p)) return p; if (FILES.test(p) && has(p)) return p; lost.add(p.split('/').pop()); return null; };
+  const notes = [], lost = new Set(), file = p => { p = str(p, 400); if (!p) return null; if (OURS.test(p) || SITE_MODEL.test(p)) return p; if (FILES.test(p) && has(p)) return p; lost.add(p.split('/').pop()); return null; };
   const take = k => { const l = list(raw[k]).filter(obj); if (l.length > MOST[k]) notes.push(`Only the first ${MOST[k]} ${k} are used.`); return l.slice(0, MOST[k]); };
   const pack = { format: FORMAT, id: line(raw.id, 120).replace(/[^\w:.-]/g, '') || 'pack', title: line(raw.title, 160) || 'Adventure', summary: str(raw.summary, 4000) };
 
@@ -83,7 +84,7 @@ export function checkPack(raw, has = () => true) {
   pack.handouts = take('handouts').map(h => ({ title: line(h.title, 160) || 'Handout', kind: ['text', 'image', 'map'].includes(h.kind) ? h.kind : 'image', body: str(h.body, 20000), file: file(h.file), rotation: [90, 180, 270].includes(h.rotation) ? h.rotation : 0 })).map(h => h.file ? h : { ...h, kind: 'text' }).filter(h => h.file || h.body);
   pack.creatures = take('creatures').map(c => { const d = plain(obj(c.data) || {}); return { name: line(c.name, 120) || 'Creature', data: { ...tidy(d.kind === 'npc' ? 'npc' : 'creature', d), ...(d.text && !d.body && !d.type ? { text: d.text } : {}) } }; });
   pack.homebrew = take('homebrew').filter(h => BREW.includes(h.kind)).map(h => ({ kind: h.kind, name: line(h.name, 120) || 'Unnamed', data: tidy(h.kind, plain(obj(h.data) || {})) })).map(h => { const p = h.data.pic; delete h.data.pic; const f = h.kind === 'item' && FILES.test(p || '') ? file(p) : null; if (f) h.data.pic = f; return h; }).filter(h => new TextEncoder().encode(JSON.stringify(h.data)).length < 38000);
-  pack.models = take('models').map(x => ({ name: line(x.name, 120), file: file(x.file), bytes: int(x.bytes, 0, 26214400, 0) })).filter(x => x.name && x.file && FILES.test(x.file));
+  pack.models = take('models').map(x => ({ name: line(x.name, 120), file: file(x.file), bytes: int(x.bytes, 0, 26214400, 0) })).filter(x => x.name && x.file && (FILES.test(x.file) || SITE_MODEL.test(x.file)));
 
   const names = new Set(pack.models.map(x => x.name)), pos = v => num(v, 0, 1, 0.5), turn = v => ((num(v, -36000, 36000, 0) % 360) + 360) % 360, away = new Set();
   const model = n => { n = line(n, 120); if (!n) return null; if (names.has(n)) return n; away.add(n); return n; }; // (it may be among the campaign's own models)

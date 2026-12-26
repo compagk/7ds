@@ -2,6 +2,7 @@
 // places tokens, draws a grid and reveals the map through fog. One board at a time is "on the table":
 // players see it live, move their own token, ping spots and get handouts the DM shows to everyone.
 // The server decides what each player can see (vtt_* tables and policies).
+import { SITE_MODELS } from './sitemodels.js';
 import { filmDialog, cutDialog, filmIn, filmOn, filmOff } from './intro.js';
 import { sb, S, $, $$, esc, q, toast, fail, act, dialog, closeDialog, on, route, isGM, keptFile, fileUrl, siteFile, uploadFile, hydrateFiles, fmt, confirmBox } from './core.js';
 import { toolsPanel } from './tools.js';
@@ -761,6 +762,14 @@ async function saveFog(shape) {
   try { await saveBoard(b.id, { reveals, fog: true }); b.fog = true; } catch (x) { fail(x); }
 }
 
+// Turns one part of a piece of scenery (a ring in a frame) by one place. The server adds the step, so two
+// people turning at the same moment both count.
+async function turnDial(id, n, step) {
+  const p = st.props.find(x => x.id === id); if (!p || st.preview) return;
+  const my = st, d = [...(p.dials || [])]; while (d.length < n) d.push(0); d[n - 1] += step; p.dials = d; st.t3?.update('pieces');
+  const mark = () => { my.wrote.set(id, Date.now()); bump('props', my); };
+  mark(); try { await q(sb.rpc('vtt_turn_dial', { p_prop: id, p_dial: n, p_step: step })); } catch (x) { fail(x); reload(['props']); } finally { mark(); }
+}
 // Saves a token's new spot (snapped to the grid). Players move only their own token, through the server.
 async function saveMove(t) {
   const sn = t.onDeck ? t : snap(t); delete t.onDeck; t.x = sn.x; t.y = sn.y; drawTokens();
@@ -815,6 +824,8 @@ function ctx3d() {
       if (id && !isOpen('models')) openTab('models'); else panel('models');
     },
     contextMenu: (x, y, target) => mapMenu(x, y, target),
+    canTurnDials: () => !st.preview && st.props.some(p => 'dials' in p),
+    turnDial,
     // Linked scenery shows where it leads (DM only) and a double-click follows the link.
     linkLabel: p => (st.gm && !st.preview && p.link_board && st.boards.find(b => b.id === p.link_board)?.name) || '',
     followLink(id) { const p = st.props.find(x => x.id === id); if (st.gm && !st.preview && p?.link_board) openBoard(p.link_board).catch(fail); },
@@ -875,6 +886,12 @@ function mapMenu(cx, cy, target) {
   if (!st.board || !target) return;
   const gm = st.gm && !st.preview, at = target.at, items = [];
   const pingHere = p => ({ label: '📍 Ping here', run: () => ping(p) });
+  if (target.dial && !st.preview) {
+    const { id, n, name } = target.dial, p = st.props.find(x => x.id === id);
+    items.push({ label: `↻ Turn the ${name}`, keep: true, run: () => turnDial(id, n, 1) }, { label: `↺ Turn the ${name} back`, keep: true, run: () => turnDial(id, n, -1) });
+    if (gm && p?.dials?.some(Boolean)) items.push({ label: '⟲ Put every ring back as it was', run: () => { p.dials = null; st.t3?.update('pieces'); return savePiece('props', id, { dials: null }); } });
+    items.push('-');
+  }
   if (target.kind === 'token') {
     const t = st.tokens.find(x => x.id === target.id); if (!t) return;
     st.selTok = t.id;
@@ -902,8 +919,9 @@ function mapMenu(cx, cy, target) {
       st.selTok = null; if (st.selProp !== p.id) { st.selProp = p.id; st.t3?.update('pieces'); livePanel('models'); }
       items.push(...(st.sea?.menu(at, p.id) || []));
       const save = async row => { Object.assign(p, row); st.t3?.update('pieces'); await savePiece('props', p.id, row); if ('hidden' in row) sync('props'); panel('models'); };
+      if (target.door && 'is_open' in p) items.push({ label: p.is_open ? '🚪 Close the door' : '🚪 Open the door', run: () => save({ is_open: !p.is_open }) }, '-');
       const to = p.link_board && st.boards.find(x => x.id === p.link_board);
-      if (to) items.push({ label: `🚪 Open ${to.name} (only you see it)`, run: () => openBoard(to.id) }, { label: `🎲 Put ${to.name} on the table`, run: () => goToBoard(to.id) });
+      if (to) items.push({ label: `🗺 Open ${to.name} (only you see it)`, run: () => openBoard(to.id) }, { label: `🎲 Put ${to.name} on the table`, run: () => goToBoard(to.id) });
       items.push({ label: to ? '🔗 Change the link…' : '🔗 Link to a board…', keep: true, run: () => linkPicker(cx, cy, p) });
       if (to) items.push({ label: '✖ Remove the link', run: () => save({ link_board: null }) });
       items.push('-', { label: '✏️ Edit size, turn and height…', run: () => ctx3d().selectProp(p.id) },
@@ -925,12 +943,12 @@ function mapMenu(cx, cy, target) {
     return showMenu(cx, cy, (p.locked ? '🔒 ' : '') + modelShort(name), items);
   }
   // A spot on the map.
-  if (!at) return;
+  if (!at) { if (items.length) showMenu(cx, cy, 'Rings', items.slice(0, -1)); return; }
   items.push(pingHere(at));
   if (gm) {
     items.push(...(st.sea?.menu(at) || []));
     items.push({ label: '♟ Add a token here…', run: () => tokenDialog(null, { x: at.x, y: at.y }) }, { label: '🏷 Add a floating label here…', run: () => tokenDialog(null, { ...LABEL, x: at.x, y: at.y }) });
-    if (st.models.length) items.push({ label: '🧊 Place a model here…', keep: true, run: () => modelPicker(cx, cy, at) });
+    items.push({ label: '🧊 Place a model here…', keep: true, run: () => modelPicker(cx, cy, at) });
     if (st.board.fog) {
       const r = Math.round(brushR() * 1e4) / 1e4, pt = [Math.round(at.x * 1e4) / 1e4, Math.round(at.y * 1e4) / 1e4];
       items.push('-', { label: '☀ Reveal around here', run: () => saveFog({ p: pt, r }) }, { label: '☁ Hide around here', run: () => saveFog({ p: pt, r, c: true }) });
@@ -1036,22 +1054,32 @@ function linkPicker(cx, cy, p) {
     catch (x) { fail(x); reload(); }
   });
 }
+const isDoor = p => 'is_open' in p && /^site:models\/door-/.test(st.models.find(x => x.id === p.model_id)?.path || '');
 const modelShort = n => n.replace(/^.{1,40}? - (?=.)/, '');
 function refreshPanel() { if (st.gm) { for (const t of ['boards', 'tokens', 'models', 'enc', 'sea']) panel(t); livePanel('guide'); } }
 
-// The DM's models, by folder, to place one where they right-clicked.
+// The DM's models and those that come with the site. One of the site's joins the campaign's models when it is
+// first placed; until then its id starts with 'site:'.
+const modelList = () => [...st.models, ...SITE_MODELS.filter(x => !st.models.some(m => m.path === x.path))].sort((a, b) => a.name.localeCompare(b.name));
+async function ownModel(id) {
+  const x = modelList().find(y => y.id === id); if (!x?.site) return x;
+  const my = st, m = await q(sb.from('vtt_models').insert({ campaign_id: S.camp.id, name: x.name, path: x.path, bytes: x.bytes }).select().single());
+  if (!my.models.some(y => y.id === m.id)) my.models.push(m); sync('models'); return m;
+}
+
+// The models by folder, to place one where they right-clicked.
 function modelPicker(cx, cy, at) {
   const m = showMenu(cx, cy, 'Place a model here', []);
   m.classList.add('vctx-pick');
   m.insertAdjacentHTML('beforeend', `<input type="search" placeholder="Find a model…" aria-label="Find a model">
-    ${folderList('pick', [...st.models].sort((a, b) => a.name.localeCompare(b.name)), x => modelFolder(x.name), x => `<li data-name="${esc(x.name.toLowerCase())}"><button type="button" role="menuitem" data-pm="${x.id}">${esc(modelShort(x.name))}</button></li>`)}`);
+    ${folderList('pick', modelList(), x => modelFolder(x.name), x => `<li data-name="${esc(x.name.toLowerCase())}"><button type="button" role="menuitem" data-pm="${x.id}">${esc(modelShort(x.name))}</button></li>`)}`);
   wireFolders(m, $('input', m));
   place(m, cx, cy); $('input', m).focus();
   $$('.vfold', m).forEach(d => d.addEventListener('toggle', () => place(m, cx, cy)));
   $$('[data-pm]', m).forEach(b => b.onclick = async () => {
     closeMenu();
     try {
-      const x = st.models.find(y => y.id === b.dataset.pm), size = await naturalSize(x);
+      const x = await ownModel(b.dataset.pm), size = await naturalSize(x);
       const p = await q(sb.from('vtt_props').insert({ board_id: st.board.id, campaign_id: S.camp.id, model_id: x.id, x: at.x, y: at.y, size }).select().single());
       await reload(['props']); st.selProp = p.id; st.t3?.update('pieces'); refreshPanel();
       toast(st.view3d ? `Placed ${modelShort(x.name)}.` : `Placed ${modelShort(x.name)}. Turn on 🧊 3D to see it.`);
@@ -1772,9 +1800,9 @@ function modelsPanel(el) {
     ${st.light || big.length ? `<div class="card" id="mlight" style="padding:10px"><b>⚡ Faster models</b><p class="note" style="margin:4px 0">${st.light ? esc(st.light.text) : `${big.length} of your models (${(big.reduce((n, x) => n + Number(x.bytes), 0) / 1048576).toFixed(0)} MB) can be made about three times smaller, so boards open sooner for everyone. They look the same. Keep this page open until it is done.`}</p><button class="small ${st.light ? '' : 'primary'}" style="width:100%">${st.light ? 'Stop' : 'Make them lighter'}</button></div>` : ''}
     ${st.uploadSkips?.length ? `<div class="card" id="mskips" style="padding:10px"><b>Not uploaded (${st.uploadSkips.length})</b><ul style="margin:6px 0;padding-left:18px">${st.uploadSkips.map(x => `<li><b>${esc(x.name)}</b>: ${esc(x.why)}</li>`).join('')}</ul><button class="small" id="mskipsx">OK</button></div>` : ''}
     <details class="vfold vsec" data-fold="sec:models" ${secOpen('sec:models', false) ? 'open' : ''}><summary>🧊 Your models <span class="note">${st.models.length || ''}</span></summary><div class="vsec-in">
-    ${st.models.length > 8 ? '<input type="search" id="mfind" placeholder="Find a model…" aria-label="Find a model">' : ''}
-    ${folderList('models', [...st.models].sort((a, b) => a.name.localeCompare(b.name)), x => modelFolder(x.name), x => `<li data-name="${esc(x.name.toLowerCase())}"><span class="main">${esc(x.name.replace(/^.{1,40}? - (?=.)/, ''))} <span class="note">${(x.bytes / 1048576).toFixed(1)} MB</span></span>${st.board ? `<button class="small" data-place="${x.id}" title="Put it on this board as scenery">➕ Place</button>` : ''}<button class="small" data-mren="${x.id}" aria-label="Rename ${esc(x.name)}" title="Rename. Name it &quot;Folder - Name&quot; to put it in a folder.">✏️</button><button class="small danger" data-mdel="${x.id}" aria-label="Delete ${esc(x.name)}">🗑</button></li>`, { empty: 'No models yet.', sort: true })}
-    <p class="note" style="margin:4px 0">A model named "Building - Tavern" goes in the folder Building. Use ✏️ to rename or move one.</p></div></details>
+    ${modelList().length > 8 ? '<input type="search" id="mfind" placeholder="Find a model…" aria-label="Find a model">' : ''}
+    ${folderList('models', modelList(), x => modelFolder(x.name), x => `<li data-name="${esc(x.name.toLowerCase())}"><span class="main">${esc(x.name.replace(/^.{1,40}? - (?=.)/, ''))} <span class="note">${(x.bytes / 1048576).toFixed(1)} MB</span></span>${st.board ? `<button class="small" data-place="${x.id}" title="Put it on this board as scenery">➕ Place</button>` : ''}${x.site ? '' : `<button class="small" data-mren="${x.id}" aria-label="Rename ${esc(x.name)}" title="Rename. Name it &quot;Folder - Name&quot; to put it in a folder.">✏️</button><button class="small danger" data-mdel="${x.id}" aria-label="Delete ${esc(x.name)}">🗑</button>`}</li>`, { empty: 'No models yet.', sort: true })}
+    <p class="note" style="margin:4px 0">A model named "Building - Tavern" goes in the folder Building. Use ✏️ to rename or move one. The doors come with the site: right-click one on the board to open or close it.</p></div></details>
     ${st.board ? `<details class="vfold vsec" data-fold="sec:props" data-small="1" ${secOpen('sec:props', true) || sel ? 'open' : ''}><summary>🏝 Scenery on this board <span class="note">${st.props.length || ''}</span></summary><div class="vsec-in">
     ${folderList('props', st.props, p => modelFolder(name(p.model_id)), p => `<li class="${p.id === st.selProp ? 'sel' : ''}"><a href="#" class="main" data-psel="${p.id}">${p.locked ? '🔒 ' : ''}${esc(name(p.model_id))}</a>${p.hidden ? '<span class="tag gm">hidden</span>' : ''}</li>`, { empty: 'Nothing placed yet.', sort: true, open: p => p.id === st.selProp })}</div></details>
     ${sel ? `<div class="card" style="padding:10px"><b>${sel.locked ? '🔒 ' : ''}${esc(name(sel.model_id))}</b>
@@ -1782,6 +1810,7 @@ function modelsPanel(el) {
       <label class="fld"><span>Size (squares across)</span><input type="number" id="psize" min="0.1" max="200" step="0.5" value="${sel.size}" ${sel.locked ? 'disabled' : ''}></label>
       <label class="fld"><span>Turn: <b id="pturnv">${Math.round(sel.turn)}°</b></span><input type="range" id="pturn" min="0" max="345" step="15" value="${Math.round(sel.turn / 15) * 15 % 360}" ${sel.locked ? 'disabled' : ''}></label>
       <label class="fld"><span>Height above the ground (squares)</span><input type="number" id="plift" min="-50" max="200" step="0.5" value="${sel.lift}" ${sel.locked ? 'disabled' : ''}></label>
+      ${isDoor(sel) ? `<label class="check"><input type="checkbox" id="popen" ${sel.is_open ? 'checked' : ''}> 🚪 The door is open</label>` : ''}
       <label class="check"><input type="checkbox" id="psolid" ${sel.solid ? 'checked' : ''}> ⛰ Solid (tokens stand on top of it, like a ship's deck)</label>
       <label class="check"><input type="checkbox" id="pgrid" ${sel.grid !== false ? 'checked' : ''}> ▦ Grid on its top (when the board has a grid)</label>
       ${'fog_mode' in sel ? `<label class="check"><input type="checkbox" id="pfog" ${sel.fog_mode === 'shape' ? 'checked' : ''}> ☁ Players see its shape under fog (otherwise each part stays invisible until you reveal it)</label>` : ''}
@@ -1805,8 +1834,8 @@ function modelsPanel(el) {
   wireFolders(el, $('#mfind', el));
   const ok = $('#mskipsx', el); if (ok) ok.onclick = () => { st.uploadSkips = null; modelsPanel(el); };
   $$('[data-place]', el).forEach(b => act(b, async () => {
-    const size = await naturalSize(st.models.find(x => x.id === b.dataset.place));
-    const p = await q(sb.from('vtt_props').insert({ board_id: st.board.id, campaign_id: S.camp.id, model_id: b.dataset.place, x: 0.5, y: 0.5, size }).select().single());
+    const x = await ownModel(b.dataset.place), size = await naturalSize(x);
+    const p = await q(sb.from('vtt_props').insert({ board_id: st.board.id, campaign_id: S.camp.id, model_id: x.id, x: 0.5, y: 0.5, size }).select().single());
     await reload(['props']); st.selProp = p.id; st.t3?.update('pieces'); modelsPanel(el);
     if (!st.view3d) toast('Placed. Turn on 🧊 3D to see it.');
   }));
@@ -1834,6 +1863,7 @@ function modelsPanel(el) {
   $('#plift', el).onchange = e => save({ lift: Math.max(-50, Math.min(200, +e.target.value || 0)) });
   $('#phid', el).onchange = e => save({ hidden: e.target.checked }, true);
   $('#plock', el).onchange = e => save({ locked: e.target.checked }, true);
+  const po = $('#popen', el); if (po) po.onchange = e => save({ is_open: e.target.checked });
   $('#psolid', el).onchange = e => save({ solid: e.target.checked });
   $('#pgrid', el).onchange = e => save({ grid: e.target.checked });
   const pf = $('#pfog', el); if (pf) pf.onchange = e => save({ fog_mode: e.target.checked ? 'shape' : 'hide' });

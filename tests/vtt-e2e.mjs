@@ -329,12 +329,12 @@ await step('the DM uploads a 3D model; players can only load it once it is in pl
   await tab(gm, 'models');
   await gm.setInputFiles('#mup input[type=file]', { name: 'tower.glb', mimeType: 'application/octet-stream', buffer: glbBox(3) });
   await gm.fill('#mup input[name=name]', 'Tower'); await gm.click('#mup button');
-  await gm.waitForSelector('[data-place]');
+  await gm.waitForSelector('[data-mren]');
   const path = psql(`select path from vtt_models where campaign_id = '${cid}'`);
   const sb = await asPlayer(mara);
   const check = async () => ({ rows: (await sb.from('vtt_models').select('id').eq('campaign_id', cid)).data.length, file: !(await sb.storage.from('files').createSignedUrl(path, 60)).error });
   let c = await check(); if (c.rows || c.file) throw new Error('player could read a model not in play: ' + JSON.stringify(c));
-  await gm.click('[data-place]'); await gm.waitForSelector('#psize');
+  await gm.click('li:has([data-mren]) [data-place]'); await gm.waitForSelector('#psize');
   const placed = await gm.inputValue('#psize'); if (placed !== '1.3') throw new Error('a 2 m wide model should start 1.3 squares across, got ' + placed);
   c = await check(); if (c.rows !== 1 || !c.file) throw new Error('player could not read a model in play: ' + JSON.stringify(c));
   await gm.check('#phid'); await gm.waitForSelector('[data-psel] + .tag');
@@ -373,20 +373,20 @@ await step('the DM uploads several models at once; bad files are listed and the 
   await gm.click('#mskipsx');
 });
 await step('models sort into folders by name, and the DM can move one by renaming it', async () => {
-  // Tower, Pier, Crab, Rock, Buoy: all in Scenery, so no folders yet.
-  if (await gm.locator('[data-fkind=models]').count()) throw new Error('one folder should be a plain list');
+  // Tower, Pier, Crab, Rock, Buoy: all in Scenery. The site's own models are listed beside them, without rename or delete.
+  if (await gm.locator('[data-fold="models:Scenery"] [data-mren]').count() !== 5 || await gm.locator('[data-fold="models:Door"] [data-place]').count() !== 6 || await gm.locator('[data-fold="models:Door"] [data-mren]').count()) throw new Error('wrong lists of models');
   for (const [from, to] of [['Crab', 'Creature - Crab'], ['Rock', 'Nature - Rock'], ['Buoy', 'Harbor - Buoy']]) {
     await gm.click(`[data-mren][aria-label="Rename ${from}"]`); await gm.fill('#mrf input[name=name]', to); await gm.click('#mrf button.primary');
     await gm.waitForFunction(() => !document.querySelector('#dlg[open]'));
   }
   await gm.waitForSelector('.vfold[data-fold="models:Harbor"]');
   const folders = await gm.$$eval('[data-fkind=models] > .vfold > summary', s => s.map(x => x.textContent.trim()));
-  if (folders.join('|') !== '📁 Creature 1|📁 Harbor 1|📁 Nature 1|📁 Scenery 2') throw new Error('wrong folders: ' + folders.join('|'));
+  if (folders.join('|') !== '📁 Creature 1|📁 Door 6|📁 Harbor 1|📁 Nature 1|📁 Ruins 1|📁 Scenery 2') throw new Error('wrong folders: ' + folders.join('|'));
   if (await gm.textContent('[data-fold="models:Creature"] .main') !== 'Crab 0.0 MB') throw new Error('the folder name should not repeat in the row');
   // Close one; it stays closed after the panel redraws.
   await gm.click('[data-fold="models:Scenery"] > summary'); await tab(gm, 'tokens'); await tab(gm, 'models');
   if (await gm.$eval('[data-fold="models:Scenery"]', d => d.open)) throw new Error('a closed folder opened again');
-  if (await gm.isVisible('#mfind')) throw new Error('search box shown for a short list');
+  if (!await gm.isVisible('#mfind')) throw new Error('no search box for a long list');
   // "Your models" folds away like "Add 3D models", and stays folded.
   await gm.click('[data-fold="sec:models"] > summary'); await tab(gm, 'tokens'); await tab(gm, 'models');
   if (await gm.isVisible('[data-mren]')) throw new Error('the models list did not fold away');
