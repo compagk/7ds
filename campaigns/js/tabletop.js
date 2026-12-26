@@ -19,6 +19,7 @@ import { askItem } from './askgm.js';
 import { seaPlay } from './seaplay.js';
 import { storyFights, fightArgs } from './storyfights.js';
 import { GROUNDS } from './grounds.js';
+import { boardFolder, boardShort, playerTitle, questBoard } from './boardnames.js';
 import { readHref, readLink } from './popout.js';
 import { tumble } from './throw.js';
 import { lighter, modelLoader } from './glb.js';
@@ -370,8 +371,7 @@ const dmView = () => st.gm && !st.preview;
 function drawTitle() {
   const b = st.board;
   const onTable = b && st.state.board_id === b.id;
-  // Names of boards made for a fight, or on the fly, may tell players what is coming, so they never see those.
-  $('#vtitle', st.m).textContent = !b || (!dmView() && /^(Encounters|On the fly) - /.test(b.name)) ? 'The table' : dmView() ? b.name : b.name.replace(/^(Cities|My boards) - /, '');
+  const title = $('#vtitle', st.m); title.textContent = dmView() && b ? b.name : playerTitle(b?.name); title.title = dmView() && b ? b.name : '';
   const run = $('#vrun', st.m), x = b && fightOn(b.id);
   if (run) { run.hidden = !x || st.preview || !!st.fight?.running(); if (x) { run.textContent = '⚔️ Run this encounter'; run.title = x.e.name; } }
   const put = $('#vput', st.m);
@@ -1046,7 +1046,7 @@ function linkPicker(cx, cy, p) {
   const m = showMenu(cx, cy, 'Link to a board', []);
   m.classList.add('vctx-pick');
   m.insertAdjacentHTML('beforeend', `${others.length > 8 ? '<input type="search" placeholder="Find a board…" aria-label="Find a board">' : ''}
-    ${folderList('linkpick', inOrder(others), boardFolder, b => `<li data-name="${esc(b.name.toLowerCase())}"><button type="button" role="menuitem" data-lb="${b.id}">${b.id === p.link_board ? '✓ ' : ''}${esc(b.name)}</button></li>`)}`);
+    ${folderList('linkpick', inOrder(others), boardFolder, b => `<li data-name="${esc(boardWords(b))}"><button type="button" role="menuitem" data-lb="${b.id}" title="${esc(b.name)}">${b.id === p.link_board ? '✓ ' : ''}${esc(boardShort(b.name))}</button></li>`)}`);
   wireFolders(m, $('input', m)); place(m, cx, cy); ($('input', m) || $('[data-lb]', m))?.focus();
   $$('[data-lb]', m).forEach(btn => btn.onclick = async () => {
     closeMenu();
@@ -1377,8 +1377,6 @@ const FOLD_KEY = '7ds-vtt-folders';
 const foldState = () => { try { return JSON.parse(localStorage.getItem(FOLD_KEY)) || {}; } catch { return {}; } };
 // Models and scenery: "Building - Tavern" goes in the folder "Building". Rename one to move it.
 const modelFolder = n => (/^(.{1,40}?) - ./.exec(n || '')?.[1].trim()) || 'Scenery';
-// Boards: "Folder - Name" like models, else the letters of a book map's code ("T02 · Harbor" → "T maps").
-const boardFolder = b => { const m = /^(.{1,40}?) - ./.exec(b.name); if (m) return m[1].trim(); const c = /^([A-Z]+)(?:-[A-Z]+)*-?\d/.exec(b.name); return c ? `${/^MAP-/.test(b.name) ? b.name.split(/-\d/)[0] : c[1]} maps` : 'Boards'; };
 // Handouts: the group a book handout came from ("Player maps · Adventure Book, page 203").
 const handoutFolder = h => (/^(.{1,40}?) · Adventure Book, page \d+/.exec(h.body || '')?.[1]) || 'Your handouts';
 const TOKEN_FOLDERS = { pc: 'Party', npc: 'NPCs', monster: 'Monsters', marker: 'Markers' };
@@ -1432,8 +1430,9 @@ function boardsPanel(el) {
   el.innerHTML = `<button class="primary small" id="nb" style="width:100%">➕ New board</button>
     <button class="small" id="nland" style="width:100%;margin-top:6px">🏔 New board from a landscape</button>
     ${hasAssistant() ? '<button class="small" id="nbdesign" style="width:100%;margin-top:6px" title="Describe a scene to your GM assistant, copy the board it makes and paste it here">🧙 Paste a board from the GM assistant</button>' : ''}
-    ${st.boards.length > 8 ? '<input type="search" id="bfind" placeholder="Find a board…" aria-label="Find a board" style="margin-top:6px">' : ''}
-    ${folderList('boards', inOrder(st.boards), boardFolder, b => { const x = fightOn(b.id); return `<li class="${b.id === st.editId ? 'sel' : ''}" data-name="${esc((b.name + ' ' + (x?.scene || '')).toLowerCase())}"><a href="#" class="main" data-b="${b.id}">${x ? `⚔️ ${x.n ? x.n + '. ' : ''}${esc(b.name.replace(/^Encounters - /, ''))}` : esc(b.name)}${b.id === onTable ? ' <span class="tag ok">on the table</span>' : ''}${x?.n ? `<span class="note" style="display:block">${esc(x.scene)}${x.page ? `, page ${esc(x.page)}` : ''}</span>` : ''}</a></li>`; }, { empty: 'No boards yet.', open: b => b.id === st.editId || b.id === onTable })}
+    ${st.boards.length > 8 ? '<input type="search" id="bfind" placeholder="Find a board: quest, place or landscape" aria-label="Find a board" style="margin-top:6px">' : ''}
+    ${folderList('boards', inOrder(st.boards), boardFolder, b => { const x = fightOn(b.id), about = [x?.n && `${x.scene}${x.page ? `, page ${x.page}` : ''}`, landName(b)].filter(Boolean).join(' · ');
+      return `<li class="${b.id === st.editId ? 'sel' : ''}" data-name="${esc(boardWords(b))}"><a href="#" class="main" data-b="${b.id}" title="${esc(b.name)}">${x ? `⚔️ ${x.n ? x.n + '. ' : ''}` : ''}${esc(boardShort(b.name))}${b.id === onTable ? ' <span class="tag ok">on the table</span>' : ''}${about ? `<span class="note" style="display:block">${esc(about)}</span>` : ''}</a></li>`; }, { empty: 'No boards yet.', open: b => b.id === st.editId || b.id === onTable })}
     ${st.board ? `<div class="card" style="padding:10px"><h3 style="margin-top:0">${esc(st.board.name)}</h3>
       ${fightOn(st.board.id) ? `<button class="primary" id="brun" style="width:100%;margin-bottom:6px" ${st.fight?.running() ? 'disabled title="A fight is already running"' : ''}>⚔️ Run this encounter</button><p class="note" style="margin:0 0 6px">Starts the fight with the foes already standing here, hidden until you show them. Players see the board once you put it on the table, and the party arrives in its starting place.</p>` : ''}
       ${st.board.id === onTable ? '<button class="small" id="offt" style="width:100%">Take off the table</button>' : '<button class="small primary" id="ont" style="width:100%">🎲 Put on the table</button>'}
@@ -1523,10 +1522,14 @@ async function boardDialog(b) {
 // A new board with one of the painted landscapes: its ground and heights, and nothing standing on it.
 // The boards already made with that landscape are not touched.
 // (Boards the GM assistant made have a ground of their own, kept with the campaign's files.)
-const groundOf = b => GROUNDS.find(g => g.path === b.map_path) || (ownLand(b.map_path) ? { id: b.map_path, name: b.name.replace(/^.{1,40}? - /, ''), grid: b.grid, path: b.map_path } : null);
+const groundOf = b => GROUNDS.find(g => g.path === b.map_path) || (ownLand(b.map_path) ? { id: b.map_path, name: boardShort(b.name), grid: b.grid, path: b.map_path } : null);
+// Boards are named after their quests, so the plain name of the land ("Forest clearing") stands beside them, and a
+// search finds them by either, by the fight or by its scene.
+const landName = b => GROUNDS.find(g => g.path === b.map_path)?.name || '';
+const boardWords = b => { const x = fightOn(b.id); return [b.name, landName(b), x?.e.name, x?.scene, x?.quest].filter(Boolean).join(' ').toLowerCase(); };
 function landDialog(first = null) {
   const lands = [...GROUNDS, ...new Map(st.boards.filter(b => ownLand(b.map_path)).reverse().map(b => [b.map_path, groundOf(b)])).values()];
-  const from = g => st.boards.filter(b => b.map_path === g.path && !b.name.startsWith('My boards - ')).map(b => b.name.replace(/^Encounters - /, ''))[0];
+  const from = g => st.boards.filter(b => b.map_path === g.path && !b.name.startsWith('My boards - ')).map(b => b.name)[0];
   const card = g => { const used = from(g); return `<label class="vland" data-name="${esc(`${g.name} ${used || ''}`.toLowerCase())}"><input type="radio" name="land" value="${esc(g.id)}" required ${g.id === first?.id ? 'checked' : ''}><img ${g.thumb ? `src="${esc(siteFile(g.thumb))}"` : `data-file="${esc(g.path)}"`} alt="" loading="lazy"><b>${esc(g.name)}</b>${used ? `<span class="note">${esc(used)}</span>` : ''}</label>`; };
   const d = dialog(`<form id="lform"><h2>New board from a landscape</h2>
     <p class="note">You get a new, empty board: only the ground, with its hills and water in 3D. The board it comes from stays as it is.</p>
@@ -1647,7 +1650,7 @@ async function putBoard(b) {
   if (!st.fights) await loadFights();
   let x = boardFor(b);
   if (!x) {
-    x = await q(sb.from('vtt_boards').insert({ campaign_id: S.camp.id, name: b.name.slice(0, 120), map_path: b.path, grid: b.grid || 0, fog: !!b.fog, reveals: [], crop: b.crop || null }).select().single());
+    x = await q(sb.from('vtt_boards').insert({ campaign_id: S.camp.id, name: questBoard(b.quest, b.name, st.boards), map_path: b.path, grid: b.grid || 0, fog: !!b.fog, reveals: [], crop: b.crop || null }).select().single());
     await reload(['boards']); if (b.fog) toast('This map starts covered. Use ☀ Reveal to open it up as they explore.');
   }
   await goToBoard(x.id, x.id === b.id && b.start ? turnSpot(b.start, x.rotation) : null);
