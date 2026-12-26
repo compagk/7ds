@@ -75,6 +75,13 @@ await step('the DM lays the pirate ship around ours: side, distance and heading,
   const at = p => p.evaluate(() => { const s = document.querySelector('#v3dwrap').__t3.sea(); return JSON.stringify(window.__ids.map(i => { const m = s.shipAt(i); return m && [m.x, m.z, m.r].map(v => +v.toFixed(1)); })); });
   const ids = (await props()).map(p => p.id); for (const p of [G, M]) await p.evaluate(i => { window.__ids = i; }, ids); await until('the player to see the ships in the same places', async () => (await at(G)) === (await at(M)));
 });
+await step('a ship steers into another lane: the bow swings over and back, and she sails round, not through', async () => {
+  const s = (await sea()).state, fid = foeId(s); await until('the ship to lie still', () => G.evaluate(i => !document.querySelector('#v3dwrap').__t3.sea().shipAt(i).moving, fid), 40000);
+  await G.evaluate(([f, h]) => { const o = document.querySelector('#v3dwrap').__t3.sea(); window.__path = []; const t = setInterval(() => { const a = o.shipAt(f), b = o.shipAt(h); window.__path.push({ x: a.x - b.x, z: a.z - b.z, r: a.r - b.r, moving: a.moving }); if (window.__path.length > 5 && !a.moving && window.__path.some(p => p.moving)) { clearInterval(t); window.__there = true; } }, 60); }, [fid, s.home]);
+  await G.click('[data-lay="135"]'); await until('the ship to arrive', () => G.evaluate(() => window.__there), 40000); const path = await G.evaluate(() => window.__path), off = path.map(p => Math.abs(Math.atan2(Math.sin(p.r), Math.cos(p.r))));
+  assert.ok(Math.max(...off) > 0.3, 'the bow turns: ' + Math.max(...off)); assert.ok(off.at(-1) < 0.02, 'and comes back on course'); assert.ok(path.at(0).x * path.at(-1).x < 0 || path.at(0).z * path.at(-1).z < 0, 'she changed sides'); assert.ok(Math.min(...path.map(p => Math.hypot(p.x, p.z))) > 1.2, 'never through the other ship');
+  const { out } = await onDecks(); assert.equal(out.Captain, fid); await G.click('[data-lay="225"]'); await G.waitForTimeout(500);
+});
 await step('right-clicking the water sends a ship there', async () => {
   const before = new Map((await props()).map(p => [p.id, p])); await G.mouse.click(700, 330, { button: 'right' }); await G.waitForSelector('.vctx'); const items = await G.$$eval('.vctx [role=menuitem]', e => e.map(x => x.textContent)); assert.ok(items.some(i => /^⛵ /.test(i)), items.join());
   await G.locator('.vctx [role=menuitem]', { hasText: /^⛵/ }).last().click(); await until('a move', async () => (await props()).some(p => Math.hypot(p.x - before.get(p.id).x, p.y - before.get(p.id).y) > 0.001)); await G.waitForTimeout(600);
