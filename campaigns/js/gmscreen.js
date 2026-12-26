@@ -405,7 +405,7 @@ async function charCard(el, ctx) {
     if (d.system) {
       const s = d.sum || {};
       el.innerHTML = `<p class="note">${esc(p.display_name)} · ${esc(d.people)}${s.level ? ' level ' + esc(s.level) : ''} · ${esc(s.g || '')}</p><div class="row"><span>${esc(s.hpLabel || 'HP')} <b>${hp(d)}</b>/${hpMax(d)}</span></div>${bar(hp(d), hpMax(d))}${conds(d.conditions)}
-        <p>${otherLine(s.stats)}</p>${s.abilities?.length ? `<div class="gs-abil">${s.abilities.map(a => `<span><small>${esc(a[0])}</small><b>${sg(a[3])}</b></span>`).join('')}</div>` : ''}${s.saves?.length ? `<p><b>Saves:</b> ${otherLine(s.saves)}</p>` : ''}
+        <p>${otherLine(s.stats)}</p>${s.abilities?.length ? `<div class="gs-abil">${s.abilities.map(a => `<span><small>${esc(a[0])}</small><b>${typeof a[3] === 'string' ? esc(a[3]) : sg(a[3])}</b></span>`).join('')}</div>` : ''}${s.saves?.length ? `<p><b>Saves:</b> ${otherLine(s.saves)}</p>` : ''}
         ${s.skills?.length ? `<p><b>Skills:</b> ${s.skills.map(x => `<span class="${x[3] ? 'gs-prof' : ''}">${esc(x[0])} ${sg(x[1])}</span>`).join(', ')}</p>` : ''}${s.attacks?.length ? `<p><b>Attacks:</b> ${s.attacks.map(a => `${esc(a[0])}${a[2] ? ' ' + sg(a[1]) : ''}, ${esc(a[3])} ${esc(a[4])}`).join('; ')}</p>` : ''}
         ${s.casts?.length ? `<p><b>Spells:</b> ${s.casts.map(c => `${esc(c[0])}: DC ${esc(c[1])}`).join('; ')}</p>` : ''}${(d.gear || []).length ? `<p><b>Gear:</b> ${esc(d.gear.map(x => x.item + (+x.qty > 1 ? ' ×' + x.qty : '')).join(', '))}</p>` : ''}`;
       return ctx.fit();

@@ -1,6 +1,7 @@
 /* Small helpers for the character pages: light text, dice, loading a character's rules. */
 import { S, sb, $, esc, toast, dialog, q } from '../../campaigns/js/core.js';
-import { GAMES, gameById } from './games.js';
+import { GAMES, PLAY, gameById } from './games.js';
+import { further } from './dice.js';
 import { loadBuiltIn, lay } from './rulesfile.js';
 import * as store from './store.js';
 
@@ -53,12 +54,14 @@ export let mode = 'normal'; export const setMode = m => { mode = m; };
 const waits = new Map();
 addEventListener('message', e => { if (e.origin !== location.origin || e.data?.type !== '7ds-roll-result') return; const w = waits.get(e.data.id); if (!w) return; waits.delete(e.data.id); clearTimeout(w.t); e.data.error ? w.bad(new Error(e.data.error)) : w.ok(e.data); });
 /* Inside a campaign the server rolls and everyone sees it. On its own this page rolls. */
-export async function roll(label, expr, { d20 = true, under } = {}) {
+export async function roll(label, expr, { d20 = true, under, boom, grow } = {}) {
   const how = d20 ? mode : 'normal'; let total, detail;
   if (EMBED && CAMP) { const id = Math.random().toString(36).slice(2); const r = await new Promise((ok, bad) => { waits.set(id, { ok, bad, t: setTimeout(() => { waits.delete(id); bad(new Error('The campaign did not answer. Try again.')); }, 9000) }); parent.postMessage({ type: '7ds-roll', id, label, expr, mode: how }, location.origin); }); total = r.roll.total; detail = r.roll.expression; }
   else ({ total, detail } = rollHere(expr, how));
   if (d20 && mode !== 'normal') { setMode('normal'); document.dispatchEvent(new Event('mode')); }
   const verdict = under != null ? (total === 1 || total <= under && total !== 20 ? ' · <span class="tag ok">Success</span>' : ' · <span class="tag warn">Failure</span>') : '';
+  const next = boom && further(expr, total, boom); if (next?.grow) grow?.(next.grow);
+  if (next) { toast(`<b class="big">${total}</b> ${esc(label)}<br><span class="note">${esc(next.say)}</span>`, { ms: 6000 }); return roll(label, next.expr, { d20: false, boom: next.end ? null : boom, grow }); }
   toast(`<b class="big">${total}</b> ${esc(label)}${verdict}<br><span class="note">${esc(detail)}</span>`, { ms: 6000 }); return total;
 }
 
@@ -73,4 +76,4 @@ export async function myFigure(C) {
   const { openFigure } = await import('../../campaigns/js/figure.js');
   return openFigure({ sb, uid: S.user.id, id: C.ch.id, name: C.ch.name, ready: async () => { C.set(() => {}, { draw: false }); await C.flush(); if (C.state === 'error') throw new Error('Your character is not saved online yet. Check your connection and try again.'); } });
 }
-export { GAMES, gameById, store };
+export { GAMES, PLAY, gameById, store };

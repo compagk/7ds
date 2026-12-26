@@ -1,5 +1,5 @@
 /* Which page to show:
-   #/ all characters · #/new/<game> · #/build/<id>/<step> · #/sheet/<id>/<tab> · #/rules · #/credits
+   #/ all characters · #/new/<game> · #/build/<id>/<step> · #/sheet/<id>/<tab> · #/rules · #/play/<game>/<part> · #/credits
    In a campaign: ?embed=1&campaign=<id>&char=<id>#<tab>, and ?new=1&campaign=<id>&game=<game>. */
 import { $, esc, S, sb, P, EMBED, CAMP, rulesFor, store, fail } from './all.js';
 import { moving, mend } from '../../campaigns/js/fresh.js';
@@ -28,6 +28,7 @@ async function show() {
     }
     document.title = 'Characters · Plot & Party';
     if (page === 'rules') return void await (await import('./files.js')).rulesPage(m);
+    if (page === 'play') return void await (await import('./play.js')).playPage(m, a, b);
     const h = await import('./home.js'); if (page === 'credits') return void await h.credits(m); await h.home(m);
   } catch (e) { if (me === turn) oops(e); }
 }
