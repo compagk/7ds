@@ -9,7 +9,7 @@ for (const g of BOOKS) for (const { id } of JSON.parse(fs.readFileSync(new URL(`
   const h = `${g}/${id}`; await at(h);
   if (await p.locator('#all').count()) await p.click('#all'); else for (const s of (await p.locator('#part details summary').all()).slice(0, 5)) await s.click();
   await p.waitForFunction(() => ![...document.querySelectorAll('#part details[open] .body')].some(x => !x.innerHTML || x.textContent === 'Opening…'));
-  assert.ok(await p.evaluate(() => document.documentElement.scrollWidth) <= 390, `${h} is too wide`); assert.deepEqual((await p.textContent('#part')).match(/.{20}(\*\*|undefined|\]\(|page XX).{10}/g) || [], [], h);
+  assert.ok(await p.evaluate(() => document.documentElement.scrollWidth) <= 390, `${h} is too wide`); assert.deepEqual((await p.innerText('#part')).match(/.{20}(\*\*|undefined|\]\(|page XX).{10}/g) || [], [], h);
 }
 await at('pf2e/monsters'); await p.fill('#find', 'goblin war'); await p.waitForFunction(() => document.querySelectorAll('#rows details').length < 12); await p.click('#rows summary:has-text("Goblin Warrior")'); await p.waitForSelector('#rows .body >> text=Dogslicer');
 assert.match(p.url(), /monsters\/goblin-warrior$/); const url = p.url(); await p.goto('about:blank'); await p.goto(url); await p.waitForSelector('details[open] >> text=Goblin Scuttle');
