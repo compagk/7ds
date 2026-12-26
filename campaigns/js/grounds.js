@@ -5,6 +5,7 @@
 const KINDS = {
   "Harbors and shores": [
     ["01", "Harbor quay with a pier", 11],
+    ["43", "Harbor quay with a pier and open water", 30],
     ["12", "Wooden dock and shore", 12],
     ["21", "Waterfront with three piers", 19],
     ["25", "Shipyard slipway", 15]],
