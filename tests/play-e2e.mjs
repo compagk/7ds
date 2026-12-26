@@ -126,7 +126,7 @@ await step('revealing a creature shows its token and keeps the turn; hiding does
 });
 await step('a token outside the fight still opens its settings', async () => {
   const o = ok(await gm.sb.from('vtt_tokens').insert({ board_id: board.id, campaign_id: cid, label: 'Barrel', kind: 'marker', x: 0.3, y: 0.7 }).select().single());
-  await G.click('.vtok[aria-label="Barrel"]'); await G.waitForSelector('#tf'); await G.click('#tcancel'); ok(await gm.sb.from('vtt_tokens').delete().eq('id', o.id));
+  await G.click('.vtok[aria-label="Barrel"] span'); await G.waitForSelector('#tf'); await G.click('#tcancel'); ok(await gm.sb.from('vtt_tokens').delete().eq('id', o.id));
 });
 await step('on a tablet and a phone the DM taps through a turn: nothing is covered or off the screen', async () => {
   for (const [w, h, rows] of [[1180, 820, 70], [820, 1180, 70], [390, 844, 70]]) {

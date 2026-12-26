@@ -334,6 +334,17 @@ export async function open3d(wrap, ctx) {
     const tex = new T.CanvasTexture(cv); tex.colorSpace = T.SRGBColorSpace;
     const s = new T.Sprite(new T.SpriteMaterial({ map: tex, depthTest: false, transparent: true })); s.renderOrder = 5; return s;
   }
+  // A place's name on its own, floating above the spot (no token). The picture is as wide as the
+  // name, so a long one stays readable and clicks land only on the label itself.
+  function nameTag(t, across, see) {
+    const text = t.label + (t.hidden ? ' (hidden)' : ''), cv = document.createElement('canvas'), g = cv.getContext('2d'), font = '700 60px "Alegreya Sans", sans-serif';
+    g.font = font; const w = cv.width = Math.min(1400, Math.ceil(g.measureText(text).width) + 52), h = cv.height = 92;
+    g.font = font; g.fillStyle = 'rgba(11,22,32,.82)'; g.beginPath(); g.roundRect(0, 0, w, h, 26); g.fill();
+    g.fillStyle = '#f6ecd3'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(text, w / 2, h / 2 + 3, w - 40);
+    const tex = new T.CanvasTexture(cv); tex.colorSpace = T.SRGBColorSpace;
+    const s = new T.Sprite(new T.SpriteMaterial({ map: tex, depthTest: false, transparent: true, opacity: see < 1 ? 0.65 : 1 })), k = across * 0.4 / h;
+    s.renderOrder = 5; s.scale.set(w * k, h * k, 1); s.position.y = across * 1.1; return s;
+  }
   function standee(t, across, see) {
     const cv = Object.assign(document.createElement('canvas'), { width: 128, height: 128 }), g = cv.getContext('2d');
     g.fillStyle = t.color; g.beginPath(); g.arc(64, 64, 60, 0, Math.PI * 2); g.fill();
@@ -352,17 +363,19 @@ export async function open3d(wrap, ctx) {
     const toks = ctx.tokens(), seen = new Set();
     for (const t of toks) {
       seen.add(t.id);
-      const fig = t.model_id ? null : ctx.figure(t), sig = [t.model_id || fig?.id, fig?.turn, t.size, t.color, t.label, t.hidden, cellW].join('|');
+      const only = ctx.labelOnly(t), fig = t.model_id ? null : ctx.figure(t), sig = [t.model_id || fig?.id, fig?.turn, t.size, t.color, t.label, t.hidden, only, cellW].join('|');
       let o = tokObjs.get(t.id);
       if (!o || o.userData.sig !== sig) {
         if (o) { tokensG.remove(o); freePiece(o); }
-        o = new T.Group(); o.userData = { kind: 'token', id: t.id, sig }; tokObjs.set(t.id, o); tokensG.add(o);
+        o = new T.Group(); o.userData = { kind: 'token', id: t.id, sig, only }; tokObjs.set(t.id, o); tokensG.add(o);
         const across = Math.max(0.6, t.size * cellW), see = t.hidden ? 0.45 : 1;
+        if (only) o.add(nameTag(t, across, see)); else {
         const base = new T.Mesh(new T.CylinderGeometry(across * 0.46, across * 0.5, Math.max(0.15, across * 0.06), 32), new T.MeshStandardMaterial({ color: t.color, transparent: see < 1, opacity: see }));
         base.position.y = Math.max(0.15, across * 0.06) / 2; base.castShadow = true; o.add(base);
         const tag = label(t.label + (t.hidden ? ' (hidden)' : '')); tag.scale.set(across * 2.2, across * 0.55, 1); o.add(tag);
         if (t.model_id || fig) (fig ? placeFigure(fig, across, see) : placeModel(t.model_id, across * 0.9, see)).then(m => { if (m && tokObjs.get(t.id) === o) { o.add(m); const h = new T.Box3().setFromObject(m).getSize(new T.Vector3()).y; tag.position.y = h + across * 0.4; arrived(); } else if (!m && tokObjs.get(t.id) === o) { o.add(standee(t, across, see)); tag.position.y = across * 1.45; redraw(); } });
         else { o.add(standee(t, across, see)); tag.position.y = across * 1.45; }
+        }
       }
       o.userData.turn = -(t.turn || 0) * Math.PI / 180; if (!sea) o.rotation.y = o.userData.turn; // (a ship's deck turns too: sea3d.js adds the two)
       if (sea) { const [x, z] = toWorld(t.x, t.y); o.position.x = x; o.position.z = z; } // (elsewhere it is put in place below, once the scenery is)
@@ -502,7 +515,9 @@ export async function open3d(wrap, ctx) {
   let drag = null;
   const itemOf = h => { const u = owner(h.object).userData; return (u.kind === 'token' ? ctx.tokens() : ctx.props()).find(x => x.id === u.id); };
   // A mast or rail that can't be moved doesn't get in the way of the token just behind it.
+  // A floating label is drawn over everything, so the DM's click takes the label that shows there.
   function past(hits) {
+    const tag = hits.find(x => owner(x.object).userData.only); if (tag) return tag;
     const h = hits[0]; if (!h || owner(h.object).userData.kind !== 'prop' || !itemOf(h)?.locked) return h;
     return hits.find(x => owner(x.object).userData.kind === 'token' && x.distance < h.distance + cellW * 3) || h;
   }
@@ -515,6 +530,12 @@ export async function open3d(wrap, ctx) {
     if (top) hit.copy(top.point); else if (!floor(hit)) return null;
     if (Math.abs(hit.x) > W / 2 + 1e-6 || Math.abs(hit.z) > D / 2 + 1e-6) return null;
     const [x, y] = toMap(hit.x, hit.z); return { x, y };
+  }
+  // What a click can take hold of. Players can't move scenery or place names, so those never get in
+  // the way of their own token.
+  function handles() {
+    const dm = ctx.canEditProps();
+    return ray.intersectObjects(dm ? [tokensG, propsG] : [tokensG], true).filter(h => { const o = owner(h.object); return o?.visible && (dm || !o.userData.only || ctx.canMoveToken(itemOf(h))); });
   }
   let painting = null;
   renderer.domElement.addEventListener('pointerdown', e => {
@@ -545,7 +566,7 @@ export async function open3d(wrap, ctx) {
     if (e.button !== 0 || e.ctrlKey) return;
     if (painting) return;
     pointer(e);
-    const hits = ray.intersectObjects(ctx.canEditProps() ? [tokensG, propsG] : [tokensG], true).filter(h => owner(h.object)?.visible);
+    const hits = handles();
     let h = hits[0]; if (!h) { if (ctx.canEditProps()) ctx.selectProp(null); return; }
     h = past(hits);
     const o = owner(h.object), k = o.userData.kind, item = itemOf(h);
@@ -604,7 +625,7 @@ export async function open3d(wrap, ctx) {
   // What is under a spot of the screen: a token or scenery piece, or else the spot on the map.
   function pick(cx, cy) {
     pointer({ clientX: cx, clientY: cy });
-    const hits = ray.intersectObjects(ctx.canEditProps() ? [tokensG, propsG] : [tokensG], true).filter(h => owner(h.object)?.visible);
+    const hits = handles();
     const o = hits.length && owner(past(hits).object);
     let at = null;
     if (sea && ray.ray.intersectPlane(plane, hit)) { const [x, y] = toMap(Math.max(-W / 2, Math.min(W / 2, hit.x)), Math.max(-D / 2, Math.min(D / 2, hit.z))); at = { x, y }; } // (far out counts as the edge)
@@ -811,6 +832,12 @@ export async function open3d(wrap, ctx) {
       const o = (kind === 'token' ? tokObjs : propObjs).get(id); if (!o) return null;
       const v = o.position.clone(); if (sliding.has(o)) v.copy(o.userData.goal); v.y += 0.1; v.project(camera); const r = renderer.domElement.getBoundingClientRect();
       return { x: r.left + (v.x + 1) / 2 * r.width, y: r.top + (1 - v.y) / 2 * r.height };
+    },
+    // The middle of a floating label on screen, and what else its token draws (used by the browser tests).
+    labelOf(id) {
+      const o = tokObjs.get(id), s = o?.userData.only && o.children.find(c => c.isSprite); if (!s) return null;
+      const v = s.getWorldPosition(new T.Vector3()).project(camera), r = renderer.domElement.getBoundingClientRect();
+      return { x: r.left + (v.x + 1) / 2 * r.width, y: r.top + (1 - v.y) / 2 * r.height, parts: o.children.length };
     },
     // The colour drawn at a spot of the map (x, y = 0..1), for the browser tests.
     sample(x, y) {

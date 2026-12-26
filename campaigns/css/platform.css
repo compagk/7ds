@@ -459,12 +459,19 @@ body:has(.vtt.gm) #toasts{right:auto;bottom:auto;left:50%;top:190px;transform:tr
 #vmap{display:block;max-width:none;pointer-events:none}
 .vtt-blank{width:100%;height:100%;background:repeating-linear-gradient(45deg,#d9c9a3 0 20px,#d2c098 20px 40px)}
 .vtt-board canvas{position:absolute;left:0;top:0;pointer-events:none}
-#vtokens{position:absolute;inset:0}
+#vtokens{position:absolute;inset:0;isolation:isolate}
 .vtok{position:absolute;min-height:0;padding:0;border-radius:50%;border:2px solid #fff;color:#fff;font-weight:800;box-shadow:0 1px 4px rgba(0,0,0,.6);display:flex;align-items:center;justify-content:center;cursor:grab;line-height:1}
 .vtok>span{position:absolute;top:100%;left:50%;transform:translateX(-50%);margin-top:2px;white-space:nowrap;font-size:11px;font-weight:700;background:rgba(0,0,0,.65);color:#fff;padding:1px 5px;border-radius:5px;pointer-events:none}
 .vface{position:absolute;inset:0;pointer-events:none}
 .vface::after{content:'';position:absolute;left:50%;bottom:1px;margin-left:-4px;border:4px solid transparent;border-top:5px solid #fff;border-bottom:0}
 .vtok.hid{opacity:.45;border-style:dashed}
+/* a place's name on its own: no token, the label floats just above the spot */
+.vtok.vname{background:none;border-color:transparent;box-shadow:none;outline:none;animation:none;pointer-events:none}
+.vtok.vname>span{top:auto;bottom:50%;margin:0 0 3px;padding:2px 7px;background:rgba(11,22,32,.82);color:#f6ecd3;pointer-events:auto;line-height:1.2}
+.vtok.vname.hid{opacity:.7}.vtok.vname.hid>span{outline:1px dashed #f6ecd3}
+.vtok:not(.vname){z-index:1} /* people stay on top, easy to take hold of */
+.vtok.vname:focus-visible>span{outline:2px solid var(--gold)}
+.vtok.vname.lit>span{box-shadow:0 0 0 3px var(--c)}
 .vtok.mine{outline:3px solid var(--gold);outline-offset:1px}
 .vtt.player .vtok:not(.mine){cursor:default}
 #vsel{position:absolute;border:2px dashed #fff;pointer-events:none}
