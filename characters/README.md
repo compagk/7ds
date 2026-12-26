@@ -40,7 +40,7 @@ Only rules their publishers released for reuse are here. The credits each licens
 and must stay there.
 
 - `dnd5e-2024`, `dnd5e-2014`: SRD 5.2.1 and SRD 5.1, CC BY 4.0
-- `pf2e`, `sf2e`: ORC License. Neutral names on purpose: Paizo's trademarks appear only in the required credits
+- `pf2e`, `sf2e`: ORC License. Names that hint at the game on purpose: Paizo's trademarks appear only in the required credits
 - `fate`, `fitd`: CC BY 3.0
 - `cairn2e`: CC BY-SA 4.0, and that rules file is shared under the same license
 
