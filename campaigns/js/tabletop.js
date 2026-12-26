@@ -18,7 +18,7 @@ import { showMenu, closeMenu, place } from './menu.js';
 import { askItem } from './askgm.js';
 import { seaPlay } from './seaplay.js';
 import { storyFights, fightArgs } from './storyfights.js';
-import { GROUNDS } from './grounds.js';
+import { GROUNDS, GROUND_KINDS } from './grounds.js';
 import { boardFolder, boardShort, playerTitle, questBoard } from './boardnames.js';
 import { readHref, readLink } from './popout.js';
 import { tumble } from './throw.js';
@@ -104,9 +104,11 @@ export async function tablePage(m) {
     if (toOpen) { if (st.boards.some(b => b.id === toOpen)) openBoard(toOpen).catch(fail); else toast('That board is gone.', { err: true }); }
     const toRun = sessionStorage.getItem('7ds-run-fight'); sessionStorage.removeItem('7ds-run-fight'); // sent here to run a fight on its board
     loadFights().then(() => { const x = toRun && fightOn(toRun); if (x) return runFight(x); if (toRun) toast('That board is gone. Start the fight from the Fight list instead.', { err: true }); }).catch(fail);
+    const newFor = sessionStorage.getItem('7ds-new-board'); sessionStorage.removeItem('7ds-new-board'); // or to make a board for a quest
     const design = sessionStorage.getItem('7ds-board-design'); sessionStorage.removeItem('7ds-board-design'); // sent here by a board link from the GM assistant
     if (guided) { openTab('guide'); const b = JSON.parse(guided); if (b) putBoard(b).catch(fail); }
     else if (design) newDesign(design).catch(fail);
+    else if (newFor) { openTab('boards'); landDialog(null, newFor); }
     else if (toRun) { /* the board comes up once the fights are known */ }
     else if (st.early) openTab(st.early);
     else if (!st.board) openTab('boards'); // nothing to look at yet: start with the list of maps
@@ -1441,7 +1443,7 @@ function boardsPanel(el) {
       <div class="row"><button class="small" id="fogall">Reveal all</button><button class="small" id="fognone">Hide all</button></div>
       <p class="note" style="margin:6px 0 0">${st.board.crop ? 'The map is cropped: everyone sees just that part, blown up. 🗺 Whole map (above the map) shows you all of it.' : 'Players see the whole map. Use ✂️ Crop view to show them just part of it.'}</p>
       ${st.board.crop ? '<button class="small" id="cropclear" style="width:100%">Remove the crop (everyone sees the whole map)</button>' : ''}
-      <div class="row" style="margin-top:6px"><button class="small" id="bedit">Rename or change map</button>${groundOf(st.board) ? '<button class="small" id="bland" title="A new board with this ground and nothing on it. This board stays as it is.">🏔 New board from this landscape</button>' : ''}<button class="small danger" id="bdel">Delete</button></div>
+      <div class="row" style="margin-top:6px"><button class="small" id="bedit">Rename or change map</button>${groundOf(st.board) ? '<button class="small" id="bland" title="A new board with this ground and nothing on it. This board stays as it is.">🏔 New board from this landscape</button>' : ''}${st.sea?.state() ? '' : '<button class="small" id="bcopy" title="A second board with the same ground, scenery and creatures. This board stays as it is.">📄 Copy this board</button>'}<button class="small danger" id="bdel">Delete</button></div>
       <p class="note">Use ☀ Reveal and ☁ Hide above the map to open or close areas: drag a ▭ Box, or pick 🖌 Brush to paint like an eraser (Reveal) or paint fog back on (Hide). Alt-click (or 📍) pings a spot for everyone.</p></div>` : ''}`;
   act($('#nb', el), () => boardDialog());
   act($('#nland', el), () => landDialog());
@@ -1471,6 +1473,7 @@ function boardsPanel(el) {
   act($('#fogall', el), async () => { b.reveals = [{ x: 0, y: 0, w: 1, h: 1 }]; drawFog(); await saveBoard(b.id, { reveals: b.reveals }); });
   act($('#fognone', el), async () => { b.reveals = []; b.fog = true; drawFog(); await saveBoard(b.id, { reveals: [], fog: true }); boardsPanel(el); });
   act($('#bedit', el), () => boardDialog(b));
+  act($('#bcopy', el), async () => (await import('./boardcopy.js')).copyDialog(b, landName(b), async id => { sync('boards'); await reload(); refreshPanel(); await openBoard(id); toast('Your copy is ready. Only you see it.'); }));
   if (groundOf(b)) act($('#bland', el), () => landDialog(groundOf(b)));
   act($('#cropclear', el), async () => { await saveBoard(b.id, { crop: null }); b.crop = null; layout(); boardsPanel(el); });
   act($('#bdel', el), async () => { if (!await confirmBox(`Delete the board "${esc(b.name)}" and its tokens?`, 'Delete', true)) return; await q(sb.from('vtt_boards').delete().eq('id', b.id)); if (fightOn(b.id)?.node === null) await (await import('./boardmake.js')).forgetFight(b.id); sync('boards'); st.editId = null; await reload(); boardsPanel(el); });
@@ -1527,24 +1530,34 @@ const groundOf = b => GROUNDS.find(g => g.path === b.map_path) || (ownLand(b.map
 // search finds them by either, by the fight or by its scene.
 const landName = b => GROUNDS.find(g => g.path === b.map_path)?.name || '';
 const boardWords = b => { const x = fightOn(b.id); return [b.name, landName(b), x?.e.name, x?.scene, x?.quest].filter(Boolean).join(' ').toLowerCase(); };
-function landDialog(first = null) {
+const OWN_LAND = 'Your own landscapes'; // (the ones the GM assistant painted)
+function landDialog(first = null, quest = '') {
   const lands = [...GROUNDS, ...new Map(st.boards.filter(b => ownLand(b.map_path)).reverse().map(b => [b.map_path, groundOf(b)])).values()];
   const from = g => st.boards.filter(b => b.map_path === g.path && !b.name.startsWith('My boards - ')).map(b => b.name)[0];
-  const card = g => { const used = from(g); return `<label class="vland" data-name="${esc(`${g.name} ${used || ''}`.toLowerCase())}"><input type="radio" name="land" value="${esc(g.id)}" required ${g.id === first?.id ? 'checked' : ''}><img ${g.thumb ? `src="${esc(siteFile(g.thumb))}"` : `data-file="${esc(g.path)}"`} alt="" loading="lazy"><b>${esc(g.name)}</b>${used ? `<span class="note">${esc(used)}</span>` : ''}</label>`; };
+  const kinds = [...GROUND_KINDS, OWN_LAND].filter(k => lands.some(g => (g.kind || OWN_LAND) === k));
+  const card = g => { const used = from(g); return `<label class="vland" data-kind="${esc(g.kind || OWN_LAND)}" data-name="${esc(`${g.name} ${g.kind || OWN_LAND} ${used || ''}`.toLowerCase())}"><input type="radio" name="land" value="${esc(g.id)}" required ${g.id === first?.id ? 'checked' : ''}><img ${g.thumb ? `src="${esc(siteFile(g.thumb))}"` : `data-file="${esc(g.path)}"`} alt="" loading="lazy"><b>${esc(g.name)}</b>${used ? `<span class="note">${esc(used)}</span>` : ''}</label>`; };
   const d = dialog(`<form id="lform"><h2>New board from a landscape</h2>
     <p class="note">You get a new, empty board: only the ground, with its hills and water in 3D. The board it comes from stays as it is.</p>
     <input type="search" id="lfind" placeholder="Find a landscape or board" aria-label="Find a landscape or board">
-    <div class="vlands" role="radiogroup" aria-label="Landscape">${lands.map(card).join('')}</div>
+    <div class="vkinds" role="group" aria-label="Kind of place"><button type="button" class="chip" data-k="" aria-pressed="true">All</button>${kinds.map(k => `<button type="button" class="chip" data-k="${esc(k)}" aria-pressed="false">${esc(k)}</button>`).join('')}</div>
+    <div class="vlands" role="radiogroup" aria-label="Landscape">${kinds.map(k => `<h3 data-kind="${esc(k)}">${esc(k)}</h3>${lands.filter(g => (g.kind || OWN_LAND) === k).map(card).join('')}`).join('')}</div>
+    <p class="note" id="lnone" hidden>No landscape like that. Try another word, or press All.</p>
     <div class="grid2"><label class="fld"><span>Name</span><input name="name" required maxlength="120"></label>
     <label class="fld"><span>Grid squares across (0 = none)</span><input type="number" name="grid" min="0" max="200" required></label></div>
     <div class="row end"><button type="button" id="lcancel">Cancel</button><button class="primary">Create board</button></div></form>`, { wide: true });
   const f = $('#lform', d), name = $('[name=name]', d), picked = () => lands.find(g => g.id === $('[name=land]:checked', d)?.value);
   let named = ''; // the name offered; one that was typed is kept
-  const pick = () => { const g = picked(); if (!g) return; if (name.value === named) name.value = named = `My boards - ${g.name}`; $('[name=grid]', d).value = g.grid; };
+  const pick = () => { const g = picked(); if (!g) return; if (name.value === named) name.value = named = quest ? questBoard(quest, g.name, st.boards) : `My boards - ${g.name}`; $('[name=grid]', d).value = g.grid; };
   $$('[name=land]', d).forEach(x => x.onchange = pick); pick();
   hydrateFiles(d);
   if (first) $('[name=land]:checked', d).closest('.vland').scrollIntoView({ block: 'center' });
-  $('#lfind', d).oninput = e => { const t = e.target.value.trim().toLowerCase(); $$('.vland', d).forEach(x => { x.hidden = !x.dataset.name.includes(t); }); };
+  let kind = '';
+  const show = () => {
+    const t = $('#lfind', d).value.trim().toLowerCase(), cards = $$('.vland', d); cards.forEach(x => { x.hidden = !x.dataset.name.includes(t) || !!kind && x.dataset.kind !== kind; });
+    $$('.vlands h3', d).forEach(h => { h.hidden = !cards.some(x => !x.hidden && x.dataset.kind === h.dataset.kind); }); $('#lnone', d).hidden = cards.some(x => !x.hidden);
+  };
+  $('#lfind', d).oninput = show;
+  $$('[data-k]', d).forEach(b => b.onclick = () => { kind = b.dataset.k; $$('[data-k]', d).forEach(x => x.setAttribute('aria-pressed', x === b)); show(); $('.vlands', d).scrollTop = 0; });
   $('#lfind', d).onkeydown = e => { if (e.key === 'Enter') e.preventDefault(); };
   act($('#lcancel', d), () => closeDialog());
   let busy = false;

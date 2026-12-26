@@ -136,7 +136,7 @@ await step('a landscape alone starts a new board, and the one it came from stays
   const rows = async () => ok(await gm.sb.from('vtt_boards').select('*').eq('campaign_id', cid)), pieces = async () => JSON.stringify(await toks(second));
   const before = (await rows()).find(b => b.id === second), stood = await pieces(), shown = await live();
   if (!await G.locator('#nland').isVisible().catch(() => false)) await G.click('[data-tab=boards]');
-  await G.click('#nland'); await G.waitForSelector('#lform'); assert.equal(await G.locator('.vland').count(), 42);
+  await G.click('#nland'); await G.waitForSelector('#lform'); assert.equal(await G.locator('.vland').count(), 43);
   await G.fill('#lfind', 'lookout'); assert.equal(await G.locator('.vland:visible').count(), 1); await G.screenshot({ path: `${SHOTS}/boards-land-find.png` });
   await G.fill('#lfind', ''); await G.locator('.vland:has(input[value="26"])').click(); await G.screenshot({ path: `${SHOTS}/boards-land-pick.png` }); await G.click('#lcancel');
   await G.click('#bland'); await G.waitForSelector('#lform input[value="01"]:checked', { state: 'attached' }); await G.click('#lform button.primary');
@@ -146,5 +146,28 @@ await step('a landscape alone starts a new board, and the one it came from stays
   assert.deepEqual((await rows()).find(b => b.id === second), before); assert.equal(await pieces(), stood); assert.equal(await live(), shown);
   await G.waitForSelector(`#vtitle:text-is("${made.name}")`); await G.waitForSelector('text=Only you can see this board'); await G.waitForTimeout(3000); await G.screenshot({ path: `${SHOTS}/boards-land-new.png` });
   assert.equal((await crew[0].sb.from('vtt_boards').select('id').eq('id', made.id)).data.length, 0);
+});
+await step('the picker groups landscapes by the kind of place', async () => {
+  await G.click('#nland'); await G.waitForSelector('#lform'); const heads = () => G.locator('.vlands h3:visible').allInnerTexts();
+  assert.equal((await heads()).length, 7); await G.screenshot({ path: `${SHOTS}/boards-kinds.png` });
+  await G.click('.vkinds >> text=Caves'); assert.equal((await heads()).length, 1); assert.equal(await G.locator('.vland:visible').count(), 3);
+  await G.fill('#lfind', 'harbor quay'); assert.equal(await G.locator('.vland:visible').count(), 0); await G.waitForSelector('#lnone:visible');
+  await G.click('.vkinds >> text=All'); assert.equal(await G.locator('.vland:visible').count(), 2); await G.fill('#lfind', ''); assert.equal(await G.locator('.vland:visible').count(), 43); await G.click('#lcancel');
+});
+await step('a copy has the ground, scenery and creatures, but not the party, the fight or a telling name', async () => {
+  const model = ok(await gm.sb.from('vtt_models').insert({ campaign_id: cid, name: 'Building - Shed', path: `${cid}/gm/none-${run}.glb`, bytes: 10 }).select('id').single()).id;
+  ok(await gm.sb.from('vtt_props').insert({ board_id: arena, campaign_id: cid, model_id: model, x: 0.3, y: 0.4, size: 3, turn: 45, locked: true, link_board: town }));
+  const plain = l => l.map(({ id, board_id, created_at, updated_at, ...r }) => r).sort((a, b) => JSON.stringify(a) < JSON.stringify(b) ? -1 : 1), all = async (t, id) => ok(await gm.sb.from(t).select('*').eq('board_id', id));
+  const shown = await live(), before = JSON.stringify([await all('vtt_tokens', arena), await all('vtt_props', arena)]);
+  await go(G, 'home'); await go(G, 'table'); if (!await G.locator('#nland').isVisible().catch(() => false)) await G.click('[data-tab=boards]');
+  await G.waitForSelector(`[data-b="${arena}"]`, { state: 'attached' }); await G.evaluate(id => document.querySelector(`[data-b="${id}"]`).click(), arena); await G.waitForSelector(`li.sel [data-b="${arena}"]`, { state: 'attached' });
+  await G.click('#bcopy'); await G.waitForSelector('#cpform'); assert.equal(await G.inputValue('#cpform [name=name]'), 'My boards - Copy of a board'); await G.screenshot({ path: `${SHOTS}/boards-copy.png` });
+  await G.fill('#cpform [name=name]', 'My boards - Night market'); await G.click('#cpform button.primary'); await G.waitForSelector('#vtitle:text-is("My boards - Night market")');
+  const made = ok(await gm.sb.from('vtt_boards').select('*').eq('campaign_id', cid).eq('name', 'My boards - Night market').single()); assert.equal(made.map_path, map); assert.equal(made.grid, 20);
+  assert.deepEqual(plain(await all('vtt_props', made.id)), plain(await all('vtt_props', arena)));
+  const crewless = l => l.filter(t => t.kind !== 'pc' && !t.member_user); assert.ok(crewless(await all('vtt_tokens', arena)).length); assert.deepEqual(plain(await all('vtt_tokens', made.id)), plain(crewless(await all('vtt_tokens', arena))));
+  assert.equal(JSON.stringify([await all('vtt_tokens', arena), await all('vtt_props', arena)]), before); assert.equal(await live(), shown); assert.equal(await G.locator('#vrun').isVisible(), false);
+  await G.click('#bcopy'); await G.waitForSelector('#cpform'); assert.equal(await G.inputValue('#cpform [name=name]'), 'My boards - Night market'); await G.fill('#cpform [name=name]', 'My boards - Bare'); await G.uncheck('#cpform [name=people]'); await G.click('#cpform button.primary'); await G.waitForSelector('#vtitle:text-is("My boards - Bare")');
+  const bare = ok(await gm.sb.from('vtt_boards').select('id').eq('campaign_id', cid).eq('name', 'My boards - Bare').single()).id; assert.equal((await all('vtt_tokens', bare)).length, 0); assert.equal((await all('vtt_props', bare)).length, 1);
 });
 assert.deepEqual(errors, []); await browser.close(); console.log('all good');

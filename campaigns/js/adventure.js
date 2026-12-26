@@ -1,6 +1,7 @@
 // Interactive Adventure Guide: Adventure > Chapter > Location > Scene, with progress, decisions and actions.
 import { sb, S, $, $$, esc, q, toast, fail, act, dialog, closeDialog, route, fmt, confirmBox, ago, fileUrl, uploadFile, clean, tell } from './core.js';
 import { chips, entriesFor, namedIn } from './ways.js';
+import { boardsButton, wireBoards } from './questboards.js';
 import { enhanceBook } from './library.js';
 import { readHref, popOut } from './popout.js';
 import { createEncounter } from './combat.js';
@@ -57,12 +58,13 @@ export async function guidePage(m, id) {
   const node = await (id === guess ? early : read(id));
   if (!node) { m.innerHTML = '<div class="empty">That part of the adventure no longer exists.</div>'; return; }
   const entries = await named;
+  const quest = node.kind === 'scene' ? pathOf(id).at(-2) || node : node.kind === 'adventure' ? null : node; // whose boards the button lists
   const bookmarks = cache.nodes.filter(n => cache.prog.get(n.id)?.bookmarked);
   m.innerHTML = `<div class="pagehead"><div><h1>Adventure guide</h1><p>${pathOf(id).slice(0, -1).map(n => `<a href="${route('adventure', n.id)}">${esc(n.title)}</a>`).join(' › ') || 'Choose a scene'}</p></div>
    <div class="row">${scenesInOrder().length ? `<a class="btn primary" href="${route('guided')}">🧭 Guided run</a>` : ''}${S.camp.current_node && S.camp.current_node !== id ? `<a class="btn" href="${route('adventure', S.camp.current_node)}">⏯ Resume where you left off</a>` : ''}<button id="addroot">➕ Add adventure</button><button id="importb">📥 Load a published adventure</button><a class="btn" href="${route('adventure', 'upload')}">📦 Upload an adventure</a><a class="btn" href="${route('adventure', 'save', pathOf(id)[0]?.id)}">⬇ Save as a file</a></div></div>
    <div class="guide"><nav class="tree" aria-label="Adventure contents">${bookmarks.length ? `<p class="note" style="margin:4px 8px">Bookmarks</p><ul>${bookmarks.map(b => `<li><a href="${route('adventure', b.id)}">🔖 ${esc(b.title)}</a></li>`).join('')}</ul><hr style="border:0;border-top:1px solid var(--line)">` : ''}${treeHtml(id)}</nav>
-   <div>${waysHtml(node, entries)}<div id="node">${await nodeHtml(node)}</div></div></div>`;
-  wireNode(m, node);
+   <div>${waysHtml(node, entries)}${quest ? `<p style="margin:0 0 8px">${boardsButton(quest.id, quest.kind !== 'location' ? 'part' : entriesFor(quest.id, cache.nodes, entries).some(e => e.kind === 'quest') ? 'quest' : 'place')}</p>` : ''}<div id="node">${await nodeHtml(node)}</div></div></div>`;
+  wireNode(m, node); wireBoards(m);
   act($('#addroot', m), () => nodeDialog(null, 'adventure', () => guidePage(m, id)));
   act($('#importb', m), () => importDialog(m));
   if (node.kind === 'scene' && S.camp.current_node !== id) { S.camp.current_node = id; tell('scene', id); sb.from('campaigns').update({ current_node: id }).eq('id', S.camp.id).then(() => {}); }
