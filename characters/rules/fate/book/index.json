@@ -1,0 +1,51 @@
+{
+ "credit": "This work is based on Fate Condensed (found at http://www.faterpg.com/), a product of Evil Hat Productions, LLC, developed, authored, and edited by PK Sullivan, Ed Turner, Leonard Balsera, Fred Hicks, Richard Bellingham, Robert Hanz, Ryan Macklin, and Sophie Lagacé, and licensed for our use under the Creative Commons Attribution 3.0 Unported license (http://creativecommons.org/licenses/by/3.0/). This work is based on the Fate System Toolkit (found at http://www.faterpg.com/), a product of Evil Hat Productions, LLC, developed, authored, and edited by Robert Donoghue, Brian Engard, Brennan Taylor, Mike Olson, Mark Diaz Truman, Fred Hicks, and Matthew Gandy, and licensed for our use under the Creative Commons Attribution 3.0 Unported license (http://creativecommons.org/licenses/by/3.0/).",
+ "parts": [
+  {
+   "id": "start",
+   "name": "Making characters",
+   "file": "start.md"
+  },
+  {
+   "id": "dice",
+   "name": "Taking action",
+   "file": "dice.md"
+  },
+  {
+   "id": "aspects",
+   "name": "Aspects and fate points",
+   "file": "aspects.md"
+  },
+  {
+   "id": "scenes",
+   "name": "Challenges, contests, conflicts",
+   "file": "scenes.md"
+  },
+  {
+   "id": "growing",
+   "name": "Advancement",
+   "file": "growing.md"
+  },
+  {
+   "id": "gm",
+   "name": "Being the game master",
+   "gm": true,
+   "file": "gm.md"
+  },
+  {
+   "id": "options",
+   "name": "Optional rules",
+   "gm": true,
+   "file": "options.md"
+  },
+  {
+   "id": "toolkit",
+   "name": "Toolkit: bend the rules",
+   "gm": true,
+   "file": "toolkit.json",
+   "list": "ideas",
+   "by": "kind",
+   "count": 49
+  }
+ ]
+}

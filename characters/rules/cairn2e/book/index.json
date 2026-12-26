@@ -1,0 +1,73 @@
+{
+ "credit": "From Cairn, second edition, by Yochai Gal (cairnrpg.com), licensed under CC BY-SA 4.0. This adapted text is shared under the same license.",
+ "parts": [
+  {
+   "id": "start",
+   "name": "Overview and principles",
+   "file": "start.md"
+  },
+  {
+   "id": "rules",
+   "name": "Core rules",
+   "file": "rules.md"
+  },
+  {
+   "id": "exploring",
+   "name": "Exploring and travel",
+   "file": "exploring.md"
+  },
+  {
+   "id": "market",
+   "name": "Marketplace",
+   "file": "market.md"
+  },
+  {
+   "id": "warden",
+   "name": "Running the game",
+   "gm": true,
+   "file": "warden.md"
+  },
+  {
+   "id": "places",
+   "name": "Making places",
+   "gm": true,
+   "file": "places.md"
+  },
+  {
+   "id": "people",
+   "name": "People and names",
+   "gm": true,
+   "file": "people.md"
+  },
+  {
+   "id": "monsters",
+   "name": "Monsters",
+   "gm": true,
+   "file": "monsters.json",
+   "list": "monsters",
+   "by": "kind",
+   "count": 84
+  },
+  {
+   "id": "making-monsters",
+   "name": "Making monsters",
+   "gm": true,
+   "file": "making-monsters.md"
+  },
+  {
+   "id": "relics",
+   "name": "Relics",
+   "gm": true,
+   "file": "relics.json",
+   "list": "relics",
+   "count": 46
+  },
+  {
+   "id": "spellbooks",
+   "name": "Spellbooks",
+   "file": "spellbooks.json",
+   "list": "spellbooks",
+   "count": 100
+  }
+ ]
+}
