@@ -63,7 +63,7 @@ await step('the GM sees and changes it: party, conditions, rewards, a rest', asy
   await G.fill('#pcs .amt', '5'); await G.click('#pcs [data-hp=dmg]'); const mine = async () => ok(await pl.sb.from('characters').select('data').eq('id', chid).single()).data; await until(async () => (await mine()).hp != null, 'damage'); const d = await mine(); assert.equal(d.hp, d.sum.hpMax - 5);
   await P.frameLocator('iframe.sheetframe').locator('.hpline b', { hasText: new RegExp(`^${d.hp}$`) }).waitFor({ timeout: 8000 });
   await G.waitForTimeout(700); await G.click('#pcs [data-cond]'); await G.waitForSelector('#cdf >> text=Windblown'); await G.check('#cdf [value=Windblown]'); await G.click('#cdf .primary'); await until(async () => (await mine()).conditions.includes('Windblown'), 'condition');
-  await G.waitForTimeout(700); await G.click('#reward'); await G.waitForSelector('#rwf [name=c_gp]'); await G.fill('#rwf [name=c_gp]', '12'); await G.fill('#rwf [name=items]', '2 x Rope'); await G.click('#rwf .primary'); await until(async () => (await mine()).coins.gp === 12 && (await mine()).gear.some(g => g.item === 'Rope'), 'reward');
+  await G.waitForTimeout(700); await G.click('#reward'); await G.waitForSelector('#rwf [name=c_gp]'); await G.fill('#rwf [name=c_gp]', '12'); await G.fill('#rwq', '2 x Rope'); await G.locator('#rwlist [data-o]:has(b:text-is("Rope"))').first().click(); await G.click('#rwf .primary'); await until(async () => (await mine()).coins.gp === 12 && (await mine()).gear.some(g => g.item === 'Rope'), 'reward');
   await G.waitForTimeout(700); await G.click('#restall'); await until(async () => (await mine()).hp == null, 'rest'); assert.equal((await mine()).coins.gp, 12);
 });
 await step('typing goes on while the GM changes the character', async () => {

@@ -156,6 +156,7 @@ async function draw() {
     if (pending) { localStorage.removeItem(PENDING); location.hash = '#/join/' + pending; return; }
     if (parts[0] === 'c' && parts[1]) { const m = await import('./campaign.js'); return await m.open(parts[1], parts.slice(2), view); }
     if (parts[0] === 'makeboard') { setChrome({}); return await (await import('./boardmake.js')).page(view, parts[1] || ''); }
+    if (parts[0] === 'makebrew') { setChrome({}); return await (await import('./brewlink.js')).page(view, parts[1] || ''); }
     if (parts[0] === 'profile') return await profilePage(view);
     if (parts[0] === 'library') { setChrome({}); const m = await import('./library.js'); return await m.page(view, parts.slice(1), null); }
     if (parts[0] === 'bugs') { setChrome({}); return await (await import('./bugs.js')).page(view); }
