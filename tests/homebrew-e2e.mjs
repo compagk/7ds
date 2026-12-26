@@ -103,6 +103,12 @@ await step('a Word document is sorted, checked and added', async () => {
   await G.locator('.hb-check li:has-text("Kelp Cloak") [data-edit]').click(); assert.equal(await G.inputValue('#hbf [name=ac]'), '1'); assert.match(await G.inputValue('#hbf [name=secret]'), /murder/); await G.fill('#hbf [name=value]', '80 Crowns'); await G.click('#hbf button.primary');
   await G.click('#hbadd'); await card('Kelp Cloak').waitFor(); await go(G, 'homebrew/creature'); await card('Kelp Horror').waitFor(); assert.match(await card('Kelp Horror').textContent(), /STR 18 \(\+4\)[\s\S]*Slam/);
 });
+await step('a PDF keeps short lines that repeat, and loses its page headers and numbers', async () => {
+  const p = await browser.newPage(); await p.setContent(`<style>body{font:11pt serif;margin:0}h2{font-size:15pt;margin:0 0 12pt}</style>${[1, 2, 3, 4, 5, 6].map(n => `<section style="break-after:page"><h2>Talent ${n}</h2><p>You can attack twice instead of once.</p><p>${'Words that differ. '.repeat(n)}</p></section>`).join('')}`);
+  const pdf = await p.pdf({ format: 'Letter', margin: { top: '120px', bottom: '120px' }, displayHeaderFooter: true, headerTemplate: '<span style="font-size:11pt;margin-left:60px">The Big Book</span>', footerTemplate: '<span style="font-size:11pt;margin-left:60px" class="pageNumber"></span>' }); await p.close();
+  const lines = await G.evaluate(async bytes => { const { readDocument } = await import('/campaigns/js/brewdoc.js'); return (await readDocument(new File([new Uint8Array(bytes)], 'x.pdf'))).map(l => l.t).filter(Boolean); }, [...pdf]);
+  assert.equal(lines.filter(t => t === 'You can attack twice instead of once.').length, 6); assert.equal(lines.filter(t => /^Talent \d$/.test(t)).length, 6); assert.ok(!lines.some(t => /Big Book|^\d+$/.test(t)), lines.join(' | '));
+});
 await step('a PDF is sorted, with wrapped lines joined', async () => {
   await go(G, 'homebrew/import'); await G.setInputFiles('#hbfile', `/tmp/hb-${run}.pdf`); await G.waitForSelector('.hb-check');
   await G.click('#hbadd'); await card('Undertow Cut').waitFor(); assert.match(await card('Undertow Cut').textContent(), /Blade Mastery · Rank II · 2 Resolve · Attack slot/);
