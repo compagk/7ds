@@ -61,12 +61,12 @@ async function pdf(data) {
   let doc; try { doc = await lib.getDocument({ data, isEvalSupported: false }).promise; } catch (e) { throw new Error(/password/i.test(e.name + e.message) ? 'This PDF is locked with a password.' : 'This PDF could not be read.'); }
   const lines = [], chars = new Map();
   for (let n = 1; n <= Math.min(doc.numPages, 400); n++) {
-    const page = await doc.getPage(n), { items } = await page.getTextContent(); let l = null;
+    const page = await doc.getPage(n), { items } = await page.getTextContent(), [, low, , high] = page.view; let l = null;
     for (const it of items) {
       if (!it.str) continue;
       const x = it.transform[4], y = it.transform[5], s = Math.round(Math.hypot(it.transform[2], it.transform[3]) * 2) / 2;
       if (l && Math.abs(y - l.y) < Math.max(2, l.s * 0.4) && x > l.x - 2) { const gap = x - l.end; if (gap > 1 && !/\s$/.test(l.t) && !/^\s/.test(it.str)) l.t += ' '; l.t += it.str; l.end = x + it.width; if (it.str.trim()) l.s = Math.max(l.s, s); }
-      else if (it.str.trim()) lines.push(l = { t: it.str, x, y, s, end: x + it.width, page: n });
+      else if (it.str.trim()) lines.push(l = { t: it.str, x, y, s, end: x + it.width, page: n, edge: y > high - (high - low) * 0.1 || y < low + (high - low) * 0.1 });
     }
     page.cleanup();
   }
@@ -74,9 +74,10 @@ async function pdf(data) {
   for (const l of lines) { l.t = l.t.replace(/\s+/g, ' ').trim(); chars.set(l.s, (chars.get(l.s) || 0) + l.t.length); }
   if (!lines.length || lines.reduce((a, l) => a + l.t.length, 0) < 20) throw new Error('This PDF holds pictures of pages, not text, so there is nothing to sort. Copy the text out of it with another tool and paste it here.');
   const plain = [...chars].sort((a, b) => b[1] - a[1])[0][0], sizes = [...chars.keys()].filter(s => s > plain * 1.12).sort((a, b) => b - a);
-  // The same short line on many pages is a page header or footer.
-  const seen = new Map(); for (const l of lines) { const k = l.t.replace(/\d+/g, '#'); seen.set(k, (seen.get(k) || new Set()).add(l.page)); }
-  const body = lines.filter(l => !/^\d{1,4}$/.test(l.t) || l.s > plain).filter(l => !(l.t.length < 80 && seen.get(l.t.replace(/\d+/g, '#')).size > 3 && l.s <= plain));
+  // The same short line at the edge of many pages, always at the same height, is a page header or footer. (Books repeat
+  // short lines in their text too, such as "Prerequisite: Level 4", so the words alone say nothing.)
+  const seen = new Map(), mark = (l, d = 0) => l.t.replace(/\d+/g, '#') + '|' + (Math.round(l.y / 4) + d); for (const l of lines) if (l.edge) seen.set(mark(l), (seen.get(mark(l)) || new Set()).add(l.page));
+  const body = lines.filter(l => !(l.edge && /^\d{1,4}$/.test(l.t) && l.s <= plain) && !(l.edge && l.t.length < 80 && [-1, 0, 1].some(d => seen.get(mark(l, d))?.size > 3)));
   const wide = body.map(l => l.end - l.x).sort((a, b) => a - b)[Math.floor(body.length * 0.85)] || 0, out = []; let p = null;
   for (const l of body) {
     const h = l.s > plain * 1.12 ? Math.min(6, sizes.indexOf(l.s) + 1) : 0, gap = !p || p.page !== l.page || p.y - l.y > Math.max(p.s, l.s) * 1.75 || l.y > p.y;
