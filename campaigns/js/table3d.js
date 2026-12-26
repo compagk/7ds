@@ -405,9 +405,9 @@ export async function open3d(wrap, ctx) {
         const fix = mt => patched(mt, grid, mode, pu);
         placeModel(p.model_id, across, p.hidden ? 0.45 : 1).then(m => { if (m && propObjs.get(p.id) === o) { m.userData.body = true;
           const dg = o.userData.deck = deckOf(p.model_id, m, across); pu.u.uLO.value.set(dg.ox, dg.oz); pu.u.uLS.value.set(dg.sx, dg.sz);
-          m.traverse(c => { if (c.isMesh) { c.material = Array.isArray(c.material) ? c.material.map(fix) : fix(c.material); if (mode === 'hide') { c.userData.fogHide = true; c.castShadow = !noShadow(); } } }); findDials(o, m); o.add(m); if (o.userData.solid) syncPieces(); arrived(); } });
+          m.traverse(c => { if (c.isMesh) { c.material = Array.isArray(c.material) ? c.material.map(fix) : fix(c.material); if (mode === 'hide') { c.userData.fogHide = true; c.castShadow = !noShadow(); } } }); findDials(o, m); findDoors(o, m); o.add(m); if (o.userData.solid) syncPieces(); arrived(); } });
       }
-      o.userData.solid = !!p.solid; putProp(o, p); turnDials(o, p); cast.push(sig, p.x, p.y, p.turn, p.lift);
+      o.userData.solid = !!p.solid; putProp(o, p); turnDials(o, p); moveDoors(o, p); cast.push(sig, p.x, p.y, p.turn, p.lift);
       const pad = o.children.find(c => c.userData.pad); if (pad) { pad.visible = sel === p.id; pad.material.opacity = 0.45; } // (clicks find it even when it isn't drawn)
     }
     for (const [id, o] of propObjs) if (!seenP.has(id)) { propsG.remove(o); propObjs.delete(id); freePiece(o); }
@@ -423,18 +423,32 @@ export async function open3d(wrap, ctx) {
   // like a ring in a stone frame. How far each has been turned is the piece's `dials`, the same for everyone.
   const spinning = new Set(); let spunT = 0;
   function findDials(o, m) {
-    const found = []; m.traverse(c => { const n = /^dial(\d)_(\d+)_(\w+)$/.exec(c.name); if (n) { c.userData = { ...c.userData, dial: +n[1] }; found[+n[1]] = { node: c, step: Math.PI * 2 / Math.max(2, +n[2]), name: n[3].replace(/_/g, ' '), goal: 0 }; } });
+    const found = []; m.traverse(c => { const n = /^dial(\d)_(\d+)_(\w+)$/.exec(c.name); if (n) { c.userData = { ...c.userData, dial: +n[1] }; found[+n[1]] = { node: c, step: Math.PI * 2 / Math.max(2, +n[2]), name: n[3].replace(/_/g, ' '), at: 0, goal: 0, slow: 170, put: v => { c.rotation.z = v; } }; } });
     if (!found.length) return; o.userData.dials = found; const p = ctx.props().find(x => x.id === o.userData.id); if (p) turnDials(o, p, true); hints();
   }
   function turnDials(o, p, now = false) {
     for (const [n, d] of (o.userData.dials || []).entries()) {
       if (!d) continue; const goal = -(p.dials?.[n - 1] || 0) * d.step; if (goal === d.goal && !now) continue;
-      d.goal = goal; if (now || calm.matches) { d.node.rotation.z = goal; spinning.delete(d); redraw(); } else { if (!spinning.size) spunT = performance.now(); spinning.add(d); look(); }
+      moveTo(d, goal, now);
     }
   }
+  // A door is a model with nodes named 'door<n>_<swing|slide|rise|sink>_<how far>': swing in degrees, the others
+  // in centimeters, 'm' in front of the number for the other way. Whether it is open is the piece's `is_open`.
+  function findDoors(o, m) {
+    const found = []; m.traverse(c => { const n = /^door\d_(swing|slide|rise|sink)_(m?)(\d+)$/.exec(c.name); if (!n) return;
+      const [, how, minus, much] = n, far = (minus ? -1 : 1) * much, axis = how === 'slide' ? 'x' : 'y', rest = how === 'swing' ? c.rotation.y : c.position[axis];
+      const put = how === 'swing' ? v => { c.rotation.y = rest + v * far * Math.PI / 180; } : v => { c.position[axis] = rest + v * far / (how === 'sink' ? -100 : 100); if (how === 'sink') c.visible = v < 0.99; }; // (a sunken door is gone, not seen under the table)
+      found.push({ node: c, at: 0, goal: 0, put }); });
+    if (!found.length) return; o.userData.doors = found; const p = ctx.props().find(x => x.id === o.userData.id); if (p) moveDoors(o, p, true);
+  }
+  function moveDoors(o, p, now = false) { for (const d of o.userData.doors || []) { const goal = p.is_open ? 1 : 0; if (goal !== d.goal || now) moveTo(d, goal, now); } }
+  // Brings a ring or a door leaf to its new place, a little at a time.
+  function moveTo(d, goal, now) {
+    d.goal = goal; if (now || calm.matches) { d.at = goal; d.put(goal); spinning.delete(d); redraw(); } else { if (!spinning.size) spunT = performance.now(); spinning.add(d); look(); }
+  }
   function spinOn(now) {
-    const k = 1 - Math.exp(-(now - spunT) / 170); spunT = now;
-    for (const d of spinning) { const r = d.node.rotation, left = d.goal - r.z; r.z += left * k; if (Math.abs(left) < 0.004) { r.z = d.goal; spinning.delete(d); } }
+    const dt = now - spunT; spunT = now;
+    for (const d of spinning) { const left = d.goal - d.at; d.at += left * (1 - Math.exp(-dt / (d.slow || 320))); if (Math.abs(left) < 0.004) { d.at = d.goal; spinning.delete(d); } d.put(d.at); }
     if (spinning.size) look(); else redraw(); // (the shadows once, at the end)
   }
   const anyDials = () => ctx.canTurnDials?.() && [...propObjs.values()].some(o => o.userData.dials);
@@ -681,7 +695,7 @@ export async function open3d(wrap, ctx) {
     let at = null;
     if (sea && ray.ray.intersectPlane(plane, hit)) { const [x, y] = toMap(Math.max(-W / 2, Math.min(W / 2, hit.x)), Math.max(-D / 2, Math.min(D / 2, hit.z))); at = { x, y }; } // (far out counts as the edge)
     else if (ground.visible && floor(hit) && Math.abs(hit.x) <= W / 2 && Math.abs(hit.z) <= D / 2) { const [x, y] = toMap(hit.x, hit.z); at = { x, y }; }
-    if (o) return { kind: o.userData.kind, id: o.userData.id, at, dial };
+    if (o) return { kind: o.userData.kind, id: o.userData.id, at, dial, door: !!o.userData.doors };
     return at || dial ? { kind: 'map', at, dial } : null;
   }
   // Where this person's pointer is, for the key that turns the piece under it.
@@ -874,6 +888,8 @@ export async function open3d(wrap, ctx) {
     steer(x, y, r, h) { Object.assign(want, { x, y, r, h }); },
     // How high a token stands (used by the browser tests).
     tokenY: id => { const o = tokObjs.get(id); return (o && sliding.has(o) ? o.userData.goal.y : o?.position.y) ?? null; },
+    // How far open each leaf of a door is, 0 to 1 (used by the browser tests).
+    doorsOf: id => (propObjs.get(id)?.userData.doors || []).map(d => Math.round(d.at * 100) / 100),
     // How far each part of a piece has turned, in degrees, and a spot of it on screen (used by the browser tests).
     dialsOf: id => (propObjs.get(id)?.userData.dials || []).filter(Boolean).map(d => Math.round(-d.node.rotation.z * 180 / Math.PI)),
     dialSpot(id, n) {

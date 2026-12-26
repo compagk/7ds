@@ -31,3 +31,6 @@ begin
 end $$;
 revoke execute on function public.vtt_turn_dial(uuid, int, int) from public, anon;
 grant execute on function public.vtt_turn_dial(uuid, int, int) to authenticated, service_role;
+
+-- A door: open or closed, the same for everyone. Only the DM can change it, like the rest of a piece.
+alter table public.vtt_props add column if not exists is_open boolean not null default false;
