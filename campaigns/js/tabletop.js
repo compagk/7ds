@@ -275,7 +275,7 @@ async function savePiece(part, id, row) {
   const my = st, mark = () => { my.wrote.set(id, Date.now()); bump(part, my); };
   mark();
   try { return await q(sb.from('vtt_' + part).update(row).eq('id', id)); }
-  finally { mark(); if (part === 'props' && ('x' in row || 'turn' in row) && my.sea?.isShip(id)) my.sea.dropped(id).catch(fail); } // whoever is aboard comes along
+  finally { mark(); if (part === 'props' && ('x' in row || 'turn' in row) && my.sea?.isShip(id)) my.sea.dropped(id).catch(fail); if (part === 'props' && 'hidden' in row && my.sea?.isShip(id)) my.sea.vis(id, row.hidden).catch(fail); } // whoever is aboard comes along
 }
 
 // Someone added or changed a token or a scenery piece: the change brings the whole row.

@@ -19,6 +19,12 @@ const WAVE_GL = `float wave(vec2 p, float t, float amp) { return amp * (${WAVES.
 vec2 slope(vec2 p, float t, float amp) { vec2 g = vec2(0.0); float c;
 ${WAVES.map(w => `c = cos(dot(p, vec2(${f1(w[0])}, ${f1(w[1])})) * ${f1(w[2])} + t * ${f1(w[4])}) * ${f1(w[3] * w[2])}; g += c * vec2(${f1(w[0])}, ${f1(w[1])});`).join('\n')} return g * amp; }
 `;
+// Rough water: long swells with sharp crests and flat troughs, on top of the small waves. Direction, 2π/length, share of the height, speed.
+const SWELL = [[0.83, 0.56, 0.3, 0.46, 1.15], [0.97, -0.24, 0.46, 0.27, 1.5], [0.3, 0.95, 0.2, 0.27, 0.85]], TALL = 1.7; // TALL: the highest swell, in squares
+const SWELL_GL = `vec3 swell(vec2 p, float t) { vec3 r = vec3(0.0); float a, u, c;
+${SWELL.map(w => `a = dot(p, vec2(${f1(w[0])}, ${f1(w[1])})) * ${f1(w[2])} + t * ${f1(w[4])}; u = 0.5 + 0.5 * sin(a); c = pow(u, 1.4); r.x += ${f1(w[3])} * (2.0 * c * u - 0.75); r.yz += ${f1(w[3] * w[2] * 2.4)} * c * cos(a) * vec2(${f1(w[0])}, ${f1(w[1])});`).join('\n')} return r; }
+`;
+const swellAt = (px, pz, t) => { let h = 0; for (const w of SWELL) h += w[3] * (2 * (0.5 + 0.5 * Math.sin((px * w[0] + pz * w[1]) * w[2] + t * w[4])) ** 2.4 - 0.75); return h; };
 const NOISE_GL = `float hash(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
 float noise(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f); return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x), mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x), f.y); }
 float fbm(vec2 p) { return noise(p) * 0.5 + noise(p * 2.03 + 7.1) * 0.27 + noise(p * 4.1 + 3.7) * 0.15 + noise(p * 8.3) * 0.08; }
@@ -66,28 +72,37 @@ export function openSea(t) {
   const off = new T.Vector2();
 
   // ---- water and sky
-  const U = { t: { value: 0 }, off: { value: off }, amp: { value: 0.15 }, cell: { value: cell }, zen: { value: rgb(LOOK.day.zen) }, hor: { value: rgb(LOOK.day.hor) }, deep: { value: rgb(LOOK.day.deep) }, mid: { value: rgb(LOOK.day.mid) },
+  const U = { t: { value: 0 }, off: { value: off }, amp: { value: 0.15 }, rough: { value: 0 }, cell: { value: cell }, zen: { value: rgb(LOOK.day.zen) }, hor: { value: rgb(LOOK.day.hor) }, deep: { value: rgb(LOOK.day.deep) }, mid: { value: rgb(LOOK.day.mid) },
     sunC: { value: rgb(LOOK.day.sun) }, sunD: { value: new T.Vector3(0, 1, 0) }, glint: { value: 1 }, haze: { value: 0.002 }, flash: { value: 0 }, cloud: { value: 0.4 }, cloudC: { value: rgb('#ffffff') }, stars: { value: 0 },
     shipP: { value: Array.from({ length: MAX }, () => new T.Vector4()) }, shipD: { value: Array.from({ length: MAX }, () => new T.Vector4()) } }; // shipD: half length, half width, how hard she runs; shipP: place and heading
   U.bend = { value: Array.from({ length: MAX }, () => new T.Vector2()) }; // how the wake curves after a turn
   const water = new T.Mesh(new T.PlaneGeometry(1, 1, 150, 150), new T.ShaderMaterial({ uniforms: U,
     // The sheet follows the camera, with its fine middle where people look and its edge at the horizon.
-    vertexShader: `uniform float t, amp, cell; uniform vec2 off; varying vec3 vW; varying float vH; ${WAVE_GL}
+    vertexShader: `uniform float t, amp, cell, rough; uniform vec2 off; varying vec3 vW; varying float vH, vS; ${WAVE_GL}${SWELL_GL}
       void main() { vec2 q = position.xy * 2.0; vec2 s = sign(q) * (abs(q) * 70.0 + pow(abs(q), vec2(4.0)) * 1100.0); vec3 w = (modelMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz; w.x += s.x; w.z -= s.y;
-      float far = 1.0 - smoothstep(60.0, 260.0, length(s)); vH = wave((w.xz + off) * 0.5 / cell, t, 1.0) * far; w.y = vH * amp; vW = w; gl_Position = projectionMatrix * viewMatrix * vec4(w, 1.0); }`,
-    fragmentShader: `uniform float t, amp, cell, glint, haze, flash; uniform vec2 off; uniform vec3 zen, hor, deep, mid, sunC, sunD; uniform vec4 shipP[${MAX}], shipD[${MAX}]; uniform vec2 bend[${MAX}]; varying vec3 vW; varying float vH; ${WAVE_GL}${NOISE_GL}
+      float far = 1.0 - smoothstep(60.0, 260.0, length(s)); vH = wave((w.xz + off) * 0.5 / cell, t, 1.0) * far; w.y = vH * amp; vS = 0.0; if (rough > 0.001) { vS = swell((w.xz + off) * 0.5 / cell, t).x * far; w.y += vS * rough * ${f1(TALL)} * cell; } vW = w; gl_Position = projectionMatrix * viewMatrix * vec4(w, 1.0); }`,
+    fragmentShader: `uniform float t, amp, cell, glint, haze, flash, rough; uniform vec2 off; uniform vec3 zen, hor, deep, mid, sunC, sunD; uniform vec4 shipP[${MAX}], shipD[${MAX}]; uniform vec2 bend[${MAX}]; varying vec3 vW; varying float vH, vS; ${WAVE_GL}${SWELL_GL}${NOISE_GL}
       void main() {
         vec2 p = (vW.xz + off) * 0.5 / cell; vec3 V = normalize(cameraPosition - vW); float dist = length(cameraPosition - vW), near = 1.0 - smoothstep(30.0, 240.0, dist);
         vec2 g = slope(p, t, 0.55) * 0.9; float e = 0.12;
         vec2 a = p * 2.1 + vec2(t * 0.35, t * 0.22), b = p * 4.7 - vec2(t * 0.3, -t * 0.4);
         float n0 = noise(a) + 0.5 * noise(b), nx = noise(a + vec2(e, 0.0)) + 0.5 * noise(b + vec2(e, 0.0)), ny = noise(a + vec2(0.0, e)) + 0.5 * noise(b + vec2(0.0, e));
-        g += (vec2(nx, ny) - n0) / e * 0.2 * mix(0.35, 1.0, near);
+        g += (vec2(nx, ny) - n0) / e * (0.2 + 0.12 * rough) * mix(0.35, 1.0, near);
+        vec3 sw = vec3(0.0); if (rough > 0.001) { sw = swell(p, t); g += sw.yz * rough * ${f1(TALL * 0.5)} * (1.0 - smoothstep(120.0, 420.0, dist)); }
         vec3 N = normalize(vec3(-g.x, 1.0, -g.y)); float nv = max(dot(N, V), 0.0), fres = 0.04 + 0.96 * pow(1.0 - nv, 4.0);
         vec3 R = reflect(-V, N); R.y = abs(R.y); vec3 skyC = mix(hor, zen, pow(clamp(R.y, 0.0, 1.0), 0.55));
         vec3 col = mix(deep, mid, clamp(0.28 + vH * 0.42 + g.x * 0.25 + 0.16 * n0, 0.0, 1.0));
-        col = mix(col, skyC, clamp(fres * 0.72, 0.0, 0.8));
+        if (rough > 0.001) { // dark, heavy water, with light coming through the thin tops
+          float top = smoothstep(0.1, 0.95, vS) * rough; col = mix(col, deep * mix(0.5, 1.0, smoothstep(-0.7, 0.3, vS)), 0.62 * rough); col += mid * vec3(0.55, 1.05, 0.9) * top * (0.3 + 0.5 * pow(1.0 - nv, 2.0)); }
+        col = mix(col, skyC, clamp(fres * (0.72 - 0.17 * rough), 0.0, 0.8));
         float sp = max(dot(R, sunD), 0.0); col += sunC * glint * (pow(sp, 260.0) * 1.1 + pow(sp, 40.0) * 0.16);
         float grain = fbm(p * 5.5 + vec2(t * 0.12, 0.0)), foam = smoothstep(0.52, 0.95, vH) * smoothstep(0.45, 0.72, grain) * 0.75;
+        if (rough > 0.001) { // breaking crests, the lace they leave on their backs, and streaks torn along the wind
+          vec2 wd = vec2(0.83, 0.56); float lee = dot(sw.yz, wd), al = dot(p, wd), ac = dot(p, vec2(-wd.y, wd.x)), patchy = noise(p * 0.55 + 3.1), lace = 0.0;
+          float torn = noise(p * vec2(4.1, 5.2) - wd * t * 0.4) * 0.6 + grain * 0.4, top2 = vS + (patchy - 0.5) * 0.9 + vH * 0.15, crest = smoothstep(0.62, 1.05, top2), front = smoothstep(-0.12, 0.3, lee);
+          foam += rough * crest * smoothstep(0.62 - 0.3 * crest * front, 0.78 - 0.2 * front, torn * 0.55 + grain * 0.6) * mix(0.6, 1.05, front);
+          if (top2 > 0.0 && near > 0.0) { lace = noise(p * 1.7 + vec2(t * 0.1, 0.0)) * 0.6 + grain * 0.4; foam += rough * smoothstep(0.0, 0.75, top2) * (1.0 - front * 0.6) * (1.0 - smoothstep(0.0, 0.07, abs(lace - 0.5))) * smoothstep(0.3, 0.6, torn) * 0.5 * near; }
+          foam += rough * smoothstep(0.6, 0.86, noise(vec2(al * 0.28 + t * 0.12, ac * 2.6))) * smoothstep(0.38, 0.72, grain) * smoothstep(0.42, 0.68, noise(p * 0.16 + 7.3)) * 0.3; }
         for (int i = 0; i < ${MAX}; i++) { vec4 P = shipP[i], S = shipD[i]; if (S.x <= 0.0) continue;
           vec2 d = vW.xz - P.xy; float al = dot(d, P.zw), u = clamp((-al - S.x * 0.4) / (S.x * 3.0), 0.0, 2.2), sd = dot(d, vec2(P.w, -P.z)) - u * u * (bend[i].x + bend[i].y * u), as = abs(sd), run = S.z;
           float taper = S.y * sqrt(max(0.02, 1.0 - pow(clamp(al / S.x, -0.75, 1.0), 2.0))), hull = as - taper, inl = step(abs(al), S.x);
@@ -110,7 +125,7 @@ export function openSea(t) {
         col = mix(col, mix(cloudC, cloudC * 0.72 + zen * 0.12, fbm(c * 1.7 + 4.0)), m * 0.85); gl_FragColor = vec4(col + flash * (0.25 + m * 0.6), 1.0); }` }));
   dome.frustumCulled = false; dome.renderOrder = -5; G.add(dome);
   // How high the water stands at a spot (the same sum the water is drawn with).
-  const height = (x, z) => { const k = 0.5 / cell, px = (x + off.x) * k, pz = (z + off.y) * k; let h = 0; for (const w of WAVES) h += w[3] * Math.sin((px * w[0] + pz * w[1]) * w[2] + U.t.value * w[4]); return h * U.amp.value; };
+  const height = (x, z) => { const k = 0.5 / cell, px = (x + off.x) * k, pz = (z + off.y) * k; let h = 0; for (const w of WAVES) h += w[3] * Math.sin((px * w[0] + pz * w[1]) * w[2] + U.t.value * w[4]); return h * U.amp.value + (U.rough.value > 0.001 ? swellAt(px, pz, U.t.value) * U.rough.value * TALL * cell : 0); };
 
   // ---- islands that slip by on the horizon, and gulls
   const isleM = new T.MeshBasicMaterial({ color: 0x57707a, fog: false }), isles = [];
@@ -260,7 +275,8 @@ export function openSea(t) {
   function step(ms) {
     const real = (ms - (last || ms)) / 1000, dt = Math.min(0.06, real), sailed = Math.min(0.25, real); last = ms; // (ships keep to the clock on a slow computer) now += dt; if (!headSet) sail();
     U.t.value += dt * (calm ? 0.45 : 1); speed += (want - speed) * Math.min(1, dt * 0.7); wind += dt;
-    const targetAmp = look.amp * cell * (calm ? 0.5 : 1); U.amp.value += (targetAmp - U.amp.value) * Math.min(1, dt * 0.8);
+    const wild = ctx.sea()?.wx === 'severe' ? calm ? 0.35 : 1 : 0; U.rough.value += (wild - U.rough.value) * Math.min(1, dt * 0.7); if (Math.abs(wild - U.rough.value) < 0.002) U.rough.value = wild; const rough = U.rough.value;
+    const targetAmp = Math.min(0.66, look.amp * (1 + 0.6 * wild)) * cell * (calm ? 0.5 : 1); U.amp.value += (targetAmp - U.amp.value) * Math.min(1, dt * 0.8);
     const hm = ships.get(ctx.sea()?.home); if (hm) head = hm.h; // the sea runs past the players' ship, and turns with her
     const v = (0.12 + speed * 1.6) * cell * 5 * (calm ? 0.3 : 1); off.x += Math.sin(head) * v * dt; off.y += Math.cos(head) * v * dt;
     water.position.set(controls.target.x, 0, controls.target.z); dome.position.copy(camera.position);
@@ -275,9 +291,12 @@ export function openSea(t) {
       m.shockV += (-m.shock * 26 - m.shockV * 2.6) * dt; m.shock += m.shockV * dt;
       m.sink += ((m.sunk ? 1 : m.low ? 0.07 : 0) - m.sink) * Math.min(1, dt * (m.sunk ? 0.22 : 0.5));
       const fore = height(m.x + s * m.L * 0.7, m.z + c * m.L * 0.7), aft = height(m.x - s * m.L * 0.7, m.z - c * m.L * 0.7), right = height(m.x + c * m.B, m.z - s * m.B), left = height(m.x - c * m.B, m.z + s * m.B);
-      const o = m.o; o.position.set(m.x, m.lift + (fore + aft + right + left) / 4 * 0.75 - m.sink * m.L * 1.9, m.z);
-      o.rotation.set(-(fore - aft) / (m.L * 1.4) * 0.55 - m.run * 0.012 - Math.min(m.sink * 1.5, 0.75), m.r, (right - left) / (m.B * 2) * 0.3 + Math.sin(U.t.value * 0.7 + m.L) * look.amp * 0.05 + m.heel + m.shock);
+      const o = m.o; o.position.set(m.x, m.lift + (fore + aft + right + left) / 4 * (0.75 + 0.2 * rough) - m.sink * m.L * 1.9, m.z);
+      o.rotation.set(-(fore - aft) / (m.L * 1.4) * (0.55 + 0.35 * rough) - m.run * 0.012 - Math.min(m.sink * 1.5, 0.75), m.r, (right - left) / (m.B * 2) * (0.3 + 0.15 * rough) + Math.sin(U.t.value * 0.7 + m.L) * look.amp * 0.05 + m.heel + m.shock);
       o.visible = m.sink < 0.985;
+      if (rough > 0.05 && !calm && m.sink < 0.3) { // her bow comes down into the next wave
+        const dive = m.fore == null || !sailed ? 0 : (o.rotation.x - m.fore) / sailed; if (dive < 0.02 && m.dive > 0.075 && now - (m.wet || -9) > 1.4) { m.wet = now; slam(m, s, c, Math.min(1.5, m.dive * 6) * rough); } m.dive = mix(m.dive || 0, dive, Math.min(1, sailed * 8)); m.fore = o.rotation.x;
+      }
       const pu = o.userData.pu; if (pu) { pu.u.uLP.value.set(m.x, m.z); pu.u.uLR.value.set(Math.cos(m.r), Math.sin(m.r)); }
       if (!m.o.userData.sea && o.children.some(b => b.userData.body)) { const y = deckY(o, 0, m.L * 0.3, m.B * 0.3); m.o.userData.sea = { y: y || 1.4 * cell }; }
       if (n < MAX && m.sink < 0.6) { U.shipP.value[n].set(m.x, m.z, s, c); U.shipD.value[n].set(m.L, m.B, clamp(m.run, 0, 1.2), 1); wakeBend(m, sailed, v, U.bend.value[n]); n++; }
@@ -294,10 +313,21 @@ export function openSea(t) {
       if (r.jump) { const k = clamp((now - r.jump.at) / 1.1, 0, 1); if (k < 1) { v4.copy(r.jump.from); v3.lerpVectors(v4, v3, smooth(k)); v3.y += Math.sin(k * Math.PI) * cell * 3.4; } else r.jump = null; }
       o.position.copy(v3); (o.userData.shown ??= new T.Vector3()).copy(v3); o.quaternion.copy(m.o.quaternion); if (o.userData.turn) o.rotateY(o.userData.turn); if (o.userData.fall) { o.userData.fall = Math.min(1, o.userData.fall + dt * 2); o.rotateX(-o.userData.fall * 1.45); }
     }
-    hooked(); for (let i = guns.length - 1; i >= 0; i--) if (!guns[i].step(sailed)) guns.splice(i, 1); shots(dt); particles(dt); view(dt);
+    if (rough > 0.05 && !calm) spindrift(dt, rough); hooked(); for (let i = guns.length - 1; i >= 0; i--) if (!guns[i].step(sailed)) guns.splice(i, 1); shots(dt); particles(dt); view(dt);
     if (rain.visible) { const c = controls.target; for (let i = 0; i < RAIN; i++) { const d = drops[i]; d[1] -= dt * 1.7; if (d[1] < 0) d[1] += 1; const x = c.x + d[0] * 70, y = d[1] * 34, z = c.z + d[2] * 70; rainA.set([x, y, z, x + 0.28, y + 1.15, z + 0.1], i * 6); } rainG.attributes.position.needsUpdate = true;
       if (!calm && (nextFlash -= dt) < 0) { nextFlash = 9 + Math.random() * 14; U.flash.value = 1; } }
     U.flash.value *= Math.exp(-dt * 5);
+  }
+  // Water thrown up on both sides of the bow, and some of it over the deck.
+  function slam(m, s, c, k) {
+    const x = m.x + s * m.L * 0.86, z = m.z + c * m.L * 0.86, y = height(x, z);
+    for (let i = 0; i < 44 * k; i++) { const sd = i % 2 ? 1 : -1, out = (2.2 + Math.random() * 3.4) * cell * k; puff({ x: x + c * sd * m.B * 0.35, y: y + cell * 0.2, z: z - s * sd * m.B * 0.35 }, [c * sd * out - s * cell * (2 + Math.random() * 5), cell * (4 + Math.random() * 5) * k, -s * sd * out - c * cell * (2 + Math.random() * 5)], { size: cell * (0.18 + Math.random() * 0.34), grow: cell * 0.5, life: 0.75 + Math.random() * 0.4, c: [0.93, 0.98, 1], a: 0.5, g: cell * 13, drag: 0.4 }); }
+  }
+  // Spray that the wind tears off the crests near the middle of the picture.
+  let spare = 0;
+  function spindrift(dt, rough) {
+    spare = Math.min(4, spare + dt * 26 * rough); while (spare > 1) { spare--; for (let i = 0; i < 5; i++) { const x = controls.target.x + rnd(34), z = controls.target.z + rnd(34), px = (x + off.x) * 0.5 / cell, pz = (z + off.y) * 0.5 / cell; if (swellAt(px, pz, U.t.value) < 0.5) continue;
+      puff({ x, y: height(x, z) + cell * 0.15, z }, [-0.83 * cell * (5 + Math.random() * 6), cell * (0.8 + Math.random() * 1.6), -0.56 * cell * (5 + Math.random() * 6)], { size: cell * 0.7, grow: cell * 1.5, life: 0.9, c: [0.9, 0.96, 0.98], a: 0.26, g: cell * 2.5, drag: 0.2 }); break; } }
   }
   function particles(dt) {
     for (let i = 0; i < N; i++) {
