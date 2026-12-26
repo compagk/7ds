@@ -88,6 +88,21 @@ await step('a player without a character is listed by name; search and an entry 
   assert.deepEqual((await M.locator('#jlist > *').evaluateAll(l => l.map(e => e.tagName))).slice(0, 3), ['DETAILS', 'DETAILS', 'ARTICLE']);
   await open(M, ok(await tobin.sb.from('journal_entries').select('id').eq('title', 'Knots').single()).id); await M.waitForSelector('.here >> text=Knots'); await open(G); await G.screenshot({ path: `${SHOTS}/journal-folders.png` });
 });
+await step('sheet notes show to their writer and the DM, follow the sheet, and are published once', async () => {
+  const chars = () => mara.sb.from('characters'), data = ok(await chars().select('data').eq('owner', mara.id).eq('id', 'jr1').single()).data, NOTES = 'Notes from the character sheet';
+  const jot = (notes, more = {}) => chars().update({ data: { ...data, notes, ...more } }).eq('owner', mara.id).eq('id', 'jr1').then(ok);
+  await open(G); await open(M); await open(T); await M.fill('#jfind', '');
+  await jot('Owe the cook 3 Shells'); for (const p of [G, M]) { await card(p, 'Owe the cook 3').waitFor({ state: 'attached' }); assert.equal(await card(p, NOTES).count(), 1); }
+  await jot('Owe the cook 5 Shells', { ship: { notes: 'Black flag' } }); await card(G, 'Owe the cook 5').waitFor({ state: 'attached' }); assert.equal(await card(G, NOTES).count(), 1); assert.match(await card(G, NOTES).textContent(), /Ship notes\s*Black flag/); assert.equal(await card(G, NOTES).locator('button').count(), 0);
+  await open(T, 'mine'); await open(T); assert.equal(await card(T, 'Owe the cook').count(), 0);
+  await card(M, NOTES).locator('text=Publish to the campaign').click(); await M.screenshot({ path: `${SHOTS}/journal-notes-publish.png` }); await M.click('#jf button.primary');
+  await card(M, 'Session notes').locator('text=Waiting for DM approval').waitFor(); assert.equal(await card(M, NOTES).count(), 0); // the entry says the same, so it is not shown twice
+  await G.click('#jtabs >> text=To approve'); await card(G, 'Session notes').getByRole('button', { name: 'Approve' }).click(); await card(T, 'Owe the cook 5').waitFor();
+  await jot('Paid the cook'); await card(M, NOTES).waitFor(); await M.screenshot({ path: `${SHOTS}/journal-notes.png` }); assert.equal(await card(T, 'Paid the cook').count(), 0); assert.ok(await card(T, 'Owe the cook 5').isVisible());
+  await card(M, NOTES).locator('text=Publish the latest version').click(); await M.click('#jf button.primary'); await card(M, 'Session notes').locator('text=Waiting for DM approval').waitFor();
+  assert.equal(ok(await mara.sb.from('journal_entries').select('id').eq('title', 'Session notes')).length, 1);
+  await jot(''); await open(M, 'mine'); await open(M); assert.equal(await card(M, NOTES).count(), 0);
+});
 await step('the address of one entry, an old kind address, and a phone', async () => {
   const id = ok(await gm.sb.from('journal_entries').select('id').eq('title', 'Tide tables').single()).id;
   await open(T, id); await T.waitForSelector('.here >> text=Tide tables'); await open(T, 'npc'); await card(T, 'Tide tables').waitFor();
