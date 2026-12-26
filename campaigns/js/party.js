@@ -168,26 +168,5 @@ function detailDialog(u, d) {
   };
 }
 
-export async function rewardDialog(players, preset = {}) {
-  const seas = isSeas(), sheets = seas ? null : await loadSheets(players), coinKinds = seas ? [] : [...new Map([...sheets.values()].flatMap(d => d.sum?.coins || [])).entries()];
-  const dl = dialog(`<form id="rwf"><h2>Award rewards</h2>
-   <fieldset style="border:0;padding:0"><legend class="note">Who gets it?</legend>${players.map(p => `<label class="check"><input type="checkbox" name="u" value="${p.user_id}" checked> ${esc(p.char_name)} <span class="note">(${esc(p.display_name)})</span></label>`).join('') || '<p>No characters yet.</p>'}</fieldset>
-   <div class="grid3"><label class="fld"><span>Experience each</span><input type="number" name="xp" min="0" value="${preset.xp || ''}"></label>
-   ${seas ? `<label class="fld"><span>Crowns each</span><input type="number" name="crown" min="0" value="${preset.crown || ''}"></label><label class="fld"><span>Sails each</span><input type="number" name="sail" min="0" value="${preset.sail || ''}"></label>
-   <label class="fld"><span>Shells each</span><input type="number" name="shell" min="0"></label><label class="fld"><span>Stars each</span><input type="number" name="star" min="0"></label>` : coinKinds.map(([k, n]) => `<label class="fld"><span>${esc(n)} each</span><input type="number" name="c_${esc(k)}" min="0"></label>`).join('')}</div>
-   <label class="fld"><span>Items (one per line, "2 x Healing draught" for several)</span><textarea name="items" rows="4">${esc(preset.items || '')}</textarea></label>
-   <label class="fld"><span>Reason</span><input name="why" maxlength="160" value="${esc(preset.why || '')}" placeholder="${seas ? 'Salvage from the Copper Finch' : 'What they did to earn it'}"></label>
-   <div class="row end"><button type="button" onclick="this.closest('dialog').close()">Cancel</button><button class="primary">Give rewards</button></div></form>`);
-  $('#rwf', dl).onsubmit = async e => {
-    e.preventDefault(); const v = Object.fromEntries(new FormData(e.target));
-    const users = $$('[name=u]:checked', dl).map(i => i.value);
-    if (!users.length) { toast('Pick at least one character.', { err: true }); return; }
-    const coins = {}; for (const k of ['star', 'crown', 'sail', 'shell']) if (+v[k]) coins[k] = Math.floor(+v[k]);
-    const items = (v.items || '').split('\n').map(l => l.trim()).filter(Boolean).map(l => { const m = l.match(/^(\d+)\s*[x×]\s*(.+)$/i); return m ? { item: m[2].trim(), qty: +m[1] } : { item: l, qty: 1 }; });
-    try { const n = await q(sb.rpc('gm_award', { p_campaign: S.camp.id, p_users: users, p_xp: Math.floor(+v.xp || 0), p_coins: coins, p_items: items, p_reason: v.why || '' }));
-      const more = coinKinds.map(([k]) => [k, Math.floor(+v['c_' + k] || 0)]).filter(x => x[1]); // the server's own coins are 7 Deadly Seas'
-      if (more.length) { const now = await loadSheets(players); for (const u of users) { const d = now.get(u); if (d) await adjust(u, { coins: { ...(d.coins || {}), ...Object.fromEntries(more.map(([k, x]) => [k, (+d.coins?.[k] || 0) + x])) } }, '', true); } }
-      closeDialog(); toast(`Rewards given to ${n} character${n === 1 ? '' : 's'}.`); }
-    catch (x) { fail(x); }
-  };
-}
+// Award rewards: its own file, because the item list comes with it.
+export const rewardDialog = async (players, preset) => (await import('./rewards.js')).rewardDialog(players, preset);

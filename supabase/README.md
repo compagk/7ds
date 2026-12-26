@@ -56,6 +56,7 @@ SB_KEY=... NODE_PATH=$(npm root -g) node refs-e2e.mjs           # links on page 
 SB_KEY=... NODE_PATH=$(npm root -g) node handouts-e2e.mjs       # uploading handouts while pictures load, sharing them with players
 SB_KEY=... NODE_PATH=$(npm root -g) node nav-e2e.mjs            # links between quests, scenes and people, Back and Find
 SB_KEY=... NODE_PATH=$(npm root -g) node ask-e2e.mjs            # right-click "Ask GM assist" (ASSISTANT=<its site folder> also checks the paste)
+SB_KEY=... NODE_PATH=$(npm root -g) node rewards-e2e.mjs        # Award rewards: the item list, the sheets, and items made by the assistant (ASSISTANT= as above)
 SB_KEY=... ADMIN_SQL='docker exec -i <db container> psql -U postgres' NODE_PATH=$(npm root -g) node bugs-e2e.mjs  # bug reports, from a player to the administrator
 SB_KEY=... NODE_PATH=$(npm root -g) node journal-e2e.mjs        # the journal: private entries, approval, recaps, search
 SB_KEY=... NODE_PATH=$(npm root -g) node sound-e2e.mjs          # the soundboard, for the DM and for players who listen in

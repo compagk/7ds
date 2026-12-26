@@ -116,16 +116,19 @@ const quick = p => Promise.race([p.catch(e => { console.warn('ask:', e); return 
 // about: { name, text, spot, ref } from the page, or { name, note } for something on the map.
 // The facts are fetched while the menu is open, so the click itself can copy at once.
 export function askItem(about) {
-  const facts = quick(background(about)), page = line(document.title);
-  return { label: '🧙 Ask GM assist', run: async () => {
-    const more = await facts;
-    const text = [HEAD, `Campaign: ${S.camp.name}`, `About: ${about.name}`, about.text && `Page: ${page}`, '', about.note, about.text, about.spot && `The GM pointed at this part:\n${about.spot}`, more].filter(x => x || x === '').join('\n');
-    await copy(text);
-    toast(`${more ? '' : 'The campaign details could not be added in time. '}Copied “${esc(about.name)}”${more ? ' and what the campaign knows about it' : ''}. Now click the box in the GM assistant and press <b>${/Mac/.test(navigator.platform) ? 'Command' : 'Control'} + V</b> to bring it in.`, { ms: 12000 });
-    await openAssistant('ask');
-  } };
+  const facts = quick(background(about));
+  return { label: '🧙 Ask GM assist', run: () => take(about, facts) };
 }
-async function copy(text) {
+// Asks for something straight away: `ask` is the question, which the assistant puts in its box.
+export const askFor = about => take(about, quick(background(about)));
+async function take(about, facts) {
+  const more = await facts;
+  const text = [HEAD, `Campaign: ${S.camp.name}`, `About: ${about.name}`, about.ask && `Ask: ${line(about.ask)}`, about.text && `Page: ${line(document.title)}`, '', about.note, about.text, about.spot && `The GM pointed at this part:\n${about.spot}`, more].filter(x => x || x === '').join('\n');
+  await copy(text);
+  toast(`${more ? '' : 'The campaign details could not be added in time. '}Copied “${esc(about.name)}”${more ? ' and what the campaign knows about it' : ''}. Now click the box in the GM assistant and press <b>${/Mac/.test(navigator.platform) ? 'Command' : 'Control'} + V</b> to bring it in.`, { ms: 12000 });
+  await openAssistant('ask');
+}
+export async function copy(text) {
   try { await navigator.clipboard.writeText(text); } catch { throw new Error('Your browser did not allow copying. Allow the clipboard for this site, then try again.'); }
 }
 

@@ -18,6 +18,8 @@ async function save(g, name, data, id) {
 
 let draft = null; // a sorted document waiting to be checked: { cid, name, list }
 holds.add(() => !!draft);
+// Entries from a link (brewlink.js), to be checked on this campaign's import page.
+export const checkLater = (cid, name, list) => { draft = { cid, name, list }; };
 
 export async function homebrewPage(m, tab = 'item', focus) {
   if (tab === 'import') return importPage(m);

@@ -5,6 +5,8 @@
 characters and opens them there, and never writes them.
 
 - `rules/<game>/`: the built-in games as data, made by `tools/rules/*.py` from their publishers' open sources.
+- `rules/dnd5e-*/magic.json` (`tools/rules/magic_items.py`) and `rules/7ds/gear.json` (`tools/rules/seas_gear.mjs`, run
+  it after changing the gear in `src/sheet/data.js`) are only for the campaign pages' Award rewards list.
 - `js/engine.js`: works out a character from a game's rules and the player's picks. It knows no game by name.
 - `js/formula.js`: the small sums in rules files (`max(level, 8+CON)`). Nothing in a file is ever run as code.
 - `js/rulesfile.js`: loading, laying a GM's file over a built-in game, and checking files.
