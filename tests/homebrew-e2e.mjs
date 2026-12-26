@@ -49,8 +49,8 @@ async function open(who, opts = {}) {
 }
 const go = (p, page) => p.goto(`${BASE}/campaigns/#/c/${cid}/${page}`);
 const [G, M] = await Promise.all([open(gm), open(mara, { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true })]);
-const card = name => G.locator(`.hb article:has(h3:text-is("${name}"))`);
-const give = async name => { await card(name).locator('[data-give]').click(); await G.locator('#hbg [name=u]').first().check(); await G.click('#hbg button.primary'); await card(name).locator('.tag:has-text("Mara Tideward")').waitFor(); };
+const card = name => G.locator(`.hb [data-id]:has(h3:text-is("${name}"))`);
+const give = async name => { await card(name).locator('[data-give]').click(); await G.locator('#hbg [name=u]').first().check(); await G.click('#hbg button.primary'); await card(name).locator('.tag:has-text("Mara Tideward"),.hb-who:has-text("Mara Tideward")').waitFor(); };
 const make = async (tab, vals, more) => {
   await go(G, 'homebrew/' + tab); await G.click('#hbnew'); await G.waitForSelector('#hbf');
   for (const [k, v] of Object.entries(vals)) { const el = G.locator(`#hbf [name=${k}]`), t = await el.evaluate(e => e.type); if (t === 'checkbox') await el.check(); else if (t === 'select-one') await el.selectOption(String(v)); else await el.fill(String(v)); }
@@ -62,7 +62,7 @@ await step('a player has no Homebrew page', async () => { await go(M, 'homebrew'
 await step('the DM writes a weapon, and wrong dice are refused', async () => {
   await make('item', { name: 'Tidebreaker', category: 'Weapon', rarity: 'Rare', die: 'lots', dtype: 'slashing', bonus: 1, ability: 'STR', ac: 1, uses: 3, text: 'Water parts before it.', secret: 'It was stolen.' }, async () => {
     await G.click('#hbf button.primary'); await G.waitForSelector('.toast.err:has-text("Write dice like")'); await G.fill('#hbf [name=die]', '1d8'); });
-  assert.match(await card('Tidebreaker').textContent(), /Weapon · Rare · 1d8\+1 slashing · AC \+1/);
+  assert.match((await card('Tidebreaker').textContent()).replace(/\s+/g, ' '), /Rare • Weapon.*1d8\+1slashing.*\+1to hit.*\+1armor class.*3×each long rest.*Water parts before it.*Only you see this.*stolen/);
 });
 await step('given to Mara, it is on the sheet with its attack and armor', async () => {
   await go(M, 'character'); F = M.frameLocator('iframe.sheetframe'); await F.locator('[data-c=ac]').waitFor(); assert.equal(await F.locator('[data-c=ac]').textContent(), '12');
@@ -121,7 +121,7 @@ await step('a homebrew creature joins a fight and is a companion on a sheet', as
   assert.equal(await G.inputValue('#ff [name=hp]'), '60'); await G.click('#ff button.primary'); await G.waitForSelector('.init li:has-text("Kelp Horror")');
   assert.equal(ok(await gm.sb.from('monsters').select('id').eq('campaign_id', cid)).length, 1);
 });
-await step('homebrew can go on the GM screen', async () => { await go(G, 'homebrew/item'); await G.locator('.hb article:has(h3:text-is("Tidebreaker")) [data-pin]').click(); await G.waitForSelector('.toast:has-text("on your GM screen")'); await go(G, 'screen'); await G.waitForSelector('.gs-card.k-brew:has-text("Water parts before it")'); });
+await step('homebrew can go on the GM screen', async () => { await go(G, 'homebrew/item'); await G.locator('.hb [data-id]:has(h3:text-is("Tidebreaker")) [data-pin]').click(); await G.waitForSelector('.toast:has-text("on your GM screen")'); await go(G, 'screen'); await G.waitForSelector('.gs-card.k-brew:has-text("Water parts before it")'); });
 await step('deleting takes it off the sheet', async () => {
   await go(G, 'homebrew/item'); await card('Tidebreaker').locator('[data-del]').click(); await G.click('#dlg button[value=yes]'); await card('Tidebreaker').waitFor({ state: 'detached' });
   await F.locator('.pa:has-text("Tidebreaker")').waitFor({ state: 'detached' }); assert.ok(!(await sheetRow()).homebrew.some(b => b.name === 'Tidebreaker'));

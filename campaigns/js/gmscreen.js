@@ -2,7 +2,7 @@
 // Each card shows something from the campaign or the books. Cards are for reading: hit points, turns
 // and scene progress are changed at the table and show here at once. (Notes can be written in.)
 // The layout and how it is saved are in screenwin.js; where cards go on the page is in screengrid.js.
-import { sb, S, $, $$, esc, q, toast, fail, act, dialog, closeDialog, confirmBox, on, route, fmt, clean, uid, sg, keptFile, uploadFile, tell } from './core.js';
+import { sb, S, $, $$, esc, q, toast, fail, act, dialog, closeDialog, confirmBox, on, route, fmt, clean, uid, sg, keptFile, uploadFile, tell, isSeas } from './core.js';
 import { screenStore, cardKey, pageAt, addCard, addPage, inScreenWindow, hasAssistant, openAssistant } from './screenwin.js';
 import { COLS, arrange, settle, group, placeAt, linkTo, takeOut, resizeTo, swap, nextTo } from './screengrid.js';
 import { loadDocs, loadToc, enhanceBook, dropTitle, QUICK } from './library.js';
@@ -368,7 +368,8 @@ const KINDS = {
     const r = await q(sb.from('adventure_nodes').select('encounters:content->encounters').eq('id', card.ref).maybeSingle());
     const f = (r?.encounters || []).flatMap(x => x.foes || []).find(x => x.name === card.part); if (!f) return gone(el, 'creature'); el.innerHTML = statText(f); } },
   brew: { icon: '🧪', title: 'Homebrew', max: 12, draw: async (el, { card }) => {
-    const r = await q(sb.from('homebrew').select('*').eq('id', card.ref).maybeSingle()); if (!r) return gone(el, 'homebrew'); el.innerHTML = `<div class="note">${esc(summary(r.kind, r.data))}</div><div class="prose">${esc(r.data.text || '')}</div>${r.data.secret ? `<div class="secret prose">${esc(r.data.secret)}</div>` : ''}`; } },
+    const r = await q(sb.from('homebrew').select('*').eq('id', card.ref).maybeSingle()); if (!r) return gone(el, 'homebrew'); if (r.kind === 'item') { const { itemCard, fillPics } = await import('./itemcard.js'); el.innerHTML = itemCard(r.name, r.data, { seas: isSeas(), secret: true }); fillPics(el, keptFile); return; }
+    el.innerHTML = `<div class="note">${esc(summary(r.kind, r.data))}</div><div class="prose">${esc(r.data.text || '')}</div>${r.data.secret ? `<div class="secret prose">${esc(r.data.secret)}</div>` : ''}`; } },
   codex: { icon: '🏝', title: 'Entry', max: 12, draw: codexCard },
   hand: { icon: '🖼', title: 'Handout', max: 14, draw: handCard },
   note: { icon: '📝', title: 'Note', max: 9, draw: noteCard },
