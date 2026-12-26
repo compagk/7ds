@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { execFileSync } from 'node:child_process';
-import { find, named, readLine, magicItem, asBrew, nameFor, bookItems, same } from '../campaigns/js/itemlist.js';
+import { find, named, readLine, magicItem, asBrew, nameFor, bookItems, same, shelves } from '../campaigns/js/itemlist.js';
 const read = p => JSON.parse(fs.readFileSync(new URL('../characters/rules/' + p, import.meta.url)));
 const gear = read('dnd5e-2014/gear.json'), magic = read('dnd5e-2014/magic.json').map(magicItem), list = [...read('7ds/gear.json').map(g => ({ src: 'game', ...g })), ...magic];
 const first = (t, w) => find(list, t, w)[0]?.name;
@@ -25,4 +25,11 @@ test('magic items carry only the numbers that always count', () => {
 test('named gear in a book page, but not a price in passing', () => {
   const one = n => `<h4>${n}</h4><p><b>5 Crowns</b> Does <i>${n}</i> things.</p>`, plain = h => h.replace(/<[^>]+>/g, '').trim();
   assert.deepEqual(bookItems(`<section><h2>Shop</h2>${one('Aaa')}${one('Bbb')}${one('Ccc')}</section><section><h2>Road</h2>${one('Toll')}</section>`, plain).map(x => [x.cat, x.name, x.cost, x.text]), ['Aaa', 'Bbb', 'Ccc'].map(n => ['Shop', n, '5 Crowns', `Does ${n} things.`]));
+});
+test('homebrew items stand by kind, from the lowest rarity to the highest', () => {
+  const r = (name, category, rarity) => ({ name, data: { category, rarity } });
+  const got = shelves([r('Zed', 'Relic', 'Common'), r('B', 'Weapon', 'Legendary'), r('C', 'Weapon', 'Very rare'), r('A', 'Weapon', 'Rare'), r('D', 'Weapon', 'Uncommon'), r('Aa', 'Weapon', 'Uncommon'), r('E', 'Weapon', ''), r('F', undefined, undefined), r('G', 'Boat', 'Odd'), r('H', 'Armor or shield', 'Unique')]);
+  assert.deepEqual(got.map(s => [s.title, s.count, s.ranks.map(x => `${x.rarity}: ${x.rows.map(y => y.name).join(' ')}`)]), [
+    ['Weapons', 6, [': E', 'Uncommon: Aa D', 'Rare: A', 'Very rare: C', 'Legendary: B']], ['Armor and shields', 1, ['Unique: H']], ['Relics', 1, ['Common: Zed']], ['Gear', 2, [': F G']]]);
+  assert.deepEqual(shelves([]), []);
 });
