@@ -230,8 +230,15 @@ function brewAb(c,b){const div=b.kind==='godshard';const g=c.godshard;const d=!d
  return `<details class="tech known brew" ${brewD(b)}><summary><span class="tn">${esc(b.name)}</span><span class="tt">${b.discipline&&!div?esc(b.discipline)+' · ':''}${['','I','II','III','IV','V'][rank]||''} · from your GM</span><span class="tc ${!ult&&cost===0?'free':''}">${ult?'Ultimate':cost===0?'free':cost+' '+unit}</span>${div&&!g.bound?'':`<button class="use" data-hbuse="${esc(b.id)}" data-cost="${cost}">Use</button>`}</summary>
  <dl class="parts">${facts.map(p=>`<div><dt>${esc(p[0])}</dt><dd>${esc(p[1])}</dd></div>`).join('')}</dl>
  ${b.attack||dm?`<p>${b.attack?`${rb(b.name+' attack',pb+m)} to hit `:''}${dm?`<button class="rb" data-dmg="${esc(dm[1])}" data-b="${plus}" data-roll="${esc(b.name)}">${esc(dm[1])}${plus?sg(plus):''}</button> ${esc(b.dtype||'')}`:''}</p>`:''}${brewText(b.text)}${brewUses(c,b)}${div&&!g.bound?'<p class="note">You can use this once you are bonded to a Godshard.</p>':''}</details>`;}
-function brewItem(c,b){const off=brewSt(c,b).off;const f=[b.category,b.rarity,+b.ac&&`AC ${sg(+b.ac)}`,+b.save&&`saves ${sg(+b.save)}`,+b.speed&&`speed ${sg(+b.speed)} ft`,b.value&&`worth ${b.value}`,+b.weight&&`${+b.weight} lb`,b.attune&&'needs attunement'].filter(Boolean);
- return `<details class="tech brew ${off?'':'known'}" ${brewD(b)}><summary><span class="tn">${esc(b.name)}</span>${BREWTAG}${brewLeft(c,b)==null?'':`<span class="tc">${brewLeft(c,b)}/${+b.uses}</span>`}</summary><p class="note">${esc(f.join(' · '))}</p>${b.die?`<p>${esc(b.die)}${+b.bonus?sg(+b.bonus):''} ${esc(b.dtype||'')}${b.props?' · '+esc(b.props):''}. ${off?'':'It is with your attacks on the Play tab.'}</p>`:''}${brewText(b.text)}${brewUses(c,b)}
+// The hosted site shows a GM's item as its card (campaigns/js/itemcard.js); without it, a plain list stands in.
+let IC=null,icAsked=false;function icLoad(){if(icAsked||!window.supabase)return;icAsked=true;import(new URL('../campaigns/js/itemcard.js',location.href).href).then(m=>{IC=m;m.wearCard();redraw();},e=>console.warn(e));}
+function icFill(root){if(IC&&cloud.sb&&cloud.user)IC.fillPics(root,IC.sheetPic(cloud.sb,cloud.user.id));}
+// An item with a picture that this player has not seen yet is shown once, as a card, the next time nothing else is open.
+function icNew(c){const dl=$('#dlg');if(!IC||!cloud.user||dl.open||db.view==='build')return;const b=brews(c,'item').find(b=>IC.isPic(b.pic)&&!brewSt(c,b).seen);if(!b)return;
+ dl.className='icdlg';dl.innerHTML=`<form method="dialog"><h2>Your Game Master gave you something</h2>${IC.itemCard(b.name,b,{seas:true,h:3})}<div class="row"><button value="see" class="primary">See it on my sheet</button><button value="ok">Close</button></div></form>`;
+ icFill(dl);dl.onclose=()=>{dl.className='';brewSet(c,b.id,{seen:1});if(dl.returnValue==='see'){db.tab='play';brewOpen.add(b.id);}save();render();if(dl.returnValue==='see')document.querySelector(`[data-hbd="${CSS.escape(b.id)}"]`)?.scrollIntoView({block:'center'});};dl.returnValue='';dl.showModal();}
+function brewItem(c,b){icLoad();const off=brewSt(c,b).off;const f=[b.category,b.rarity,+b.ac&&`AC ${sg(+b.ac)}`,+b.save&&`saves ${sg(+b.save)}`,+b.speed&&`speed ${sg(+b.speed)} ft`,b.value&&`worth ${b.value}`,+b.weight&&`${+b.weight} lb`,b.attune&&'needs attunement'].filter(Boolean);
+ return `<details class="tech brew ${off?'':'known'}" ${brewD(b)}><summary>${IC?IC.isPic(b.pic)?`<img class="ic-thumb" data-itempic="${esc(b.pic)}" alt="">`:IC.sealImg(b.rarity,30):''}<span class="tn">${esc(b.name)}</span>${BREWTAG}${brewLeft(c,b)==null?'':`<span class="tc">${brewLeft(c,b)}/${+b.uses}</span>`}</summary>${IC?`<div class="icwrap">${IC.itemCard(b.name,b,{seas:true})}</div>${b.die&&!off?'<p class="note">It is with your attacks on the Play tab.</p>':''}`:`<p class="note">${esc(f.join(' · '))}</p>${b.die?`<p>${esc(b.die)}${+b.bonus?sg(+b.bonus):''} ${esc(b.dtype||'')}${b.props?' · '+esc(b.props):''}. ${off?'':'It is with your attacks on the Play tab.'}</p>`:''}${brewText(b.text)}`}${brewUses(c,b)}
  ${b.die||+b.ac||+b.save||+b.speed?`<label class="chk"><input type="checkbox" data-hbon="${esc(b.id)}" ${off?'':'checked'}> ${b.die?'Carried ready':'Worn or held'} (its numbers count)</label>`:''}</details>`;}
 function brewPal(c,b){const s=brewSt(c,b);const hp=s.hp==null?+b.hp||0:+s.hp;
  return `<details class="tech known brew" ${brewD(b)}><summary><span class="tn">${esc(b.name)}</span>${BREWTAG}<span class="tc">AC ${esc(b.ac||'–')}</span></summary>${+b.hp?`<div class="buses"><label>Hit points <input type="number" min="0" max="${+b.hp}" inputmode="numeric" data-hbhp="${esc(b.id)}" value="${hp}" aria-label="Hit points of ${esc(b.name)}"> of ${+b.hp}</label></div>`:''}
@@ -405,7 +412,7 @@ function render(to){const app=to||$('#app');
  ${vitals(c)}
  <nav class="tabs scroll">${TABS.map(([k,l])=>`<a href="#${k}" class="${db.tab===k?'on':''}">${l}</a>`).join('')}</nav>
  ${lockbar(c)}<div class="tab">${({play:tabPlay,sheet:tabSheet,tech:tabTech,god:tabGod,gear:tabGear,story:tabStory,learn:tabLearn,ship:tabShip,rules:tabRules})[db.tab](c)}</div>`;
- drawLog();}
+ drawLog();icFill(app);if(!to)setTimeout(()=>{if(C()===c)icNew(c);},400);}
 
 // Draws the page again without disturbing the box someone is typing in: that box stays as it is, with its cursor, and
 // everything around it is replaced. Use this, not render(), for any redraw the person did not ask for.
@@ -420,7 +427,7 @@ function redraw(){const app=$('#app'),act=document.activeElement;
   if(!b[m]||b[m].tagName!==a[i].tagName||!swap(a[i],b[m]))return false;
   a.slice(0,i).forEach(x=>x.remove());a.slice(i+1).forEach(x=>x.remove());a[i].before(...b.slice(0,m));a[i].after(...b.slice(m+1));return true;};
  if(!swap(app,next))return render();
- drawLog();if(act.dataset.catq!=null||act.dataset.findrule!=null)act.dispatchEvent(new Event('input',{bubbles:true}));}
+ drawLog();icFill(app);if(act.dataset.catq!=null||act.dataset.findrule!=null)act.dispatchEvent(new Event('input',{bubbles:true}));}
 
 function refresh(){const c=C();if(!c)return;const set=(k,v)=>document.querySelectorAll(`[data-c="${k}"]`).forEach(e=>e.textContent=v);
  ABIL.forEach(a=>{set('m-'+a,sg(M(c,a)));set('s-'+a,sg(saveBonus(c,a)));});

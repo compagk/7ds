@@ -64,7 +64,7 @@ export function bookItems(html, plain) {
   }
   return out;
 }
-export const homeItem = r => ({ src: 'home', cat: r.data.category || 'Gear', name: r.name, text: r.data.text, cost: r.data.value, rarity: r.data.rarity, id: r.id });
+export const homeItem = r => ({ src: 'home', cat: r.data.category || 'Gear', name: r.name, text: r.data.text, cost: r.data.value, rarity: r.data.rarity, id: r.id, pic: r.data.pic, data: r.data });
 
 // ---------------------------------------------------------------- loading
 const got = new Map(), file = path => { const u = new URL('../../characters/rules/' + path, import.meta.url).href; if (!got.has(u)) got.set(u, fetch(u).then(r => { if (!r.ok) throw new Error('The item list could not be loaded.'); return r.json(); }).catch(e => { got.delete(u); throw e; })); return got.get(u); };

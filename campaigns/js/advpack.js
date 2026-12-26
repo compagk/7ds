@@ -135,7 +135,7 @@ const goes = (d, x) => !d.off.has(x) && ['new', 'update', ...(d.mine ? ['mine'] 
 function needed(d) {
   const out = new Set(), add = f => { if (f?.startsWith('files/')) out.add(f); }, { pack } = d;
   for (const p of pack.parts) if (goes(d, p)) filesIn(p.content).forEach(add);
-  for (const h of pack.handouts) if (goes(d, h)) add(h.file); for (const b of pack.boards) if (goes(d, b)) add(b.map); for (const x of pack.models) if (goes(d, x)) add(x.file);
+  for (const h of pack.handouts) if (goes(d, h)) add(h.file); for (const h of pack.homebrew) if (goes(d, h)) add(h.data.pic); for (const b of pack.boards) if (goes(d, b)) add(b.map); for (const x of pack.models) if (goes(d, x)) add(x.file);
   return out;
 }
 
@@ -215,7 +215,7 @@ async function install(d, say) {
     await insert('vtt_models', newModels); const model = new Map([...here.models, ...newModels].map(x => [x.name, x.id]));
     await insert('codex', pack.codex.filter(x => goes(d, x)).map(x => ({ id: id(), campaign_id: cid, ...x, audience: 'gm', audience_users: [] })));
     await insert('monsters', pack.creatures.filter(x => goes(d, x)).map(x => ({ id: id(), campaign_id: cid, ...x })));
-    await insert('homebrew', pack.homebrew.filter(x => goes(d, x)).map(x => ({ id: id(), campaign_id: cid, ...x })));
+    await insert('homebrew', pack.homebrew.filter(x => goes(d, x)).map(x => ({ id: id(), campaign_id: cid, ...x, data: x.data.pic ? { ...x.data, pic: file(x.data.pic) } : x.data })));
     await insert('handouts', pack.handouts.filter(x => goes(d, x)).map(x => ({ id: id(), campaign_id: cid, title: x.title, kind: x.kind, body: x.body, file_path: file(x.file), rotation: x.rotation, audience: 'gm', audience_users: [] })));
 
     const boards = pack.boards.filter(x => goes(d, x)), board = new Map(boards.map(b => [b.key, id()]));
@@ -302,7 +302,7 @@ async function savePage(m, id) {
     const parts = mine.map(n => { const { pack, ...c } = n.content || {}; delete c.codex; delete c.handouts; for (const x of c.maps || []) if (x.file_path) file(x.file_path, x.label);
       return { key: inside.get(n.id), parent: n.id === root ? null : inside.get(n.parent_id), kind: n.kind, title: n.title, was: says(n.title, c), content: relink(c, { node: x => inside.get(x) || null, board: x => chosen.has(x) ? x : null, file: p => file(p) }) }; });
     const pack = { format: FORMAT, id: keep?.id || 'camp-' + root, title: top.title, summary: top.content?.summary || '', parts,
-      codex: on('codex').map(c => ({ kind: c.kind, name: c.name, summary: c.summary, status: c.kind === 'quest' && ['completed', 'failed'].includes(c.status) ? 'active' : c.status, value: c.value, sort: c.sort, data: { ...c.data, updates: undefined } })), handouts: hs, creatures: on('creatures').map(({ name, data }) => ({ name, data })), homebrew: on('homebrew').map(({ kind, name, data }) => ({ kind, name, data })), boards: bs,
+      codex: on('codex').map(c => ({ kind: c.kind, name: c.name, summary: c.summary, status: c.kind === 'quest' && ['completed', 'failed'].includes(c.status) ? 'active' : c.status, value: c.value, sort: c.sort, data: { ...c.data, updates: undefined } })), handouts: hs, creatures: on('creatures').map(({ name, data }) => ({ name, data })), homebrew: on('homebrew').map(({ kind, name, data }) => ({ kind, name, data: data.pic ? { ...data, pic: file(data.pic, name) } : data })), boards: bs,
       models: models.filter(x => wanted.has(x.id)).map(x => ({ name: x.name, file: file(x.path, x.name), bytes: +x.bytes })) };
     const list = [...names], got = new Map(), gone = []; let n = 0;
     await crowd(list, async ([p, name]) => { say(`Fetching file ${++n} of ${list.length}…`); const { data, error } = await sb.storage.from('files').download(p); if (error) gone.push(name.split('/').pop()); else got.set(name, data); });

@@ -1,6 +1,7 @@
 // Award rewards: experience, coins and items for the characters the DM ticks. Items are looked up in one list
 // (itemlist.js) or asked of the GM assistant, whose answer comes back here: by its link (brewlink.js) or pasted.
-import { sb, S, $, $$, esc, q, toast, fail, act, dialog, closeDialog, isSeas, uid } from './core.js';
+import { sb, S, $, $$, esc, q, toast, fail, act, dialog, closeDialog, isSeas, uid, keptFile } from './core.js';
+import { itemCard, sealImg, fillPics, isPic, wearCard } from './itemcard.js';
 import { loadSheets, adjust } from './party.js';
 import { brews } from './rules.js';
 import { activePlayers } from './fightmodel.js';
@@ -49,12 +50,14 @@ export async function rewardDialog(players, preset = {}) {
   const got = []; let D = null, shown = [], n = STEP, at = -1;
 
   // ---- what was picked
+  const look = it => it?.pic && isPic(it.pic) ? `<img class="ic-thumb" data-itempic="${esc(it.pic)}" alt="">` : ''; wearCard();
   const drawGot = () => {
-    $('#rwgot', form).innerHTML = got.map((g, i) => { const it = g.it, one = it && (it.id || it.brew), brew = it?.brew; return `<li data-i="${i}"><div class="main">${it?.id ? `<span class="t">${esc(g.name)}</span>` : `<input data-name value="${esc(g.name)}" maxlength="120" aria-label="Item">`}
+    $('#rwgot', form).innerHTML = got.map((g, i) => { const it = g.it, one = it && (it.id || it.brew), brew = it?.brew; return `<li data-i="${i}">${look(it)}<div class="main">${it?.id ? `<span class="t">${esc(g.name)}</span>` : `<input data-name value="${esc(g.name)}" maxlength="120" aria-label="Item">`}
         <span class="note">${esc([it ? it.src === 'game' ? D.game : SOURCES[it.src] : 'As you typed it', it?.rarity, it?.cost].filter(Boolean).join(' · '))}</span></div>
         ${it?.of ? `<select data-base aria-label="Which kind"><option value="">Which kind?</option>${it.of.map(b => `<option ${b === g.base ? 'selected' : ''}>${esc(b)}</option>`).join('')}</select>` : ''}
         ${one ? '' : `<input type="number" data-qty min="1" max="9999" value="${g.qty}" aria-label="How many">`}<button type="button" class="small ghost" data-del aria-label="Take ${esc(g.name)} out">✕</button>
-        ${it?.text || brew ? `<details class="x"><summary>${brew ? 'What they will read on their sheet' : 'What it does'}</summary>${brew ? `<textarea data-text rows="5" maxlength="12000" aria-label="Description of ${esc(g.name)}">${esc(g.text)}</textarea>` : `<div class="prose rw-text">${esc(it.text)}</div>`}</details>` : ''}</li>`; }).join('') || '<li class="muted">None yet.</li>';
+        ${it?.data ? `<details class="x"><summary>See the card</summary><div class="rw-card">${itemCard(g.name, it.data, { seas })}</div></details>` : it?.text || brew ? `<details class="x"><summary>${brew ? 'What they will read on their sheet' : 'What it does'}</summary>${brew ? `<textarea data-text rows="5" maxlength="12000" aria-label="Description of ${esc(g.name)}">${esc(g.text)}</textarea>` : `<div class="prose rw-text">${esc(it.text)}</div>`}</details>` : ''}</li>`; }).join('') || '<li class="muted">None yet.</li>';
+    fillPics($('#rwgot', form), keptFile);
   };
   const add = (it, { name, qty = 1, quiet } = {}) => {
     const nm = name || nameFor(it), old = got.find(g => same(g.name) === same(nm) && (g.it?.id || '') === (it?.id || '') && !it?.of);
@@ -81,11 +84,11 @@ export async function rewardDialog(players, preset = {}) {
     const text = readLine(box.value).name; shown = find(D.list, text, src.value); at = -1; box.removeAttribute('aria-activedescendant');
     let head = ''; const rows = shown.slice(0, n).map((it, i) => {
       const h = !text ? `${label(it.src)}: ${it.cat}` : '', top = h && h !== head ? `<li class="rw-head" role="presentation">${esc(head = h)}</li>` : '';
-      return `${top}<li role="option" id="rwo${i}" data-o="${i}" aria-selected="false"><b>${esc(nameFor(it))}</b> <span class="note">${esc([text && (it.src === 'game' ? it.cat : `${it.cat}, ${label(it.src)}`), it.rarity, it.cost].filter(Boolean).join(' · '))}</span>${it.text ? `<span class="note rw-line">${esc(it.text.slice(0, 160))}</span>` : ''}</li>`;
+      return `${top}<li role="option" id="rwo${i}" data-o="${i}" aria-selected="false" class="${it.pic ? 'pic' : ''}">${look(it)}${sealImg(it.rarity, 26)}<b>${esc(nameFor(it))}</b> <span class="note">${esc([text && (it.src === 'game' ? it.cat : `${it.cat}, ${label(it.src)}`), it.rarity, it.cost].filter(Boolean).join(' · '))}</span>${it.text ? `<span class="note rw-line">${esc(it.text.slice(0, 160))}</span>` : ''}</li>`;
     });
     if (shown.length > n) rows.push(`<li role="option" id="rwmore" data-o="more" aria-selected="false">Show more (${(shown.length - n).toLocaleString()} left)</li>`);
     if (text && !named(D.list, text)) rows.push(`<li role="option" id="rwown" data-o="own" aria-selected="false">➕ Add “${esc(text)}” as you typed it</li>`);
-    ul.innerHTML = rows.join('') || '<li class="note">Nothing here.</li>';
+    ul.innerHTML = rows.join('') || '<li class="note">Nothing here.</li>'; fillPics(ul, keptFile);
   };
   const pick = o => {
     if (o.dataset.o === 'more') { const y = drop.scrollTop; n += STEP * 3; drawList(); drop.scrollTop = y; return; }

@@ -3,6 +3,8 @@ import { $, $$, esc, md, facts, plus, roll, mode, setMode, toast, act, confirmBo
 import { byName, byId } from './engine.js';
 import { gearCard, wireGear } from './gear.js';
 import { restPatch } from './rest.js';
+import { keptFile } from '../../campaigns/js/core.js';
+import { itemCard, fillPics, sealImg, isPic } from '../../campaigns/js/itemcard.js';
 
 const TABS = [['play', 'Play'], ['learn', 'Features'], ['tech', 'Spells'], ['gear', 'Gear'], ['notes', 'Notes']];
 const die = (label, r, extra = '') => r ? `data-roll="${esc(r)}" data-label="${esc(label)}" ${extra}` : 'disabled';
@@ -14,7 +16,7 @@ export function sheet(root, C, tab, setTab) {
     root.innerHTML = `<div class="sheethead">${ch.portrait ? `<img src="${esc(ch.portrait)}" alt="">` : ''}<div class="main"><h1>${esc(ch.name || 'Unnamed')}</h1><p class="muted">${esc([D.people, R.level ? `level ${D.level}` : '', R.short || R.name].filter(Boolean).join(' · '))}</p></div><div class="row">${D.todo.length ? `<a class="tag warn" href="#/build/${esc(ch.id)}/${esc(D.todo[0].step || '')}">${D.todo.length} still to choose</a>` : ''}<a class="btn small" href="#/build/${esc(ch.id)}">Edit or level up</a><button class="small" id="myfig" title="Your character as a figure on the 3D table">🧍 My figure</button>${EMBED ? '' : '<button class="small" id="prt">Print</button>'}</div></div>
     <nav class="tabs" aria-label="Sheet">${TABS.filter(t => t[0] !== 'tech' || has).map(([k, n]) => `<a href="#" data-tab="${k}" class="${k === tab ? 'on' : ''}" ${k === tab ? 'aria-current="page"' : ''}>${n}</a>`).join('')}<span class="spacer"></span><span class="note save" id="savestate"></span></nav>
     <div class="sheet">${({ play, learn, tech: spells, gear: () => gearCard(C), notes })[tab === 'tech' && !has ? 'learn' : tab](C)}</div>`;
-    $$('details[data-d]', root).forEach(d => { if (openSet.has(d.dataset.d)) d.open = true; d.ontoggle = () => d.open ? openSet.add(d.dataset.d) : openSet.delete(d.dataset.d); }); wire(); C.status(); scrollTo(0, y);
+    $$('details[data-d]', root).forEach(d => { if (openSet.has(d.dataset.d)) d.open = true; d.ontoggle = () => d.open ? openSet.add(d.dataset.d) : openSet.delete(d.dataset.d); }); wire(); fillPics(root, keptFile); C.status(); scrollTo(0, y);
   };
   function wire() {
     act($('#myfig', root), () => myFigure(C));
@@ -76,7 +78,7 @@ function aspects(C) { const t = C.D.choices.filter(c => c.as === 'text' && c.pic
 
 function learn(C) {
   const by = new Map(); for (const f of C.D.features) if (!f.spell) (by.get(f.source || '') || by.set(f.source || '', []).get(f.source || '')).push(f);
-  const seen = new Set(), li = f => { const k = f.name + f.text; if (seen.has(k)) return ''; seen.add(k); return `<li><details class="x" data-d="${esc(f.path)}"><summary><b>${esc(f.name)}</b>${f.now ? ` <span class="tag">${esc(f.now)}</span>` : ''}${f.picked && f.picked !== f.name ? ` <span class="note">${esc(f.picked)}</span>` : ''}${f.tag && f.tag.length < 50 ? ` <span class="note">${esc(f.tag)}</span>` : ''}</summary>${facts(f)}${md(f.text)}${f.brew?.kind === 'item' ? `<button class="small" data-off="${esc(f.brew.id)}">${C.ch.hbState?.[f.brew.id]?.off ? 'Put it on' : 'Take it off'}</button>` : ''}</details></li>`; };
+  const seen = new Set(), li = f => { const k = f.name + f.text; if (seen.has(k)) return ''; seen.add(k); return `<li><details class="x" data-d="${esc(f.path)}"><summary>${f.brew?.kind === 'item' ? isPic(f.brew.pic) ? `<img class="ic-thumb" data-itempic="${esc(f.brew.pic)}" alt=""> ` : sealImg(f.brew.rarity, 26) : ''}<b>${esc(f.name)}</b>${f.now ? ` <span class="tag">${esc(f.now)}</span>` : ''}${f.picked && f.picked !== f.name ? ` <span class="note">${esc(f.picked)}</span>` : ''}${f.tag && f.tag.length < 50 ? ` <span class="note">${esc(f.tag)}</span>` : ''}</summary>${f.brew?.kind === 'item' ? `<div class="itemcard">${itemCard(f.name, f.brew)}</div>` : facts(f) + md(f.text)}${f.brew?.kind === 'item' ? `<button class="small" data-off="${esc(f.brew.id)}">${C.ch.hbState?.[f.brew.id]?.off ? 'Put it on' : 'Take it off'}</button>` : ''}</details></li>`; };
   return [...by].map(([s, l]) => { const rows = l.map(li).join(''); return rows ? `<section class="card"><h3>${esc(s || 'Features')}</h3><ul class="feats">${rows}</ul></section>` : ''; }).join('') || '<p class="empty">Features appear here once you have picked them in the builder.</p>';
 }
 function spells(C) {

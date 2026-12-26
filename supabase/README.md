@@ -32,6 +32,7 @@ and storage policies for files.
    - `migrations/20261226000000_rulesets.sql` (character rules a GM uploads, and who may read them. Until it is run, uploaded rules stay on the GM's device)
    - `migrations/20261226100000_figures.sql` (players' own figures for the 3D table, made on the character sheet, and their private file space)
    - `migrations/20261226200000_token_label.sql` (a token may show as a floating label only, chosen per token)
+   - `migrations/20261226210000_item_pictures.sql` (players may open the picture of an item they were given; until it runs, cards on their sheets show a stand-in)
 2. **Authentication → URL configuration**: Site URL `https://compagk.github.io/7ds/`, and add
    `https://compagk.github.io/7ds/**` to the redirect URLs (sign-up confirmation and password reset).
 3. **Make yourself the platform administrator** (SQL Editor, with your own sign-in email):
@@ -51,6 +52,7 @@ SB_KEY=... NODE_PATH=$(npm root -g) node play-e2e.mjs           # a fight at the
 SB_KEY=... NODE_PATH=$(npm root -g) node guided-e2e.mjs         # the guided run: steps, pause, detours, fights sized for the party
 SB_KEY=... NODE_PATH=$(npm root -g) node screen-e2e.mjs         # the GM screen in its own window
 SB_KEY=... NODE_PATH=$(npm root -g) node homebrew-e2e.mjs       # homebrew, from the DM's page to a player's sheet
+SB_KEY=... NODE_PATH=$(npm root -g) node itemcard-e2e.mjs       # item cards and their pictures, and who may open them
 SB_KEY=... NODE_PATH=$(npm root -g) node invites-e2e.mjs        # inviting players to a session
 SB_KEY=... NODE_PATH=$(npm root -g) node refs-e2e.mjs           # links on page numbers and handout names
 SB_KEY=... NODE_PATH=$(npm root -g) node handouts-e2e.mjs       # uploading handouts while pictures load, sharing them with players
