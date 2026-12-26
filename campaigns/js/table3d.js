@@ -361,9 +361,11 @@ export async function open3d(wrap, ctx) {
     const held = drag?.at && heldItem(); if (held) Object.assign(held, drag.at);
     // tokens
     const toks = ctx.tokens(), seen = new Set();
+    // A piece that arrives before its model does is drawn plain, and once more when the model is there.
+    const have = new Set(ctx.models().map(x => x.id)), known = id => !id || have.has(id);
     for (const t of toks) {
       seen.add(t.id);
-      const only = ctx.labelOnly(t), fig = t.model_id ? null : ctx.figure(t), sig = [t.model_id || fig?.id, fig?.turn, t.size, t.color, t.label, t.hidden, only, cellW].join('|');
+      const only = ctx.labelOnly(t), fig = t.model_id ? null : ctx.figure(t), sig = [t.model_id || fig?.id, known(t.model_id), fig?.turn, t.size, t.color, t.label, t.hidden, only, cellW].join('|');
       let o = tokObjs.get(t.id);
       if (!o || o.userData.sig !== sig) {
         if (o) { tokensG.remove(o); freePiece(o); }
@@ -387,7 +389,7 @@ export async function open3d(wrap, ctx) {
     const props = ctx.props(), seenP = new Set();
     for (const p of props) {
       seenP.add(p.id);
-      const link = ctx.linkLabel?.(p) || '', sig = [p.model_id, p.size, p.hidden, p.grid !== false, p.fog_mode, link, cellW].join('|');
+      const link = ctx.linkLabel?.(p) || '', sig = [p.model_id, known(p.model_id), p.size, p.hidden, p.grid !== false, p.fog_mode, link, cellW].join('|');
       let o = propObjs.get(p.id);
       if (!o || o.userData.sig !== sig) {
         if (o) { propsG.remove(o); freePiece(o); }
