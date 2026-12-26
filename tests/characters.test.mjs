@@ -9,7 +9,7 @@ import { calc, compile, fill } from '../characters/js/formula.js';
 import { further } from '../characters/js/dice.js';
 import { lay, check } from '../characters/js/rulesfile.js';
 import { readRules, namedBase, EXAMPLE } from '../characters/js/rulesdoc.js';
-import { GAMES, PLAY, sheetUrl, gamesFor } from '../characters/js/games.js';
+import { GAMES, PLAY, BOOKS, sheetUrl, gamesFor } from '../characters/js/games.js';
 import { linesOf } from '../campaigns/js/brewsort.js';
 import * as sheet from '../campaigns/js/rules.js';
 
@@ -53,6 +53,16 @@ test('skill points: basics, double cost, and what a weapon skill does', () => {
   ch.gear = [{ item: 'Heavy pistol', worn: true }, { item: 'Kevlar', worn: true }]; D = compute(R, ch); assert.equal(D.attacks[0].hit, 12); assert.equal(D.attacks[0].damage, '3d6'); assert.equal(D.stats.find(s => s.id === 'ac').value, 7);
 });
 test('every "How to play" page has a part for players and one for the GM', () => {
+  for (const id of BOOKS) { // the publishers' free rules: every part is there, players and the GM both have some, the credit is shown, no names of a setting
+    const at = f => new URL('book/' + f, dir(id)), index = JSON.parse(fs.readFileSync(at('index.json'), 'utf8')); assert.ok(index.credit.length > 80 && index.parts.some(p => p.gm) && index.parts.some(p => !p.gm), id);
+    for (const p of index.parts) {
+      const t = fs.readFileSync(at(p.file), 'utf8'); if (!p.list) { assert.match(t, /^## /, id + p.id); continue; }
+      const list = JSON.parse(t), text = p.pieces ? fs.readdirSync(at('.')).filter(f => new RegExp(`^${p.id}-\\d+\\.json$`).test(f)).map(f => JSON.parse(fs.readFileSync(at(f), 'utf8'))).reduce((n, x) => n + x.length, 0) : list.filter(r => r.t).length;
+      assert.ok(list.length === p.count && text === p.count && list.every(r => r.n), `${id}/${p.id}`);
+    }
+    const all = fs.readdirSync(at('.')).filter(f => f !== 'index.json').map(f => fs.readFileSync(at(f), 'utf8')).join('\n');
+    if (['pf2e', 'sf2e'].includes(id)) assert.doesNotMatch(all, /pathfinder|starfinder|paizo|golarion|pharasma|hellknight|corpse fleet|absalom/i, id); if (id.startsWith('dnd')) assert.doesNotMatch(all, /dungeons (&|and) dragons|forgotten realms/i, id);
+  }
   for (const id of PLAY) { const t = fs.readFileSync(new URL('play.md', dir(id)), 'utf8'), parts = t.split(/^# /m).slice(1); assert.ok(parts.length >= 2, id); for (const p of parts) assert.ok(p.split(/^## /m).length > 3, id); }
 });
 test('fifth edition numbers', () => {

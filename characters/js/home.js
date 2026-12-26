@@ -1,5 +1,5 @@
 /* The first page: everyone's characters and the games to start from. Also the credits page. */
-import { $, $$, esc, md, act, toast, S, sb, signIn, GAMES, SEAS, PLAY, gameById, rulesFor, sheetUrl, store } from './all.js';
+import { $, $$, esc, md, act, toast, S, sb, signIn, GAMES, SEAS, PLAY, BOOKS, gameById, rulesFor, sheetUrl, store } from './all.js';
 
 const card = (g, href, extra = '') => `<a class="gamecard" href="${href}"><span class="ico" aria-hidden="true">${g.tick}</span><h3>${esc(g.name)}</h3><p>${esc(g.about)}</p><span class="note">${esc(g.note)}</span>${extra}</a>`;
 const portrait = c => /^data:image\/|^https:/.test(c.portrait || '') ? `<img src="${esc(c.portrait)}" alt="">` : `<span class="ph" aria-hidden="true">${gameById(c.system)?.tick || '📜'}</span>`;
@@ -12,7 +12,8 @@ export async function home(m) {
   ${chars.length ? `<div class="gamecards">${chars.map(c => `<a class="charcard" href="${link(c)}">${portrait(c)}<span style="min-width:0"><b>${esc(c.name || 'Unnamed')}</b><span class="note">${esc([c.people, c.level ? 'level ' + c.level : ''].filter(Boolean).join(' · '))}</span><br><span class="tag">${esc(gameById(c.system)?.short || c.game || rules.get(c.system)?.name || 'Own rules')}</span></span></a>`).join('')}</div>` : '<div class="empty"><p>No characters yet. Pick a game below to make the first one.</p></div>'}
   <h2 style="margin-top:30px">Start a new character</h2>
   <div class="gamecards">${GAMES.map(g => card(g, '#/new/' + g.id)).join('')}</div>
-  <p class="row" style="margin-top:16px"><b>How to play:</b> ${GAMES.filter(g => PLAY.has(g.id)).map(g => `<a class="btn small" href="#/play/${g.id}">${g.tick} ${esc(g.short)}</a>`).join('')}</p>
+  <h2 style="margin-top:30px">Read the rules</h2><p class="muted">How to play and how to run each game. Where the publisher lets anyone share the rules, you can read them here, with monsters and treasure. The others are explained in our own words.</p>
+  <p class="row">${GAMES.filter(g => PLAY.has(g.id) || BOOKS.has(g.id)).map(g => `<a class="btn small" href="#/play/${g.id}">${g.tick} ${esc(g.short)}</a>`).join('')}</p>
   <h2 style="margin-top:30px">Custom campaigns</h2><p class="muted">Characters for a game or world that someone designed themselves.</p>
   <div class="gamecards">${card(SEAS, '../builder/?new=1')}${own.map(r => card({ tick: '📜', name: r.name, about: r.base ? `Starts from ${gameById(r.base)?.name || 'another game'}.` : 'A game of its own.', note: r.local ? 'On this device only.' : r.mine ? 'Your rules.' : 'From your campaign.' }, '#/new/own:' + encodeURIComponent(r.id))).join('')}${card({ tick: '➕', name: 'Your own rules', about: 'Upload a document or a file with your species, classes, spells or a whole game.', note: 'Word, PDF, text or a rules file.' }, '#/rules')}</div>
   <p class="note" style="margin-top:24px"><a href="#/credits">Where the rules come from</a></p>`;

@@ -1,0 +1,54 @@
+{
+ "credit": "This work includes material from the System Reference Document 5.1 (“SRD 5.1”) by Wizards of the Coast LLC, available at https://www.dndbeyond.com/srd. The SRD 5.1 is licensed under the Creative Commons Attribution 4.0 International License, available at https://creativecommons.org/licenses/by/4.0/legalcode.",
+ "parts": [
+  {
+   "id": "abilities",
+   "name": "Abilities and checks",
+   "file": "abilities.md"
+  },
+  {
+   "id": "combat",
+   "name": "Combat",
+   "file": "combat.md"
+  },
+  {
+   "id": "adventuring",
+   "name": "Adventuring",
+   "file": "adventuring.md"
+  },
+  {
+   "id": "magic",
+   "name": "Spellcasting",
+   "file": "magic.md"
+  },
+  {
+   "id": "growing",
+   "name": "Characters and gear",
+   "file": "growing.md"
+  },
+  {
+   "id": "gm",
+   "name": "Running the game",
+   "gm": true,
+   "file": "gm.md"
+  },
+  {
+   "id": "monsters",
+   "name": "Monsters",
+   "gm": true,
+   "file": "monsters.json",
+   "list": "monsters",
+   "by": "cr",
+   "count": 325
+  },
+  {
+   "id": "treasure",
+   "name": "Magic items",
+   "gm": true,
+   "file": "treasure.json",
+   "list": "magic items",
+   "by": "rarity",
+   "count": 319
+  }
+ ]
+}

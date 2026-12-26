@@ -1,0 +1,64 @@
+{
+ "credit": "This work includes material from the System Reference Document 5.2.1 (“SRD 5.2.1”) by Wizards of the Coast LLC, available at https://www.dndbeyond.com/srd. The SRD 5.2.1 is licensed under the Creative Commons Attribution 4.0 International License, available at https://creativecommons.org/licenses/by/4.0/legalcode.",
+ "parts": [
+  {
+   "id": "playing",
+   "name": "Playing the game",
+   "file": "playing.md"
+  },
+  {
+   "id": "characters",
+   "name": "Characters and levels",
+   "file": "characters.md"
+  },
+  {
+   "id": "magic",
+   "name": "Spellcasting",
+   "file": "magic.md"
+  },
+  {
+   "id": "glossary",
+   "name": "Rules glossary",
+   "file": "glossary.json",
+   "list": "rules",
+   "by": "kind",
+   "count": 155
+  },
+  {
+   "id": "gm",
+   "name": "Game master’s toolbox",
+   "gm": true,
+   "file": "gm.md"
+  },
+  {
+   "id": "running-monsters",
+   "name": "Running monsters",
+   "gm": true,
+   "file": "running-monsters.md"
+  },
+  {
+   "id": "monsters",
+   "name": "Monsters",
+   "gm": true,
+   "file": "monsters.json",
+   "list": "monsters",
+   "by": "cr",
+   "count": 331
+  },
+  {
+   "id": "about-treasure",
+   "name": "Magic item rules",
+   "gm": true,
+   "file": "about-treasure.md"
+  },
+  {
+   "id": "treasure",
+   "name": "Magic items",
+   "gm": true,
+   "file": "treasure.json",
+   "list": "magic items",
+   "by": "rarity",
+   "count": 322
+  }
+ ]
+}

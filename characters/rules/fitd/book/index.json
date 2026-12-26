@@ -1,0 +1,41 @@
+{
+ "credit": "From the Blades in the Dark System Reference Document © One Seven Design, licensed under Creative Commons Attribution 3.0.",
+ "parts": [
+  {
+   "id": "basics",
+   "name": "The basics",
+   "file": "basics.md"
+  },
+  {
+   "id": "actions",
+   "name": "Actions and stress",
+   "file": "actions.md"
+  },
+  {
+   "id": "trouble",
+   "name": "Consequences and harm",
+   "file": "trouble.md"
+  },
+  {
+   "id": "people",
+   "name": "Characters and crews",
+   "file": "people.md"
+  },
+  {
+   "id": "score",
+   "name": "The score",
+   "file": "score.md"
+  },
+  {
+   "id": "downtime",
+   "name": "Downtime",
+   "file": "downtime.md"
+  },
+  {
+   "id": "gm",
+   "name": "Running the game",
+   "gm": true,
+   "file": "gm.md"
+  }
+ ]
+}

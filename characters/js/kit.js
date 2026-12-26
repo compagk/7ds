@@ -1,6 +1,6 @@
 /* Small helpers for the character pages: light text, dice, loading a character's rules. */
 import { S, sb, $, esc, toast, dialog, q } from '../../campaigns/js/core.js';
-import { GAMES, PLAY, gameById } from './games.js';
+import { GAMES, PLAY, BOOKS, gameById } from './games.js';
 import { further } from './dice.js';
 import { loadBuiltIn, lay } from './rulesfile.js';
 import * as store from './store.js';
@@ -76,4 +76,4 @@ export async function myFigure(C) {
   const { openFigure } = await import('../../campaigns/js/figure.js');
   return openFigure({ sb, uid: S.user.id, id: C.ch.id, name: C.ch.name, ready: async () => { C.set(() => {}, { draw: false }); await C.flush(); if (C.state === 'error') throw new Error('Your character is not saved online yet. Check your connection and try again.'); } });
 }
-export { GAMES, PLAY, gameById, store };
+export { GAMES, PLAY, BOOKS, gameById, store };

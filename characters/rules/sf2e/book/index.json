@@ -1,0 +1,72 @@
+{
+ "credit": "Licensed under the ORC License (Library of Congress TX 9-307-067). Based on Starfinder Player Core, Starfinder GM Core, Starfinder Alien Core, Starfinder Tech Core © Paizo Inc. Names and stories of the publisher’s settings are reserved by Paizo and left out.",
+ "parts": [
+  {
+   "id": "playing",
+   "name": "Playing the game",
+   "file": "playing.md"
+  },
+  {
+   "id": "actions",
+   "name": "Actions",
+   "file": "actions.json",
+   "list": "actions",
+   "count": 113
+  },
+  {
+   "id": "conditions",
+   "name": "Conditions",
+   "file": "conditions.json",
+   "list": "conditions",
+   "count": 43
+  },
+  {
+   "id": "gm",
+   "name": "Running the game",
+   "gm": true,
+   "file": "gm.md"
+  },
+  {
+   "id": "subsystems",
+   "name": "Subsystems and variants",
+   "gm": true,
+   "file": "subsystems.md"
+  },
+  {
+   "id": "monsters",
+   "name": "Monsters and people",
+   "gm": true,
+   "file": "monsters.json",
+   "list": "creatures",
+   "by": "level",
+   "count": 232,
+   "pieces": 60
+  },
+  {
+   "id": "abilities",
+   "name": "Monster abilities",
+   "gm": true,
+   "file": "abilities.json",
+   "list": "abilities",
+   "count": 46
+  },
+  {
+   "id": "hazards",
+   "name": "Hazards and traps",
+   "gm": true,
+   "file": "hazards.json",
+   "list": "hazards",
+   "by": "level",
+   "count": 68
+  },
+  {
+   "id": "treasure",
+   "name": "Treasure",
+   "gm": true,
+   "file": "treasure.json",
+   "list": "items",
+   "by": "level",
+   "count": 471
+  }
+ ]
+}
