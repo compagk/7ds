@@ -56,14 +56,6 @@ await step('a player whose list is older still gets them, also on the next board
   await M.click('#v3d'); await M.click('#v3d'); await drawn(M, 1); await show(two); await M.waitForTimeout(1500); await drawn(M, 1); await M.screenshot({ path: `${SHOTS}/models-player.png` });
   assert.equal((await mara.sb.from('vtt_models').select('id').eq('campaign_id', cid)).data.length, 1);
 });
-await step('a model that comes with the site: the DM and the players see it, and no other odd path is taken', async () => {
-  const add = path => gm.sb.from('vtt_models').insert({ campaign_id: cid, name: 'Ruins - Stone rings', path, bytes: 603072 }).select().single();
-  for (const bad of ['site:grounds/01.jpg', 'site:models/../x.slim.glb', `${crypto.randomUUID()}/gm/x.glb`]) assert.match((await add(bad)).error?.message || '', /DM folder/, bad);
-  const m = ok(await add('site:models/stone-rings.slim.glb')), b = ok(await gm.sb.from('vtt_boards').insert({ campaign_id: cid, name: 'Rings', map_path: 'site:grounds/42.jpg', grid: 8, fog: false, reveals: [] }).select().single()).id;
-  ok(await gm.sb.from('vtt_props').insert({ board_id: b, campaign_id: cid, model_id: m.id, x: 0.5, y: 0.43, size: 3.4, lift: 0.1, locked: true })); await show(b);
-  for (const [p, who] of [[G, 'dm'], [M, 'player']]) { await p.waitForFunction(() => document.querySelector('#v3dwrap')?.__t3?.stats()?.triangles > 20000, null, { timeout: 30000 }); await drawn(p, 1); await p.waitForTimeout(500); await p.screenshot({ path: `${SHOTS}/models-rings-${who}.png` }); }
-  await show(two); await G.waitForTimeout(1500); await drawn(G, 1); ok(await gm.sb.from('vtt_boards').delete().eq('id', b)); ok(await gm.sb.from('vtt_models').delete().eq('id', m.id));
-});
 await step('a new upload is made lighter on the way in', async () => {
   await G.locator('#mupbox').evaluate(d => { d.open = true; }); await G.setInputFiles('#mup input[type=file]', { name: 'Nature - Planet.glb', mimeType: 'model/gltf-binary', buffer: data }); await G.click('#mup button'); await G.waitForSelector('text=Model added.', { timeout: 30000 });
   const r = (await rows()).find(x => x.name === 'Planet' || x.name === 'Nature - Planet'); assert.match(r.path, /\.slim\.glb$/); assert.ok(r.bytes < data.length * 0.6);
@@ -107,5 +99,23 @@ await step('keys: W moves, Q and E turn, Z and X go up and down, and the view co
   await M.click('[data-v3=reset]'); await M.waitForTimeout(300); const a = await cam(), w = await press('w'); assert.ok(w[2] < a[2] - 5 && Math.abs(w[1] - a[1]) < 0.1, `${a} ${w}`); await M.waitForTimeout(300); assert.deepEqual(await cam(), w, 'at rest');
   await M.click('[data-v3=reset]'); await M.waitForTimeout(300); const e = await press('e'), q = await press('q'); assert.ok(Math.abs(e[0]) > 10, String(e)); assert.ok(Math.abs(q[0]) < Math.abs(e[0]), String(q)); await M.click('[data-v3=right]'); assert.ok(Math.sign((await cam())[0]) === Math.sign(e[0]), 'E turns like the ↷ button');
   await M.click('[data-v3=reset]'); await M.waitForTimeout(300); const up = await press('z'), down = await press('x'); assert.ok(up[1] > a[1] + 5, String(up)); assert.ok(down[1] < up[1] - 5, String(down)); for (let i = 0; i < 6; i++) await press('x'); assert.ok((await cam())[1] > 0, 'never under the table');
+});
+await step('a model that comes with the site: the DM and the players see it, and no other odd path is taken', async () => {
+  const add = path => gm.sb.from('vtt_models').insert({ campaign_id: cid, name: 'Ruins - Stone rings', path, bytes: 603072 }).select().single();
+  for (const bad of ['site:grounds/01.jpg', 'site:models/../x.slim.glb', `${crypto.randomUUID()}/gm/x.glb`]) assert.match((await add(bad)).error?.message || '', /DM folder/, bad);
+  const m = ok(await add('site:models/stone-rings.slim.glb')), b = ok(await gm.sb.from('vtt_boards').insert({ campaign_id: cid, name: 'Rings', map_path: 'site:grounds/42.jpg', grid: 8, fog: false, reveals: [] }).select().single()).id;
+  ok(await gm.sb.from('vtt_props').insert({ board_id: b, campaign_id: cid, model_id: m.id, x: 0.5, y: 0.43, size: 3.4, lift: 0.1, locked: true })); await show(b); const turnTo = async id => { if (!await G.locator(`[data-b="${id}"]`).count()) await G.click('[data-tab=boards]'); await G.locator(`[data-b="${id}"]`).first().click(); await G.waitForTimeout(700); await drawn(G, 1); }; await G.waitForTimeout(600); await turnTo(b); // (the DM's own window stays on the board it had open)
+  for (const [p, who] of [[G, 'dm'], [M, 'player']]) { await p.waitForFunction(() => document.querySelector('#v3dwrap')?.__t3?.stats()?.triangles > 20000, null, { timeout: 30000 }); await drawn(p, 1); await p.waitForTimeout(500); await p.screenshot({ path: `${SHOTS}/models-rings-${who}.png` }); }
+  // The rings turn: a player clicks one, the DM turns another, and both see the same.
+  const prop = ok(await gm.sb.from('vtt_props').select('id').eq('board_id', b).single()).id, at = p => p.evaluate(id => document.querySelector('#v3dwrap').__t3.dialsOf(id).join(), prop), both = async want => { for (const p of [G, M]) await p.waitForFunction(([id, w]) => document.querySelector('#v3dwrap').__t3.dialsOf(id).join() === w, [prop, want], { timeout: 6000 }).catch(async () => assert.equal(await at(p), want)); };
+  const spot = (p, n) => p.evaluate(([id, n]) => document.querySelector('#v3dwrap').__t3.dialSpot(id, n), [prop, n]), hit = async (p, n, shift) => { const s = await spot(p, n); assert.ok(s, `ring ${n} is in sight`); if (shift) await p.keyboard.down('Shift'); await p.mouse.click(s.x, s.y); if (shift) await p.keyboard.up('Shift'); };
+  await both('0,0,0'); assert.match(await M.locator('.v3d-hint').textContent(), /Click a ring/);
+  await hit(M, 1); await both('60,0,0'); await hit(G, 2, true); await both('60,-60,0'); await Promise.all([hit(M, 3), hit(G, 3)]); await both('60,-60,120');
+  const s = await spot(M, 1); await M.mouse.click(s.x, s.y, { button: 'right' }); await M.click('text=↺ Turn the outer ring back'); await both('0,-60,120'); await M.keyboard.press('Escape'); await M.waitForTimeout(400); await M.screenshot({ path: `${SHOTS}/models-rings-turned.png` });
+  // A player turns rings and nothing else, and only on the board that is on the table.
+  const turn = (who, dial, step) => who.sb.rpc('vtt_turn_dial', { p_prop: prop, p_dial: dial, p_step: step }); await mara.sb.from('vtt_props').update({ dials: [9], x: 0.1 }).eq('id', prop); assert.deepEqual(ok(await gm.sb.from('vtt_props').select('x,dials').eq('id', prop).single()), { x: 0.5, dials: [0, -1, 2] });
+  for (const [d, n] of [[0, 1], [9, 1], [1, 5], [1, null]]) assert.ok((await turn(mara, d, n)).error); ok(await gm.sb.from('vtt_props').update({ hidden: true }).eq('id', prop)); assert.match((await turn(mara, 1, 1)).error.message, /not on the table/); ok(await gm.sb.from('vtt_props').update({ hidden: false }).eq('id', prop));
+  await show(two); assert.match((await turn(mara, 1, 1)).error.message, /not on the table/); ok(await turn(gm, 1, 1)); assert.ok((await turn(await account('Stranger'), 1, 1)).error);
+  await show(one); await turnTo(one); if (!await G.locator('.vtt-tabs [data-tab=models].on').count()) await G.click('[data-tab=models]'); ok(await gm.sb.from('vtt_boards').delete().eq('id', b)); ok(await gm.sb.from('vtt_models').delete().eq('id', m.id));
 });
 await browser.close(); assert.deepEqual(errors, []); console.log('all ok');

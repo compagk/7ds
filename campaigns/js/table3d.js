@@ -85,10 +85,11 @@ export async function open3d(wrap, ctx) {
   function size() { const r = wrap.getBoundingClientRect(); if (!r.width) return false; renderer.setSize(r.width, r.height); camera.aspect = r.width / r.height; camera.updateProjectionMatrix(); return true; }
   function resize() { if (size()) look(); }
   const ro = new ResizeObserver(resize); ro.observe(wrap);
+  let homeAt = null, dialsHere = false;
   function home(top = false) {
     if (sea && !top) { sea.whole(); return; }
-    const s = Math.max(W, D);
-    camera.position.set(0, top ? s * 1.15 : s * 0.66, top ? 0.01 : s * 0.92); controls.target.set(0, 0, top ? 0 : -s * 0.05); controls.update(); look();
+    const s = Math.max(W, D), far = !top && dialsHere ? 1.36 : 1; // (tall turning scenery has to be seen up to its top)
+    camera.position.set(0, top ? s * 1.15 : s * 0.66 * far, top ? 0.01 : s * 0.92 * far); controls.target.set(0, far > 1 ? s * 0.17 : 0, top ? 0 : -s * 0.05); controls.update(); look(); homeAt = top ? null : camera.position.clone();
   }
   ui.querySelector('[data-v3=reset]').onclick = () => home();
   ui.querySelector('[data-v3=top]').onclick = () => home(true);
@@ -404,19 +405,44 @@ export async function open3d(wrap, ctx) {
         const fix = mt => patched(mt, grid, mode, pu);
         placeModel(p.model_id, across, p.hidden ? 0.45 : 1).then(m => { if (m && propObjs.get(p.id) === o) { m.userData.body = true;
           const dg = o.userData.deck = deckOf(p.model_id, m, across); pu.u.uLO.value.set(dg.ox, dg.oz); pu.u.uLS.value.set(dg.sx, dg.sz);
-          m.traverse(c => { if (c.isMesh) { c.material = Array.isArray(c.material) ? c.material.map(fix) : fix(c.material); if (mode === 'hide') { c.userData.fogHide = true; c.castShadow = !noShadow(); } } }); o.add(m); if (o.userData.solid) syncPieces(); arrived(); } });
+          m.traverse(c => { if (c.isMesh) { c.material = Array.isArray(c.material) ? c.material.map(fix) : fix(c.material); if (mode === 'hide') { c.userData.fogHide = true; c.castShadow = !noShadow(); } } }); findDials(o, m); o.add(m); if (o.userData.solid) syncPieces(); arrived(); } });
       }
-      o.userData.solid = !!p.solid; putProp(o, p); cast.push(sig, p.x, p.y, p.turn, p.lift);
+      o.userData.solid = !!p.solid; putProp(o, p); turnDials(o, p); cast.push(sig, p.x, p.y, p.turn, p.lift);
       const pad = o.children.find(c => c.userData.pad); if (pad) { pad.visible = sel === p.id; pad.material.opacity = 0.45; } // (clicks find it even when it isn't drawn)
     }
     for (const [id, o] of propObjs) if (!seenP.has(id)) { propsG.remove(o); propObjs.delete(id); freePiece(o); }
-    dropUnused();
+    dropUnused(); hints();
     // Scenery is in place now, so set how high each token stands.
     if (sea) sea.placed(); // (ships and whoever is aboard ride the water)
     else for (const t of toks) { const o = tokObjs.get(t.id); if (o) putToken(o, t); }
     const key = cast.join('|'); if (sea || key !== castKey) { castKey = key; redraw(); } else look();
   }
   let castKey = '';
+  // ---------------------------------------------------------------- parts that turn
+  // A model's node named 'dial<n>_<places>_<what it is>' turns about its own middle, one place at a time,
+  // like a ring in a stone frame. How far each has been turned is the piece's `dials`, the same for everyone.
+  const spinning = new Set(); let spunT = 0;
+  function findDials(o, m) {
+    const found = []; m.traverse(c => { const n = /^dial(\d)_(\d+)_(\w+)$/.exec(c.name); if (n) { c.userData = { ...c.userData, dial: +n[1] }; found[+n[1]] = { node: c, step: Math.PI * 2 / Math.max(2, +n[2]), name: n[3].replace(/_/g, ' '), goal: 0 }; } });
+    if (!found.length) return; o.userData.dials = found; const p = ctx.props().find(x => x.id === o.userData.id); if (p) turnDials(o, p, true); hints();
+  }
+  function turnDials(o, p, now = false) {
+    for (const [n, d] of (o.userData.dials || []).entries()) {
+      if (!d) continue; const goal = -(p.dials?.[n - 1] || 0) * d.step; if (goal === d.goal && !now) continue;
+      d.goal = goal; if (now || calm.matches) { d.node.rotation.z = goal; spinning.delete(d); redraw(); } else { if (!spinning.size) spunT = performance.now(); spinning.add(d); look(); }
+    }
+  }
+  function spinOn(now) {
+    const k = 1 - Math.exp(-(now - spunT) / 170); spunT = now;
+    for (const d of spinning) { const r = d.node.rotation, left = d.goal - r.z; r.z += left * k; if (Math.abs(left) < 0.004) { r.z = d.goal; spinning.delete(d); } }
+    if (spinning.size) look(); else redraw(); // (the shadows once, at the end)
+  }
+  const anyDials = () => ctx.canTurnDials?.() && [...propObjs.values()].some(o => o.userData.dials);
+  const hintEl = ui.querySelector('.v3d-hint'), hint0 = hintEl.textContent;
+  function hints() {
+    const here = [...propObjs.values()].some(o => o.userData.dials); if (here !== dialsHere) { dialsHere = here; if (homeAt && camera.position.distanceTo(homeAt) < 0.01) home(); } // (unless this person already moved their view)
+    hintEl.textContent = (anyDials() ? 'Click a ring to turn it, Shift-click to turn it back · ' : '') + hint0;
+  }
   const inCrop = t => t.x >= crop.x - 1e-6 && t.x <= crop.x + crop.w + 1e-6 && t.y >= crop.y - 1e-6 && t.y <= crop.y + crop.h + 1e-6;
   function putProp(o, p) {
     const [x, z] = toWorld(p.x, p.y);
@@ -539,6 +565,29 @@ export async function open3d(wrap, ctx) {
     const dm = ctx.canEditProps();
     return ray.intersectObjects(dm ? [tokensG, propsG] : [tokensG], true).filter(h => { const o = owner(h.object); return o?.visible && (dm || !o.userData.only || ctx.canMoveToken(itemOf(h))); });
   }
+  // The turning part under a spot of the screen, unless something stands in front of it.
+  function dialAt(e) {
+    if (!anyDials()) return null; pointer(e);
+    const h = ray.intersectObjects([tokensG, propsG], true).find(x => !x.object.userData.pad && !x.object.isSprite && owner(x.object)?.visible); if (!h) return null;
+    const o = owner(h.object); let c = h.object; while (c && c !== o && !c.userData.dial) c = c.parent;
+    const n = c && c !== o && c.userData.dial; return n ? { id: o.userData.id, n, name: o.userData.dials[n].name } : null;
+  }
+  // A click turns a part (Shift: back). On a piece the DM can still move, a click takes hold of the piece
+  // instead, so there it turns from the right-click menu.
+  let press = null, hoverT = 0;
+  const clicks = d => d && !(ctx.canEditProps() && !ctx.props().find(p => p.id === d.id)?.locked);
+  renderer.domElement.addEventListener('pointerdown', e => {
+    press = null; if (e.button !== 0 || e.ctrlKey || !e.isPrimary || ctx.fogTool?.()) return;
+    const d = dialAt(e); if (clicks(d)) press = { ...d, x: e.clientX, y: e.clientY, at: Date.now() };
+  }, { capture: true });
+  renderer.domElement.addEventListener('pointerup', e => {
+    const p = press; press = null; if (!p || !e.isPrimary || Date.now() - p.at > 500 || Math.hypot(e.clientX - p.x, e.clientY - p.y) > 6) return;
+    ctx.turnDial(p.id, p.n, e.shiftKey ? -1 : 1);
+  });
+  renderer.domElement.addEventListener('pointermove', e => {
+    if (e.buttons || e.pointerType === 'touch' || Date.now() - hoverT < 90) return; hoverT = Date.now();
+    const c = clicks(dialAt(e)) ? 'pointer' : ''; if (renderer.domElement.style.cursor !== c) renderer.domElement.style.cursor = c;
+  });
   let painting = null;
   renderer.domElement.addEventListener('pointerdown', e => {
     if (e.button !== 0 || e.ctrlKey || !ctx.fogTool?.() || !ground.visible) return;
@@ -627,13 +676,13 @@ export async function open3d(wrap, ctx) {
   // What is under a spot of the screen: a token or scenery piece, or else the spot on the map.
   function pick(cx, cy) {
     pointer({ clientX: cx, clientY: cy });
-    const hits = handles();
+    const dial = dialAt({ clientX: cx, clientY: cy }), hits = handles();
     const o = hits.length && owner(past(hits).object);
     let at = null;
     if (sea && ray.ray.intersectPlane(plane, hit)) { const [x, y] = toMap(Math.max(-W / 2, Math.min(W / 2, hit.x)), Math.max(-D / 2, Math.min(D / 2, hit.z))); at = { x, y }; } // (far out counts as the edge)
     else if (ground.visible && floor(hit) && Math.abs(hit.x) <= W / 2 && Math.abs(hit.z) <= D / 2) { const [x, y] = toMap(hit.x, hit.z); at = { x, y }; }
-    if (o) return { kind: o.userData.kind, id: o.userData.id, at };
-    return at ? { kind: 'map', at } : null;
+    if (o) return { kind: o.userData.kind, id: o.userData.id, at, dial };
+    return at || dial ? { kind: 'map', at, dial } : null;
   }
   // Where this person's pointer is, for the key that turns the piece under it.
   let over = null;
@@ -782,7 +831,7 @@ export async function open3d(wrap, ctx) {
     move.z = Math.max(-lim, Math.min(lim, controls.target.z + move.z)) - controls.target.z;
     camera.position.add(move); controls.target.add(move); controls.update(); look();
   }
-  const loop = (now = performance.now()) => { raf = requestAnimationFrame(loop); if (glideT || want.x || want.y || want.r || want.h) glide(now); if (drag?.next) dragOn(); if (sliding.size) slideOn(performance.now()); if (pings.length) stepPings(performance.now()); if (sea && !document.hidden && wrap.isConnected) { easeOff(); sea.step(performance.now()); dirty = true; }
+  const loop = (now = performance.now()) => { raf = requestAnimationFrame(loop); if (glideT || want.x || want.y || want.r || want.h) glide(now); if (drag?.next) dragOn(); if (sliding.size) slideOn(performance.now()); if (spinning.size) spinOn(performance.now()); if (pings.length) stepPings(performance.now()); if (sea && !document.hidden && wrap.isConnected) { easeOff(); sea.step(performance.now()); dirty = true; }
     if (soft && !dirty && !sea && !drag && performance.now() - lastMove > (lean ? 450 : 220)) { soft = false; edges(false); if (renderer.getPixelRatio() !== sharp) { renderer.setPixelRatio(sharp); size(); } look(); }
     if (!dirty) { drew = false; return; }
     if (!sea) pace(); const going = drew; renderer.shadowMap.autoUpdate = shade || !!sea; if (renderer.shadowMap.autoUpdate) shades++; drew = true; dirty = shade = false; renderer.render(scene, camera); gfx.drawn(performance.now(), going, renderer.info); };
@@ -825,6 +874,13 @@ export async function open3d(wrap, ctx) {
     steer(x, y, r, h) { Object.assign(want, { x, y, r, h }); },
     // How high a token stands (used by the browser tests).
     tokenY: id => { const o = tokObjs.get(id); return (o && sliding.has(o) ? o.userData.goal.y : o?.position.y) ?? null; },
+    // How far each part of a piece has turned, in degrees, and a spot of it on screen (used by the browser tests).
+    dialsOf: id => (propObjs.get(id)?.userData.dials || []).filter(Boolean).map(d => Math.round(-d.node.rotation.z * 180 / Math.PI)),
+    dialSpot(id, n) {
+      const o = propObjs.get(id)?.userData.dials?.[n], c = renderer.domElement, r = c.getBoundingClientRect(); if (!o) return null;
+      for (let y = r.top + 50; y < r.bottom - 60; y += 8) for (let x = r.left + 20; x < r.right - 20; x += 8) if (document.elementFromPoint(x, y) === c && dialAt({ clientX: x, clientY: y })?.n === n) return { x, y };
+      return null;
+    },
     // This person's camera (used by the browser tests).
     camPos: () => camera.position.toArray().map(v => Math.round(v * 100) / 100),
     // Which way a token faces, in degrees (used by the browser tests).

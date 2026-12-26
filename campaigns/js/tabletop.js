@@ -761,6 +761,14 @@ async function saveFog(shape) {
   try { await saveBoard(b.id, { reveals, fog: true }); b.fog = true; } catch (x) { fail(x); }
 }
 
+// Turns one part of a piece of scenery (a ring in a frame) by one place. The server adds the step, so two
+// people turning at the same moment both count.
+async function turnDial(id, n, step) {
+  const p = st.props.find(x => x.id === id); if (!p || st.preview) return;
+  const my = st, d = [...(p.dials || [])]; while (d.length < n) d.push(0); d[n - 1] += step; p.dials = d; st.t3?.update('pieces');
+  const mark = () => { my.wrote.set(id, Date.now()); bump('props', my); };
+  mark(); try { await q(sb.rpc('vtt_turn_dial', { p_prop: id, p_dial: n, p_step: step })); } catch (x) { fail(x); reload(['props']); } finally { mark(); }
+}
 // Saves a token's new spot (snapped to the grid). Players move only their own token, through the server.
 async function saveMove(t) {
   const sn = t.onDeck ? t : snap(t); delete t.onDeck; t.x = sn.x; t.y = sn.y; drawTokens();
@@ -815,6 +823,8 @@ function ctx3d() {
       if (id && !isOpen('models')) openTab('models'); else panel('models');
     },
     contextMenu: (x, y, target) => mapMenu(x, y, target),
+    canTurnDials: () => !st.preview && st.props.some(p => 'dials' in p),
+    turnDial,
     // Linked scenery shows where it leads (DM only) and a double-click follows the link.
     linkLabel: p => (st.gm && !st.preview && p.link_board && st.boards.find(b => b.id === p.link_board)?.name) || '',
     followLink(id) { const p = st.props.find(x => x.id === id); if (st.gm && !st.preview && p?.link_board) openBoard(p.link_board).catch(fail); },
@@ -875,6 +885,12 @@ function mapMenu(cx, cy, target) {
   if (!st.board || !target) return;
   const gm = st.gm && !st.preview, at = target.at, items = [];
   const pingHere = p => ({ label: '📍 Ping here', run: () => ping(p) });
+  if (target.dial && !st.preview) {
+    const { id, n, name } = target.dial, p = st.props.find(x => x.id === id);
+    items.push({ label: `↻ Turn the ${name}`, keep: true, run: () => turnDial(id, n, 1) }, { label: `↺ Turn the ${name} back`, keep: true, run: () => turnDial(id, n, -1) });
+    if (gm && p?.dials?.some(Boolean)) items.push({ label: '⟲ Put every ring back as it was', run: () => { p.dials = null; st.t3?.update('pieces'); return savePiece('props', id, { dials: null }); } });
+    items.push('-');
+  }
   if (target.kind === 'token') {
     const t = st.tokens.find(x => x.id === target.id); if (!t) return;
     st.selTok = t.id;
@@ -925,7 +941,7 @@ function mapMenu(cx, cy, target) {
     return showMenu(cx, cy, (p.locked ? '🔒 ' : '') + modelShort(name), items);
   }
   // A spot on the map.
-  if (!at) return;
+  if (!at) { if (items.length) showMenu(cx, cy, 'Rings', items.slice(0, -1)); return; }
   items.push(pingHere(at));
   if (gm) {
     items.push(...(st.sea?.menu(at) || []));
