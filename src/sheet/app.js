@@ -105,6 +105,7 @@ function drawLog(pop){const L=$('#log');if(!L)return;L.innerHTML=log.length?log.
 const inp=(k,v,o={})=>`<input id="f-${k.replace(/\W/g,'_')}" data-k="${k}" value="${esc(v)}" ${o.type?`type="${o.type}"`:''} ${o.min!=null?`min="${o.min}"`:''} ${o.max!=null?`max="${o.max}"`:''} ${o.ph?`placeholder="${esc(o.ph)}"`:''} ${o.r?'data-r':''} ${o.cls?`class="${o.cls}"`:''} aria-label="${esc(o.label||k)}">`;
 const area=(k,v,ph='',rows=2)=>`<textarea id="f-${k.replace(/\W/g,'_')}" data-k="${k}" rows="${rows}" placeholder="${esc(ph)}">${esc(v)}</textarea>`;
 const sel=(k,v,opts,o={})=>`<select id="f-${k.replace(/\W/g,'_')}" data-k="${k}" data-r ${o.num?'data-num':''} aria-label="${esc(o.label||k)}">${opts.map(x=>{const[val,lab]=Array.isArray(x)?x:[x,x];return`<option value="${esc(val)}" ${String(val)===String(v)?'selected':''}>${esc(lab)}</option>`}).join('')}</select>`;
+const NOTES_SEEN='<p class="note">In a campaign, your GM can read these notes and they show in your journal there. Other players see them only if you publish them.</p>';
 const fld=(label,html,cls='')=>`<label class="fld ${cls}"><span>${label}</span>${html}</label>`;
 const vers=(c,w,dm)=>{const m=String(w.props||'').match(/versatile\s*\(?\s*(\d*d\d+)/i);return m?` <button class="rb" data-dmg="${m[1]}" data-b="${dm}" data-roll="${esc(w.name)} two-handed damage" title="Versatile: both hands on the weapon${c.shield?' (set the shield aside first)':''}">2H ${m[1]}${dm?sg(dm):''}</button>`:'';};
 const rb=(label,bonus,txt)=>`<button class="rb" data-roll="${esc(label)}" data-b="${bonus}">${txt??sg(bonus)}</button>`;
@@ -322,7 +323,7 @@ function tabPlay(c){const pb=PB(c.level);
  ${brewCard('Special items',brews(c,'item').map(b=>brewItem(c,b)))}${brewCard('Companions and allies',brews(c,'companion').map(b=>brewPal(c,b)))}
  <section class="card"><h2>Skills <small>passive Perception ${10+skillBonus(c,SKILLS.find(s=>s[0]==='Perception'))}</small></h2><div class="pskills">${SKILLS.map(sk=>`<div class="${c.skills[sk[0]]?'tr':''}"><span>${esc(sk[0])}<small>${sk[1]}</small></span>${rb(sk[0],skillBonus(c,sk))}</div>`).join('')}</div></section>
  <section class="card"><h2>Session</h2><div class="row2"><button class="primary" data-learnwiz>What did I learn this session?</button>${c.level<20?`<button data-levelup>Level up to ${c.level+1}</button>`:''}</div>
- ${fld('Session notes',area('notes',c.notes,'Names, clues, debts, what happened tonight',4))}</section>`;}
+ ${fld('Session notes',area('notes',c.notes,'Names, clues, debts, what happened tonight',4))}${NOTES_SEEN}</section>`;}
 
 function roster(){return `<section class="welcome roster" style="background-image:linear-gradient(90deg,rgb(var(--veil)/.961) 35%,rgb(var(--veil)/.400)),url(${ART.harbor})"><h1>My sailors</h1><p>Pick a character to play, or make a new one. Everything is saved on this device.</p><div id="inst"></div></section>
  <div class="rgrid">${db.chars.map(x=>{norm(x);const mx=hpMax(x);const hp=x.hp??mx;return `<button class="rcard" data-open="${x.id}"><img src="${/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(x.portrait||'')?x.portrait:ART[x.people]}" alt=""><span><b>${esc(x.name)}</b><small>${esc(x.people)} · Level ${x.level} · ${esc(x.disciplines.map(d=>d.name).join(', ')||'no discipline')}</small><small>HP ${hp}/${mx} · Resolve ${x.resolve}/${rCap(x)}</small></span></button>`}).join('')}
@@ -347,7 +348,7 @@ function tabStory(c){const a=c.ambition;
  <div class="prog"><span class="lbl">Progress</span>${pips(+a.progress||0,+a.target||4,'prog')}</div>
  <div class="fields">${fld('Agreed reward',inp('ambition.reward',a.reward))}${fld('Limits',inp('ambition.limits',a.limits))}${fld('Who benefits',inp('ambition.who',a.who))}</div>
  <p class="note">Progress per check: miss by 5+ = 0, miss by 1–4 = 1, meet to +4 = 2, beat by 5+ = 3. Project progress is not spendable XP. One ambition preparation benefit per character per long-rest cycle.</p></section>
- <section class="card"><h2>Notes</h2>${area('notes',c.notes,'Allies, rumors, debts, anything else',5)}</section>`;}
+ <section class="card"><h2>Notes</h2>${area('notes',c.notes,'Allies, rumors, debts, anything else',5)}${NOTES_SEEN}</section>`;}
 
 function tabLearn(c){return `<section class="card intro"><h2>Learning record</h2><p>Everyone gets one learning choice after each session, even after a quiet evening or a failed attempt. Use a new rank or technique after your next long rest. If practice has to wait, write down one pending lesson; you can’t bank several. Downtime can fulfill the same choice.</p>
  ${fld('Pending lesson (maximum one)',inp('pending',c.pending,{ph:'Lesson waiting to be completed when plausible'}))}</section>
@@ -375,7 +376,7 @@ function tabShip(c){const s=c.ship;const f=(k,l,t)=>fld(l,inp('ship.'+k,s[k],{ty
  <tr><td>Emergency repair</td><td>Action, one bundle, DC 13: restore 10 Hull (5 on failure), once per ship per encounter.</td></tr>
  <tr><td>Board</td><td>Gap of 15 ft or less with a secure line or plank.</td></tr></tbody></table>
  <p class="note">Provisions: people × days ÷ 10 units, 5 Crowns each. Port repairs 1 Crown per Hull.</p>
- ${fld('Ship notes',area('ship.notes',s.notes,'Flag, code, tradition, crew spaces',3))}</section>`;}
+ ${fld('Ship notes',area('ship.notes',s.notes,'Flag, code, tradition, crew spaces',3))}${NOTES_SEEN}</section>`;}
 
 const FINDRULE=[["Ability scores", "Modifiers and point buy", 11], ["Actions", "Attack, Dash, Disengage, Dodge, Help and Hide", 53], ["Advancement", "Levels, Hit Dice and proficiency", 75], ["Ambitions", "Personal goals and rewards", 79], ["Armor and equipment", "Shields, hands, carrying and ammunition", 94], ["Attacks", "Cover, critical hits, grapples and timing", 91], ["Bonding", "Godshards, consent and learning cost", 80], ["Character creation", "The six steps and a worked example", 10], ["Companions", "Care, commands and statistics", 50], ["Conditions", "Effects, duration and Focus", 93], ["Death saves", "How to help at zero HP", 56], ["Disciplines", "Choosing your first training", 13], ["Exhaustion", "Effects of each level", 97], ["Gifts", "Peoples, ancestry and adaptations", 20], ["Learning", "One choice after a session", 74], ["Movement", "Climbing, swimming and falling", 90], ["Overchannel", "Strain, Burnout and Silence", 81], ["Recovery", "Healing and rests", 57], ["Resolve", "Rank limits and reduced costs", 27], ["Ships", "Crew, provisions and upgrades", 64], ["Signatures", "Natural attacks and Special tiers", 86], ["Skills", "Checks, tools and languages", 89], ["Teamwork", "Combining abilities", 59], ["Weapons", "Damage, range and properties", 55]];
 const CHAPTERS=[['01','How to play',6],['02','Create a sailor',10],['03','Peoples',18],['04','Unbound training',26],['05','Action on deck',52],['06','Life at sea',60],['07','Growing together',72],['08','Godshards',80],['09','Rules reference',88],['10','Charts and records',100],['','Glossary',110],['','Index',111]];
