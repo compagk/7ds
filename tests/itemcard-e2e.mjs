@@ -36,8 +36,19 @@ async function open(who, opts = {}) {
   await p.goto(BASE + '/campaigns/'); await p.fill('#authform input[name=email]', who.email); await p.fill('#authform input[name=password]', PASS); await p.click('#authform button[type=submit]'); await p.waitForSelector('.ctile'); return p;
 }
 const go = (p, page) => p.goto(`${BASE}/campaigns/#/c/${cid}/${page}`), [G, M] = await Promise.all([open(gm), open(mara, { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true })]);
-const card = name => G.locator(`.hb [data-id]:has(h3:text-is("${name}"))`), shown = l => l.locator('.ic-torn > img').first().evaluate(i => new Promise(r => { const f = () => i.complete && i.naturalWidth ? r([i.naturalWidth, i.naturalHeight]) : setTimeout(f, 60); f(); }));
+const card = name => G.locator(`.hb [data-id]:has(h3:text-is("${name}"))`), shown = l => l.locator('.ic-torn > img').first().evaluate(i => new Promise(r => { i.scrollIntoView({ block: 'center' }); const f = () => i.complete && i.naturalWidth ? r([i.naturalWidth, i.naturalHeight]) : setTimeout(f, 60); f(); }));
 let first;
+
+await step('items stand by kind and from low rank to high, with a button for each kind', async () => {
+  for (const [n, category, rarity] of [['Zed Oar', 'Weapon', 'Common'], ['Aft Pike', 'Weapon', 'Legendary'], ['Bow Hook', 'Weapon', 'Uncommon'], ['Net', 'Tool', 'Common'], ['Hat', 'Worn item', 'Common'], ['Broth', 'Consumable', 'Common']]) await item(n, { category, rarity, text: 'x' });
+  await go(G, 'homebrew/item'); await card('Net').waitFor(); const jump = t => G.locator(`.hb-jump button:has-text("${t}")`);
+  assert.deepEqual((await G.locator('.hb-jump button').allTextContents()).map(t => t.trim()), ['Weapons 4', 'Worn items 1', 'Consumables 1', 'Relics 1', 'Tools 1', 'Gear 1']);
+  assert.deepEqual(await G.locator('.hb-shelf').first().locator('.ic-name').allInnerTexts(), ['Zed Oar', 'Bow Hook', 'Ringer’s Blade', 'Aft Pike']);
+  await G.evaluate(() => document.fonts.ready); await jump('Tools').click(); await G.waitForFunction(() => document.querySelector('.hb-jump [aria-current]')?.textContent.startsWith('Tools'));
+  const [bar, head] = await Promise.all(['.hb-jump', '.hb-shelf:nth-child(5) h2'].map(x => G.locator(x).boundingBox())); assert.ok(head.y >= bar.y + bar.height && head.y < bar.y + bar.height + 60, `the heading at ${head.y} is just under the buttons, ${bar.y} + ${bar.height}`);
+  const rank = G.locator('.hb-rank').first(); await rank.locator('summary').click(); assert.ok(!await card('Zed Oar').isVisible()); await rank.locator('summary').click(); assert.ok(await card('Zed Oar').isVisible());
+  await G.fill('#hbfind', 'bow hook'); assert.equal(await G.locator('.hb-shelf:visible').count(), 1); assert.ok(await jump('Tools').isDisabled()); await G.fill('#hbfind', 'zzz'); await G.waitForSelector('#hbnone:visible'); await G.fill('#hbfind', ''); assert.equal(await G.locator('.hb-shelf:visible').count(), 6);
+});
 
 await step('a picture dropped into the form is cut, made light and shown on the card', async () => {
   await go(G, 'homebrew/item'); await card('Ringer’s Blade').locator('[data-edit]').click(); await G.setInputFiles('#hbpf', { name: 'bell.jpg', mimeType: 'image/jpeg', buffer: red }); await G.waitForSelector('#hbpb img'); await G.click('#hbf button.primary');

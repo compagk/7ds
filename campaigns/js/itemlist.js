@@ -7,7 +7,7 @@
 //         anything else is a line of ordinary gear with a quantity.
 //   of    the kinds of weapon or armor it can be; its name then holds "{base}"
 // The page itself is in rewards.js. Finding and sorting are kept free of page and database, for the tests.
-import { tidy } from './brewmodel.js';
+import { tidy, CATEGORIES, RARITIES } from './brewmodel.js';
 
 export const SOURCES = { home: 'Your homebrew', game: 'Your game', tale: 'Treasure in this adventure', book: 'Named gear in your GM books', gear: 'Fifth Edition gear', magic: 'Fifth Edition magic items' };
 export const words = t => String(t || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f’']/g, '').split(/[^a-z0-9+]+/).filter(Boolean);
@@ -64,11 +64,25 @@ export function bookItems(html, plain) {
   }
   return out;
 }
-export const homeItem = r => ({ src: 'home', cat: r.data.category || 'Gear', name: r.name, text: r.data.text, cost: r.data.value, rarity: r.data.rarity, id: r.id, pic: r.data.pic, data: r.data });
+export const homeItem = r => ({ src: 'home', cat: kindOf(r), name: r.name, text: r.data.text, cost: r.data.value, rarity: r.data.rarity, id: r.id, pic: r.data.pic, data: r.data });
+
+// The DM's items in order: by kind, and within a kind from the lowest rarity to the highest, then by name.
+const SHELF = { Weapon: 'Weapons', 'Armor or shield': 'Armor and shields', 'Worn item': 'Worn items', Consumable: 'Consumables', Relic: 'Relics', Tool: 'Tools', Gear: 'Gear' };
+const kindOf = r => CATEGORIES.includes(r.data.category) ? r.data.category : 'Gear', rankOf = r => Math.max(0, RARITIES.indexOf(r.data.rarity || ''));
+export const inOrder = rows => [...rows].sort((a, b) => CATEGORIES.indexOf(kindOf(a)) - CATEGORIES.indexOf(kindOf(b)) || rankOf(a) - rankOf(b) || a.name.localeCompare(b.name));
+// The same as shelves for a page: [{ kind, title, count, ranks: [{ rarity, rows }] }]
+export function shelves(rows) {
+  const out = [];
+  for (const r of inOrder(rows)) {
+    const kind = kindOf(r), rarity = RARITIES[rankOf(r)]; let s = out.at(-1); if (s?.kind !== kind) out.push(s = { kind, title: SHELF[kind], count: 0, ranks: [] });
+    if (s.ranks.at(-1)?.rarity !== rarity) s.ranks.push({ rarity, rows: [] }); s.ranks.at(-1).rows.push(r); s.count++;
+  }
+  return out;
+}
 
 // ---------------------------------------------------------------- loading
 const got = new Map(), file = path => { const u = new URL('../../characters/rules/' + path, import.meta.url).href; if (!got.has(u)) got.set(u, fetch(u).then(r => { if (!r.ok) throw new Error('The item list could not be loaded.'); return r.json(); }).catch(e => { got.delete(u); throw e; })); return got.get(u); };
-export async function loadHome({ sb, q, camp }) { return (await q(sb.from('homebrew').select('id,name,data').eq('campaign_id', camp.id).eq('kind', 'item').order('name'))).map(homeItem); }
+export async function loadHome({ sb, q, camp }) { return inOrder(await q(sb.from('homebrew').select('id,name,data').eq('campaign_id', camp.id).eq('kind', 'item').order('name'))).map(homeItem); }
 const plainText = h => new DOMParser().parseFromString(h, 'text/html').body.textContent.replace(/\s+/g, ' ').trim();
 async function fromBooks({ sb, q }) {
   const docs = (await (await import('./library.js')).loadDocs()).filter(d => d.audience === 'gm').map(d => d.doc); if (!docs.length) return [];

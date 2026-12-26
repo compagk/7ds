@@ -8,7 +8,8 @@ import { brews } from './rules.js';
 import { pinButton } from './screenwin.js';
 import { GROUPS, isStat, groupOf, DISCIPLINES, ABILITIES, CATEGORIES, RARITIES, TIERS, RECHARGE, ROMAN, DICE, bodyOf, summary, limitedIn, limitedOut, tidy } from './brewmodel.js';
 import { linesOf, sortDocument, readAs, TIDY_PROMPT } from './brewsort.js';
-import { itemCard, fillPics, cardPicture, isPic } from './itemcard.js';
+import { itemCard, fillPics, cardPicture, isPic, sealImg } from './itemcard.js';
+import { shelves } from './itemlist.js';
 import { readZip } from './zipfile.js';
 
 const table = g => isStat(g) ? 'monsters' : 'homebrew';
@@ -41,16 +42,20 @@ export async function homebrewPage(m, tab = 'item', focus) {
   const g = GROUPS[tab] ? tab : 'item', G = GROUPS[g];
   const [all, sheets] = await Promise.all([loadAll(), loadSheets(activePlayers())]);
   const rows = all.filter(r => groupOf(r) === g), has = id => [...sheets].filter(([, d]) => brews(d).some(b => b.id === id));
+  const itemHtml = r => {
+    const who = has(r.id);
+    return `<div class="${r.id === focus ? 'here' : ''}" data-id="${r.id}">${itemCard(r.name, r.data, { seas: isSeas(), secret: true, empty: '<button class="primary" data-pic>Add a picture</button>',
+      foot: `${who.length ? `<p class="hb-who">On the sheet of ${esc(who.map(([, d]) => d.name).join(', '))}</p>` : ''}<button class="primary" data-give>Give to…</button><button data-edit>Edit</button><button data-copy>Copy</button><button data-pin title="Add to your GM screen">🖥</button><button data-del aria-label="Delete ${esc(r.name)}">🗑</button>` })}</div>`;
+  }, shelf = g === 'item' ? shelves(rows) : [];
   m.innerHTML = `<div class="pagehead"><div><h1>🧪 Homebrew</h1><p>Your own items, creatures, people and abilities. Players see a piece only once you give it to them.</p></div>
      <div class="row"><a class="btn" href="${route('homebrew', 'import')}">📄 Add from a document</a>${g === 'item' && rows.length ? '<button id="hbpics">🖼 Add many pictures</button>' : ''}<button class="primary" id="hbnew">➕ New ${G.one}</button></div></div>
    ${draft?.cid === S.camp.id ? `<div class="tip">You have ${draft.list.length} entries from “${esc(draft.name)}” waiting to be checked. <a href="${route('homebrew', 'import')}">Go back to them</a></div>` : ''}
    <nav class="tabs">${Object.entries(GROUPS).map(([k, x]) => `<a href="${route('homebrew', k)}" class="${k === g ? 'on' : ''}">${x.icon} ${x.many} <span class="note">${all.filter(r => groupOf(r) === k).length || ''}</span></a>`).join('')}</nav>
    <p class="muted">${esc(G.about)}</p>
    ${rows.length > 8 ? '<label class="fld"><span class="sr">Find</span><input type="search" id="hbfind" placeholder="Find by name or words…"></label>' : ''}
-   ${rows.length ? `<div class="${g === 'item' ? 'hb hb-items' : 'cards hb'}">${rows.map(r => {
+   ${shelf.length > 1 ? `<nav class="hb-jump" aria-label="Go to a kind of item">${shelf.map((s, i) => `<button type="button" data-jump="${i}">${s.title} <span class="note">${s.count}</span></button>`).join('')}</nav>` : ''}
+   ${shelf.length ? `<div class="hb">${shelf.map(s => `<section class="hb-shelf"><h2 tabindex="-1">${s.title}</h2>${s.ranks.map(x => `<details class="hb-rank" open><summary><h3>${sealImg(x.rarity, 30)}${esc(x.rarity || 'No rarity set')} <span class="note">${x.rows.length}</span></h3></summary><div class="hb-items">${x.rows.map(itemHtml).join('')}</div></details>`).join('')}</section>`).join('')}</div><p class="empty" id="hbnone" hidden>No item has those words.</p>` : rows.length ? `<div class="cards hb">${rows.map(r => {
     const who = has(r.id);
-    if (g === 'item') return `<div class="${r.id === focus ? 'here' : ''}" data-id="${r.id}">${itemCard(r.name, r.data, { seas: isSeas(), secret: true, empty: '<button class="primary" data-pic>Add a picture</button>',
-      foot: `${who.length ? `<p class="hb-who">On the sheet of ${esc(who.map(([, d]) => d.name).join(', '))}</p>` : ''}<button class="primary" data-give>Give to…</button><button data-edit>Edit</button><button data-copy>Copy</button><button data-pin title="Add to your GM screen">🖥</button><button data-del aria-label="Delete ${esc(r.name)}">🗑</button>` })}</div>`;
     return `<article class="card ${r.id === focus ? 'here' : ''}" data-id="${r.id}"><h3>${esc(r.name)}</h3>${r.data.public_name ? `<p class="note">Players see “${esc(r.data.public_name)}”</p>` : ''}<p class="note">${esc(summary(g, r.data))}</p>
       <div class="prose hb-text">${esc(isStat(g) ? r.data.text : r.data.text || '')}</div>${r.data.secret ? `<div class="secret prose">${esc(r.data.secret)}</div>` : ''}
       ${who.length ? `<p>${who.map(([, d]) => `<span class="tag ok">On ${esc(d.name)}'s sheet</span>`).join(' ')}</p>` : ''}
@@ -60,7 +65,23 @@ export async function homebrewPage(m, tab = 'item', focus) {
   if (focus) $('.here', m)?.scrollIntoView({ block: 'center' });
   const again = () => homebrewPage(m, g);
   act($('#hbnew', m), () => editDialog(g, null, async (name, data) => { await save(g, name, data); toast(`${esc(name)} saved. Use “Give to…” to put it on a sheet.`); again(); }));
-  if ($('#hbfind', m)) $('#hbfind', m).oninput = e => { const f = e.target.value.trim().toLowerCase(); $$('.hb [data-id]', m).forEach(c => { c.hidden = !!f && !c.textContent.toLowerCase().includes(f); }); };
+  if ($('#hbfind', m)) $('#hbfind', m).oninput = e => {
+    const f = e.target.value.trim().toLowerCase(), left = el => $$('.hb [data-id]', el).filter(c => !c.hidden).length; $$('.hb [data-id]', m).forEach(c => { c.hidden = !!f && !c.textContent.toLowerCase().includes(f); });
+    $$('.hb-rank', m).forEach(x => { const n = left(x); x.hidden = !n; if (f) x.open = true; $('h3 .note', x).textContent = n; });
+    $$('.hb-shelf', m).forEach((x, i) => { const n = left(x), b = $(`[data-jump="${i}"]`, m); x.hidden = !n; if (b) { b.disabled = !n; $('.note', b).textContent = n; } });
+    if ($('#hbnone', m)) $('#hbnone', m).hidden = !!left(m);
+  };
+  // The kinds stay in reach at the top; the one on screen is marked.
+  const jumps = $$('[data-jump]', m), parts = $$('.hb-shelf', m), bar = $('.hb-jump', m);
+  jumps.forEach((b, i) => { b.onclick = () => { parts[i].scrollIntoView({ block: 'start' }); $('h2', parts[i]).focus({ preventScroll: true }); }; });
+  if (bar) {
+    const mark = () => {
+      if (!bar.isConnected) { removeEventListener('scroll', mark); return; }
+      const line = bar.getBoundingClientRect().bottom + 40; let at = -1; parts.forEach((p, i) => { if (!p.hidden && p.getBoundingClientRect().top <= line) at = i; });
+      jumps.forEach((b, i) => { if (i !== at) b.removeAttribute('aria-current'); else if (!b.hasAttribute('aria-current')) { b.setAttribute('aria-current', 'true'); bar.scrollTo({ left: b.offsetLeft - bar.offsetLeft - 40 }); } });
+    };
+    addEventListener('scroll', mark, { passive: true }); mark();
+  }
   $$('.hb [data-id]', m).forEach(el => {
     const r = rows.find(x => x.id === el.dataset.id), who = has(r.id);
     if ($('[data-pic]', el)) $('[data-pic]', el).onclick = () => { const i = Object.assign(document.createElement('input'), { type: 'file', accept: 'image/*' }), b = $('[data-pic]', el); i.onchange = async () => { if (!i.files[0]) return; b.disabled = true; b.textContent = 'Saving…'; try { await putPic(r, i.files[0]); toast(`${esc(r.name)} has a picture.`); again(); } catch (x) { fail(x); b.disabled = false; b.textContent = 'Add a picture'; } }; i.click(); };
