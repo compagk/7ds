@@ -26,9 +26,9 @@ await step('a visitor keeps a PDF on this device and reads it in the reading win
   await p.goto(BASE + '/characters/#/play/kids-bikes'); await p.waitForSelector('.shelf'); await p.setInputFiles('.shelf input', [file('My_Kids Book.pdf'), file('fake.pdf', Buffer.from('hello'))]);
   await p.waitForSelector('.shelf a >> text=My Kids Book'); assert.equal(await p.locator('.shelf li').count(), 1);
   await p.screenshot({ path: SHOTS + '/shelf-1.png', fullPage: true }); const w = await read(p, '.shelf li a'); assert.equal(await w.textContent('#title'), 'My Kids Book'); await w.screenshot({ path: SHOTS + '/shelf-2.png' }); const url = w.url(); await w.close();
-  await p.reload(); await p.waitForSelector('.shelf a >> text=My Kids Book'); await p.goto(BASE + '/characters/#/play/fate'); await p.waitForSelector('.shelf'); assert.equal(await p.locator('.shelf li').count(), 0); // another game, another shelf
+  await p.reload(); await p.waitForSelector('.shelf a >> text=My Kids Book'); await p.goto(BASE + '/characters/#/play/fate'); await p.waitForSelector('h1:has-text("Fate")'); await p.waitForSelector('.shelf'); assert.equal(await p.locator('.shelf li').count(), 0); // another game, another shelf
   assert.deepEqual(sent, []); const other = await page(); await other.goto(url); await other.waitForSelector('text=This book is not on this device'); await other.context().close();
-  await p.goto(BASE + '/characters/#/play/kids-bikes'); await p.click('[data-drop]'); await p.click('dialog button.danger'); await p.waitForFunction(() => !document.querySelector('.shelf li')); await p.context().close();
+  await p.goto(BASE + '/characters/#/play/kids-bikes'); await p.waitForSelector('h1:has-text("Kids")'); await p.click('[data-drop]'); await p.click('dialog button.danger'); await p.waitForFunction(() => !document.querySelector('.shelf li')); await p.context().close();
 });
 const [gm, pia, rex] = await Promise.all(['Gwen', 'Pia', 'Rex'].map(account)), cid = ok(await gm.sb.rpc('create_campaign', { p_name: 'Shelf test', p_description: '' }));
 ok(await pia.sb.rpc('join_campaign', { p_code: ok(await gm.sb.from('campaign_invites').insert({ campaign_id: cid, label: '' }).select().single()).code }));

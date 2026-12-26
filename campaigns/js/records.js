@@ -304,7 +304,7 @@ export async function handoutsPage(m, focus) {
      ${gm ? `<div class="row" style="margin-top:8px"><button class="small" data-he="${h.id}">Edit</button>${h.audience !== 'party' ? `<button class="small primary" data-hr="${h.id}">Reveal to party</button>` : `<button class="small" data-hh="${h.id}">Hide again</button>`}<button class="small" data-hs="${h.id}" title="Pops it up on every player's screen">🎭 Show to the table</button><button class="small" data-pin="${h.id}" title="Add to your GM screen">🖥 GM screen</button></div>` : ''}</article>`).join('')}</div>`
      : `<div class="empty">${gm ? 'No handouts yet.' : 'Nothing has been shared with you yet.'}</div>`}<div id="ownbooks" style="margin-top:18px"></div>`;
   hydrateFiles(m).catch(fail); // not waited for: the buttons below must work while the pictures load
-  import('./shelf.js').then(s => $('#ownbooks', m) && s.shelf($('#ownbooks', m), { game: campGame(S.camp), share: gm ? () => handoutsPage(m) : null })).catch(fail);
+  const own = $('#ownbooks', m); import('./shelf.js').then(s => s.shelf(own, { game: campGame(S.camp), share: gm ? () => handoutsPage(m) : null })).catch(fail);
   if (focus) $('#h-' + focus, m)?.scrollIntoView({ behavior: 'smooth' });
   $('#tobooks', m).onclick = () => $('#ownbooks', m).scrollIntoView({ behavior: 'smooth' });
   if (!gm) { on('handouts', () => handoutsPage(m, focus)); return; }

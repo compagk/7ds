@@ -22,7 +22,7 @@ export async function playPage(m, id, at, entry) {
   <div id="ownbooks"></div><p class="note">${book ? esc(index.credit) + ' ' : ''}<a href="#/credits">Whose game this is, and where the rules come from</a></p>`;
   if (now.list) entries($('#part', m), id, now, data, entry); else pages($('#part', m), id, now, cut(data, '##'), entry);
   if (!entry) scrollTo(0, 0);
-  import('../../campaigns/js/shelf.js').then(s => $('#ownbooks', m) && s.shelf($('#ownbooks', m), { game: id })).catch(e => console.warn(e)); // the person's own PDFs of this game
+  const own = $('#ownbooks', m); import('../../campaigns/js/shelf.js').then(s => s.shelf(own, { game: id })).catch(e => console.warn(e)); // the person's own PDFs of this game
 }
 /* one opened entry can be shared: its place goes in the address without adding a step to Back */
 const opened = (el, id, part, name) => { if (el.open) history.replaceState(null, '', link(id, part, slug(name))); };
