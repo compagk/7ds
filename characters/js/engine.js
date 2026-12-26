@@ -74,6 +74,8 @@ function walk(R, ch, level, prev) {
   }
   for (const s of R.steps || []) { if (s.main) choose({ id: s.id, step: s.id, big: true, ...s.main }, s.id, '', 0); for (const c of s.choices || []) choose({ step: s.id, ...c }, `${s.id}/${c.id}`, s.label, 0); }
   visit({ name: R.name, tracks: R.tracks, features: R.features, tables: R.tables }, 'rules', '', 0);
+  /* skill points spent by hand (R.buy); a weapon skill is also the training with those weapons */
+  if (R.buy) for (const [k, n] of Object.entries(ch.ranks || {})) if (+n > 0) { give('skill.' + k, +n, 'ranks'); give('weapon.' + k, +n, 'ranks'); }
   /* things the GM gave this character (campaigns, Homebrew) */
   for (const [i, x] of (Array.isArray(ch.homebrew) ? ch.homebrew : []).entries()) if (x?.name) {
     st.features.push({ id: 'hb' + i, name: x.name, text: x.text || '', level: 1, source: 'From your GM', path: 'homebrew/' + i, brew: x });
@@ -148,6 +150,13 @@ function evaluate(R, ch, level, st) {
   return { ab, prof, get, rankValue, gear, armor, shield, save, skill };
 }
 
+const signed = n => (n >= 0 ? '+' : '') + n;
+/* R.buy: {budget, max, basic}: skills bought with points; a skill may cost 2 a rank (cost) or need a rank (basic). */
+export function skillPoints(R, ch) {
+  const B = R.buy, n = s => Math.max(0, Math.min(99, Math.floor(+ch.ranks?.[s.id] || 0))), spent = (R.skills || []).reduce((t, s) => t + n(s) * (s.cost || 1), 0);
+  return { ...B, step: R.steps.find(s => s.kind === 'buy')?.id || 'skills', spent, left: Math.max(0, B.budget - spent), low: (R.skills || []).filter(s => s.basic && n(s) < (B.basic || 0)).length };
+}
+
 function finish(R, ch, level, st, E) {
   const { ab, prof, get, rankValue, gear } = E, die = R.check?.dice || '1d20';
   const check = n => R.check?.kind === 'pool' ? null : `${die}${n >= 0 ? '+' : ''}${n}`;
@@ -198,9 +207,12 @@ function finish(R, ch, level, st, E) {
   const picksOf = c => c.as === 'text' ? c.picks.filter(Boolean) : c.picks.filter(id => !c.loaded || byId(R, c.from, id));
   const room = c => c.as !== 'prof' || c.from !== 'skills' || c.has || (R.skills || []).some(s => (prof[(c.prefix || '') + s.id] || 0) < (c.rank || 1));
   const todo = choices.filter(c => !c.optional && c.count && picksOf(c).length < c.count && room(c)).map(c => ({ step: c.step, path: c.path, label: c.label, missing: c.count - picksOf(c).length }));
-  if (R.abilities && !R.abilities.fixed && R.abilities.list.some(a => ch.abil?.[a.id] == null)) todo.push({ step: 'abilities', path: 'abil', label: R.abilities.label || 'Ability scores', missing: 1 });
+  if (R.abilities && !R.abilities.fixed && !R.abilities.ready && R.abilities.list.some(a => ch.abil?.[a.id] == null)) todo.push({ step: 'abilities', path: 'abil', label: R.abilities.label || 'Ability scores', missing: 1 });
   const features = st.features.map(f => ({ ...f, now: f.now ? fill(f.now, get) : null }));
-  const D = { R, level, abilities: (R.abilities?.list || []).map(a => ({ ...a, ...ab[a.id], roll: R.abilities.roll === false ? null : roll(ab[a.id].mod, R.abilities.roll) })), prof, from: st.from, skills, saves, stats, attacks, casts, tracks, features, choices, todo, spells: st.spells, tools: [...new Set(st.tools)], languages: [...new Set(st.languages)], kits: st.kits, hpMax, hp, gear, get, chosen: st.chosen, st, words: st.words, tags: st.tags, spellAttack: atk.length ? Math.max(...atk) : null };
+  /* style "die": the ability is a die, and what is added for it (add: {STR: 1}) goes on top of the roll */
+  if (R.abilities?.style === 'die') for (const a of R.abilities.list) ab[a.id].plus = get('bonus.' + a.id);
+  const buy = R.buy ? skillPoints(R, ch) : null; if (buy && (buy.left || buy.low)) todo.push({ step: buy.step, path: 'ranks', label: buy.low ? 'Basic skills' : 'Skill points', missing: buy.low || buy.left });
+  const D = { R, level, buy, abilities: (R.abilities?.list || []).map(a => ({ ...a, ...ab[a.id], roll: R.abilities.roll === false || (R.abilities.style === 'die' && !ab[a.id].score) ? null : roll(ab[a.id].mod, R.abilities.roll) + (R.abilities.style === 'die' && ab[a.id].plus ? signed(ab[a.id].plus) : ''), shown: R.abilities.style === 'die' ? !ab[a.id].score ? '–' : 'd' + ab[a.id].score + (ab[a.id].plus ? signed(ab[a.id].plus) : '') : null })), prof, from: st.from, skills, saves, stats, attacks, casts, tracks, features, choices, todo, spells: st.spells, tools: [...new Set(st.tools)], languages: [...new Set(st.languages)], kits: st.kits, hpMax, hp, gear, get, chosen: st.chosen, st, words: st.words, tags: st.tags, spellAttack: atk.length ? Math.max(...atk) : null };
   D.people = (R.people || []).map(s => st.chosen[s]?.[0]?.name).filter(Boolean).join(' ');
   return D;
 }
@@ -241,6 +253,6 @@ const drop = (ch, path) => { for (const k of Object.keys(ch.picks)) if (k === pa
 export function summary(R, ch, D) {
   const s = id => D.stats.find(x => x.id === id)?.value;
   return { g: R.short || R.name, d20: (R.check?.dice || '1d20') === '1d20' && R.check?.kind !== 'pool', hpMax: D.hpMax, hpLabel: R.hp?.label, ac: s('ac') ?? null, init: D.stats.find(x => x.id === 'init')?.value ?? null, initRoll: D.stats.find(x => x.id === 'init')?.roll || null, passive: s('passive') ?? null, prof: s('prof') ?? null, level: R.level ? D.level : null,
-    abilities: D.abilities.map(a => [a.id, a.name, a.score, a.mod, a.roll]), stats: D.stats.map(x => [x.label, x.text ?? (x.plus || x.roll ? (x.value >= 0 ? '+' : '') : '') + x.value + (x.unit ? ' ' + x.unit : ''), x.roll]),
+    abilities: D.abilities.map(a => [a.id, a.name, a.score, a.shown || a.mod, a.roll]), stats: D.stats.map(x => [x.label, x.text ?? (x.plus || x.roll ? (x.value >= 0 ? '+' : '') : '') + x.value + (x.unit ? ' ' + x.unit : ''), x.roll]),
     saves: D.saves.map(x => [x.name, x.value, x.roll, x.rank]), skills: D.skills.map(x => [x.name, x.value, x.roll, x.rank]), attacks: D.attacks.slice(0, 12).map(a => [a.name, a.hit, a.roll, a.damage, a.type || '']), casts: D.casts.map(c => [c.name, c.dc, c.attack]), coins: (R.coins || []).map(c => [c[0], c[1]]) };
 }

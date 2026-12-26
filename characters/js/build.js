@@ -33,7 +33,7 @@ export function builder(root, C, step, go) {
     $$('[data-field]', root).forEach(i => i.oninput = () => C.set(ch => { ch.fields[i.dataset.field] = i.value; }, { draw: false }));
     const nm = $('#cname', root); if (nm) nm.oninput = () => C.set(ch => { ch.name = nm.value; }, { draw: false });
     $$('[data-kit]', root).forEach(b => b.onclick = () => { const [p, k] = JSON.parse(b.dataset.kit); C.set(ch => addKit(C, ch, p, k)); });
-    wireAbilities(root, C); wireGear(root, C, draw); wirePortrait(root, C);
+    wireAbilities(root, C); wireBuy(root, C); wireGear(root, C, draw); wirePortrait(root, C);
   }
   C.draw = draw; draw();
   return { go: id => { at = steps.find(s => s.id === id) || steps[0]; draw(); scrollTo(0, 0); $('.stepbody h2', root)?.scrollIntoView({ block: 'nearest' }); } };
@@ -45,6 +45,7 @@ function body(C, s) {
   if (s.kind === 'abilities' && R.abilities?.fixed) out.push(`<div class="abils">${D.abilities.map(a => `<div class="abil"><small>${esc(a.name)}</small><b>${plus(a.mod)}</b>${a.score % 1 ? '<i title="One more boost raises it">½</i>' : ''}</div>`).join('')}</div>`);
   out.push(...own.map(c => choice(C, c)));
   if (s.kind === 'abilities' && !R.abilities?.fixed && own.length) out.push(totals(C));
+  if (s.kind === 'buy') out.push(buyBox(C));
   if (s.kind === 'gear') out.push(kits(C), gearCard(C));
   if (s.kind === 'details') out.push(details(C));
   if (!own.length && !s.kind) out.push('<p class="empty">Nothing to choose here at this level.</p>');
@@ -87,18 +88,30 @@ function chooser(C, path, take, find) {
   draw(); $('input', box)?.focus();
 }
 
+/* ---------- skills bought with points ---------- */
+function buyBox(C) {
+  const { D, R, ch } = C, B = D.buy, groups = [...new Set(R.skills.map(s => s.group))];
+  return `<div class="card"><p class="note"><b>${B.left}</b> of ${B.budget} points left. A rank costs 1 point, or 2 where it says so. The highest is ${B.max}.${B.basic ? ` Skills with a star need at least ${B.basic}.` : ''}</p>${B.basic && B.low ? `<button class="small primary" data-basic>Give every starred skill ${B.basic}</button>` : ''}
+   ${groups.map(g => `<h4>${esc(g || 'Skills')}</h4><ul class="buy">${R.skills.filter(s => s.group === g).map(s => { const n = +ch.ranks?.[s.id] || 0, c = s.cost || 1, d = D.skills.find(x => x.id === s.id); return `<li><span class="main">${esc(s.name)}${s.basic ? ' ★' : ''} <small>${esc(s.ability || '')}${c > 1 ? ` · ${c} points` : ''}</small></span><div class="stepper"><button data-buy="${esc(s.id)}" data-key="b-${esc(s.id)}" data-d="-1" ${n ? '' : 'disabled'} aria-label="Less ${esc(s.name)}">−</button><b>${n}</b><button data-buy="${esc(s.id)}" data-key="b+${esc(s.id)}" data-d="1" ${n >= B.max || B.spent + c > B.budget ? 'disabled' : ''} aria-label="More ${esc(s.name)}">+</button></div><b class="sum">${plus(d.value)}</b></li>`; }).join('')}</ul>`).join('')}</div>`;
+}
+function wireBuy(root, C) {
+  $$('[data-buy]', root).forEach(b => b.onclick = () => C.set(ch => { ch.ranks = { ...(ch.ranks || {}) }; const n = (+ch.ranks[b.dataset.buy] || 0) + +b.dataset.d; ch.ranks[b.dataset.buy] = Math.max(0, n); }));
+  const a = $('[data-basic]', root); if (a) a.onclick = () => C.set(ch => { ch.ranks = { ...(ch.ranks || {}) }; for (const s of C.R.skills) if (s.basic) ch.ranks[s.id] = Math.max(+ch.ranks[s.id] || 0, C.R.buy.basic); });
+}
+
 /* ---------- ability scores ---------- */
 const method = C => C.R.abilities.methods?.find(m => m.id === C.ch.abilMethod) || C.R.abilities.methods?.[0] || { id: 'own', name: 'Type them in' };
 function abilityBox(C) {
   const A = C.R.abilities, ms = A.methods?.length ? A.methods : [{ id: 'own', name: 'Type them in' }], m = method(C), v = C.ch.abil, set = A.list.filter(a => v[a.id] != null);
-  let tools = '', cell;
-  if (m.values) { const left = [...m.values]; for (const a of A.list) { const i = left.indexOf(v[a.id]); if (i >= 0) left.splice(i, 1); } cell = a => `<select data-ab="${esc(a.id)}" aria-label="${esc(a.name)}"><option value="">Pick</option>${[...new Set([...left, ...(m.values.includes(v[a.id]) ? [v[a.id]] : [])])].sort((x, y) => y - x).map(n => `<option ${v[a.id] === n ? 'selected' : ''}>${n}</option>`).join('')}</select>`; tools = `<p class="note">Give each number to one ability: ${m.values.join(', ')}.${left.length ? '' : ' All placed.'}</p>`; }
+  let tools = '', cell; const dn = n => A.style === 'die' ? 'd' + n : n;
+  if (m.sizes) { cell = a => `<select data-ab="${esc(a.id)}" aria-label="${esc(a.name)}">${m.sizes.map(n => `<option value="${n}" ${(v[a.id] ?? A.base) === n ? 'selected' : ''}>${dn(n)}</option>`).join('')}</select>`; tools = m.help ? `<p class="note">${esc(m.help)}</p>` : ''; }
+  else if (m.values) { const left = [...m.values]; for (const a of A.list) { const i = left.indexOf(v[a.id]); if (i >= 0) left.splice(i, 1); } cell = a => `<select data-ab="${esc(a.id)}" aria-label="${esc(a.name)}"><option value="">Pick</option>${[...new Set([...left, ...(m.values.includes(v[a.id]) ? [v[a.id]] : [])])].sort((x, y) => y - x).map(n => `<option value="${n}" ${v[a.id] === n ? 'selected' : ''}>${dn(n)}</option>`).join('')}</select>`; tools = `<p class="note">Give each ${A.style === 'die' ? 'die' : 'number'} to one ability: ${m.values.map(dn).join(', ')}.${left.length ? '' : ' All placed.'}</p>`; }
   else if (m.costs) { const spent = A.list.reduce((n, a) => n + (m.costs[v[a.id] ?? m.min] ?? 0), 0); cell = a => { const n = v[a.id] ?? m.min, up = (m.costs[n + 1] ?? 99) - (m.costs[n] ?? 0); return `<div class="stepper"><button data-pt="${esc(a.id)}" data-d="-1" ${n <= m.min ? 'disabled' : ''} aria-label="Lower ${esc(a.name)}">−</button><b>${n}</b><button data-pt="${esc(a.id)}" data-d="1" ${n >= m.max || spent + up > m.budget ? 'disabled' : ''} aria-label="Raise ${esc(a.name)}">+</button></div>`; }; tools = `<p class="note"><b>${m.budget - spent}</b> of ${m.budget} points left. Scores start at ${m.min} and go up to ${m.max}.</p>`; }
   else if (m.dice) { const bank = C.ch.fields.rolled || []; cell = a => `<input type="number" data-ab="${esc(a.id)}" data-key="ab${esc(a.id)}" value="${v[a.id] ?? ''}" min="1" max="30" aria-label="${esc(a.name)}">`; tools = `<div class="row"><button class="small primary" id="rollab">🎲 Roll ${A.list.length} times ${esc(m.dice)}</button>${set.length === A.list.length ? `<span class="row">Swap <select id="sw1" aria-label="First">${A.list.map(a => `<option value="${esc(a.id)}">${esc(a.name)}</option>`).join('')}</select> and <select id="sw2" aria-label="Second">${A.list.map((a, i) => `<option value="${esc(a.id)}" ${i === 1 ? 'selected' : ''}>${esc(a.name)}</option>`).join('')}</select><button class="small" id="swap">Swap</button></span>` : ''}</div>${m.help ? `<p class="note">${esc(m.help)}</p>` : ''}`; }
   else cell = a => `<input type="number" data-ab="${esc(a.id)}" data-key="ab${esc(a.id)}" value="${v[a.id] ?? ''}" min="${m.min ?? 1}" max="${m.max ?? 30}" aria-label="${esc(a.name)}">`;
-  return `<div class="card">${ms.length > 1 ? `<div class="seg" role="group" aria-label="How to set the scores">${ms.map(x => `<button data-meth="${esc(x.id)}" class="${x.id === m.id ? 'on' : ''}" aria-pressed="${x.id === m.id}">${esc(x.name)}</button>`).join('')}</div>` : ''}${tools}<div class="abils">${A.list.map(a => { const d = C.D.abilities.find(x => x.id === a.id); return `<div class="abil"><small>${esc(a.name)}</small>${cell(a)}<span class="note">${d.score !== d.base ? `with bonuses ${d.score}` : ''} ${A.style === 'score' ? `<b>${plus(d.mod)}</b>` : ''}</span></div>`; }).join('')}</div></div>`;
+  return `<div class="card">${ms.length > 1 ? `<div class="seg" role="group" aria-label="How to set the scores">${ms.map(x => `<button data-meth="${esc(x.id)}" class="${x.id === m.id ? 'on' : ''}" aria-pressed="${x.id === m.id}">${esc(x.name)}</button>`).join('')}</div>` : ''}${tools}<div class="abils">${A.list.map(a => { const d = C.D.abilities.find(x => x.id === a.id); return `<div class="abil"><small>${esc(a.name)}</small>${cell(a)}<span class="note">${d.score !== d.base ? `with bonuses ${d.score}` : ''} ${A.style === 'score' ? `<b>${plus(d.mod)}</b>` : d.shown && /[+-]/.test(d.shown) ? esc(d.shown) : ''} ${esc(a.text || '')}</span></div>`; }).join('')}</div></div>`;
 }
-const totals = C => `<div class="card"><h3>Final scores</h3><div class="abils">${C.D.abilities.map(a => `<div class="abil"><small>${esc(a.name)}</small><b>${a.score}</b>${C.R.abilities.style === 'score' ? `<span class="note">${plus(a.mod)}</span>` : ''}</div>`).join('')}</div></div>`;
+const totals = C => `<div class="card"><h3>Final scores</h3><div class="abils">${C.D.abilities.map(a => `<div class="abil"><small>${esc(a.name)}</small><b>${esc(a.shown || a.score)}</b>${C.R.abilities.style === 'score' ? `<span class="note">${plus(a.mod)}</span>` : ''}</div>`).join('')}</div></div>`;
 function wireAbilities(root, C) {
   const A = C.R.abilities; if (!A) return;
   $$('[data-meth]', root).forEach(b => b.onclick = () => C.set(ch => { const m = A.methods.find(x => x.id === b.dataset.meth); if (m.id === ch.abilMethod) return; ch.abilMethod = m.id; if (m.values || m.costs) ch.abil = {}; if (m.costs) for (const a of A.list) ch.abil[a.id] = m.min; }));
@@ -126,7 +139,7 @@ function wirePortrait(root, C) {
 }
 function sofar(C) {
   const { D, R, ch } = C;
-  return `${D.abilities.length ? `<div class="mini">${D.abilities.map(a => `<span><small>${esc(a.id)}</small><b>${R.abilities.style === 'score' ? a.score : R.abilities.style === 'modifier' ? plus(a.mod) : a.score}</b></span>`).join('')}</div>` : ''}<dl class="facts one">${D.hpMax != null ? `<div><dt>${esc(R.hp.label)}</dt><dd>${D.hpMax}</dd></div>` : ''}${D.stats.map(s => `<div><dt>${esc(s.label)}</dt><dd>${s.plus || s.roll ? plus(s.value) : s.value}${s.unit ? ' ' + esc(s.unit) : ''}</dd></div>`).join('')}</dl>
+  return `${D.abilities.length ? `<div class="mini">${D.abilities.map(a => `<span><small>${esc(a.id)}</small><b>${a.shown ? esc(a.shown) : R.abilities.style === 'score' ? a.score : R.abilities.style === 'modifier' ? plus(a.mod) : a.score}</b></span>`).join('')}</div>` : ''}<dl class="facts one">${D.hpMax != null ? `<div><dt>${esc(R.hp.label)}</dt><dd>${D.hpMax}</dd></div>` : ''}${D.stats.map(s => `<div><dt>${esc(s.label)}</dt><dd>${s.plus || s.roll ? plus(s.value) : s.value}${s.unit ? ' ' + esc(s.unit) : ''}</dd></div>`).join('')}</dl>
    ${D.todo.length ? `<h4>Still open</h4><ul class="todo">${D.todo.slice(0, 9).map(t => `<li><a href="#/build/${esc(ch.id)}/${esc(t.step || '')}">${esc(t.label)}${t.missing > 1 ? ` (${t.missing})` : ''}</a></li>`).join('')}${D.todo.length > 9 ? `<li class="note">and ${D.todo.length - 9} more</li>` : ''}</ul>` : '<p class="tag ok">Everything is chosen</p>'}
    <p class="note save" id="savestate"></p>`;
 }

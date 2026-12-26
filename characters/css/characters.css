@@ -54,3 +54,5 @@ body.embed #bar{display:none}body.embed main#main{padding:10px 12px 30px}body.em
 @media(max-width:480px){.rolls.two{columns:1}}
 @media print{.tabs,.sheethead .row,.modes,button.small,.hpcard .row{display:none!important}.playgrid{grid-template-columns:1fr 1fr}.card{box-shadow:none;break-inside:avoid}}
 .feats .itemcard{display:flex;justify-content:center;margin:8px 0 14px}
+ul.buy { list-style: none; margin: 0; padding: 0; columns: 300px; column-gap: 28px; } ul.buy li { display: flex; align-items: center; gap: 8px; break-inside: avoid; padding: 3px 0; } ul.buy .main { flex: 1; min-width: 0; } ul.buy .sum { width: 2.4em; text-align: right; }
+.playpage { max-width: 78ch; } .playpage .card { line-height: 1.6; } .playpage h2 { margin-top: 0; font-size: 1.15rem; }

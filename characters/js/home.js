@@ -1,5 +1,5 @@
 /* The first page: everyone's characters and the games to start from. Also the credits page. */
-import { $, $$, esc, md, act, toast, S, sb, signIn, GAMES, SEAS, gameById, rulesFor, sheetUrl, store } from './all.js';
+import { $, $$, esc, md, act, toast, S, sb, signIn, GAMES, SEAS, PLAY, gameById, rulesFor, sheetUrl, store } from './all.js';
 
 const card = (g, href, extra = '') => `<a class="gamecard" href="${href}"><span class="ico" aria-hidden="true">${g.tick}</span><h3>${esc(g.name)}</h3><p>${esc(g.about)}</p><span class="note">${esc(g.note)}</span>${extra}</a>`;
 const portrait = c => /^data:image\/|^https:/.test(c.portrait || '') ? `<img src="${esc(c.portrait)}" alt="">` : `<span class="ph" aria-hidden="true">${gameById(c.system)?.tick || '📜'}</span>`;
@@ -12,6 +12,7 @@ export async function home(m) {
   ${chars.length ? `<div class="gamecards">${chars.map(c => `<a class="charcard" href="${link(c)}">${portrait(c)}<span style="min-width:0"><b>${esc(c.name || 'Unnamed')}</b><span class="note">${esc([c.people, c.level ? 'level ' + c.level : ''].filter(Boolean).join(' · '))}</span><br><span class="tag">${esc(gameById(c.system)?.short || c.game || rules.get(c.system)?.name || 'Own rules')}</span></span></a>`).join('')}</div>` : '<div class="empty"><p>No characters yet. Pick a game below to make the first one.</p></div>'}
   <h2 style="margin-top:30px">Start a new character</h2>
   <div class="gamecards">${GAMES.map(g => card(g, '#/new/' + g.id)).join('')}</div>
+  <p class="row" style="margin-top:16px"><b>How to play:</b> ${GAMES.filter(g => PLAY.has(g.id)).map(g => `<a class="btn small" href="#/play/${g.id}">${g.tick} ${esc(g.short)}</a>`).join('')}</p>
   <h2 style="margin-top:30px">Custom campaigns</h2><p class="muted">Characters for a game or world that someone designed themselves.</p>
   <div class="gamecards">${card(SEAS, '../builder/?new=1')}${own.map(r => card({ tick: '📜', name: r.name, about: r.base ? `Starts from ${gameById(r.base)?.name || 'another game'}.` : 'A game of its own.', note: r.local ? 'On this device only.' : r.mine ? 'Your rules.' : 'From your campaign.' }, '#/new/own:' + encodeURIComponent(r.id))).join('')}${card({ tick: '➕', name: 'Your own rules', about: 'Upload a document or a file with your species, classes, spells or a whole game.', note: 'Word, PDF, text or a rules file.' }, '#/rules')}</div>
   <p class="note" style="margin-top:24px"><a href="#/credits">Where the rules come from</a></p>`;
@@ -21,5 +22,5 @@ export async function home(m) {
 
 export async function credits(m) {
   const all = await Promise.all(GAMES.map(g => rulesFor(g.id).catch(() => null)));
-  m.innerHTML = `<div class="pagehead"><div><h1>Where the rules come from</h1><p>Only rules their publishers released for others to use are built in. Names and trademarks belong to their owners, and none of them made, sponsored or approved this site.</p></div><a class="btn" href="#/">All characters</a></div>${GAMES.map((g, i) => `<section class="card"><h3>${esc(g.name)}</h3>${md((all[i]?.credits || 'The rules could not be loaded. Try again when you are online.') + (g.mark ? '\n\n' + g.mark : '')).replace(/(https?:\/\/[^\s<]+[^\s<.,)])/g, '<a href="$1" target="_blank" rel="noopener">$1</a>')}</section>`).join('')}`;
+  m.innerHTML = `<div class="pagehead"><div><h1>Where the rules come from</h1><p>Rules text is only built in where its publisher released it for others to use. The other games are explained in our own words. Names and trademarks belong to their owners, and none of them made, sponsored or approved this site.</p></div><a class="btn" href="#/">All characters</a></div>${GAMES.map((g, i) => `<section class="card"><h3>${esc(g.name)}</h3>${md((all[i] ? all[i].credits || '' : 'The rules could not be loaded. Try again when you are online.') + (g.mark ? '\n\n' + g.mark : '')).replace(/(https?:\/\/[^\s<]+[^\s<.,)])/g, '<a href="$1" target="_blank" rel="noopener">$1</a>')}</section>`).join('')}`;
 }

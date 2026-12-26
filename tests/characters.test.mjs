@@ -6,9 +6,10 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { compute, blank, options, pick, unpick, summary } from '../characters/js/engine.js';
 import { calc, compile, fill } from '../characters/js/formula.js';
+import { further } from '../characters/js/dice.js';
 import { lay, check } from '../characters/js/rulesfile.js';
 import { readRules, namedBase, EXAMPLE } from '../characters/js/rulesdoc.js';
-import { GAMES, sheetUrl, gamesFor } from '../characters/js/games.js';
+import { GAMES, PLAY, sheetUrl, gamesFor } from '../characters/js/games.js';
 import { linesOf } from '../campaigns/js/brewsort.js';
 import * as sheet from '../campaigns/js/rules.js';
 
@@ -36,8 +37,24 @@ test('sums: only arithmetic, never code', () => {
 for (const id of ['dnd5e-2024', 'dnd5e-2014', 'pf2e', 'sf2e']) test(`${id}: every class can be finished at levels 1, 5 and 20`, () => {
   const R = games[id]; for (const c of R.lists.classes) for (const lv of [1, 5, 20]) { const { D } = finish(R, lv, { class: c.id }); assert.deepEqual(D.todo.map(t => t.label), [], `${c.name} ${lv}`); assert.ok(D.hpMax >= lv * 2, `${c.name} ${lv} hit points`); }
 });
-for (const id of ['fate', 'cairn2e', 'fitd']) test(`${id}: a character can be finished`, () => assert.deepEqual(finish(games[id], 1).D.todo, []));
+for (const id of ['fate', 'cairn2e', 'fitd', 'kids-bikes', 'kids-brooms', 'blowing-up']) test(`${id}: a character can be finished`, () => assert.deepEqual(finish(games[id], 1).D.todo, []));
 
+test('dice as abilities: the bonus goes on the roll, and the highest number rolls on', () => {
+  const R = games['kids-bikes'], ch = blank(R); ch.picks = { age: ['teenager'] }; assert.equal(compute(R, ch).abilities[0].roll, null); Object.assign(ch.abil, { BRA: 20, BRW: 12 }); const D = compute(R, ch);
+  assert.deepEqual(D.abilities.slice(0, 2).map(a => [a.shown, a.roll]), [['d20', '1d20'], ['d12+1', '1d12+1']]); assert.equal(summary(R, ch, D).abilities[1][3], 'd12+1');
+  assert.equal(further('1d12+1', 13, 'again').expr, '1d12+13'); assert.equal(further('1d12+1', 12, 'again'), null); assert.equal(further('1d12+13', 25, 'again').expr, '1d12+25');
+  const up = further('1d4', 4, 'grow'); assert.equal(up.expr, '1d6+4'); assert.equal(up.grow, 6); assert.equal(further('1d20', 20, 'grow').grow, null); assert.equal(further('3d6', 18, 'grow'), null);
+  assert.equal(further('1d10+12', 22, 'crit').expr, '1d10+22'); assert.equal(further('1d10+12', 13, 'crit').expr, '-1d10+13'); assert.equal(further('1d10+12', 15, 'crit'), null);
+});
+test('skill points: basics, double cost, and what a weapon skill does', () => {
+  const R = games['cyberpunk-red'], ch = blank(R); for (const a of R.abilities.list) ch.abil[a.id] = 6; ch.picks = { role: ['solo'] }; assert.equal(R.skills.filter(s => s.basic).length, 13);
+  let D = compute(R, ch); assert.deepEqual(D.todo.map(t => t.label), ['Basic skills']); assert.equal(D.hpMax, 40);
+  ch.ranks = Object.fromEntries(R.skills.filter(s => s.basic).map(s => [s.id, 2])); ch.ranks.martial_arts = 6; ch.ranks.handgun = 6; D = compute(R, ch); assert.equal(D.buy.left, 86 - 26 - 12 - 6);
+  ch.gear = [{ item: 'Heavy pistol', worn: true }, { item: 'Kevlar', worn: true }]; D = compute(R, ch); assert.equal(D.attacks[0].hit, 12); assert.equal(D.attacks[0].damage, '3d6'); assert.equal(D.stats.find(s => s.id === 'ac').value, 7);
+});
+test('every "How to play" page has a part for players and one for the GM', () => {
+  for (const id of PLAY) { const t = fs.readFileSync(new URL('play.md', dir(id)), 'utf8'), parts = t.split(/^# /m).slice(1); assert.ok(parts.length >= 2, id); for (const p of parts) assert.ok(p.split(/^## /m).length > 3, id); }
+});
 test('fifth edition numbers', () => {
   const R = games['dnd5e-2024'], ch = blank(R); ch.level = 5; ch.abil = { STR: 16, DEX: 14, CON: 14, INT: 8, WIS: 10, CHA: 10 }; ch.picks = { class: ['fighter'] };
   let D = compute(R, ch); assert.equal(D.hpMax, 44); assert.equal(D.get('ac'), 12); assert.equal(D.get('prof'), 3); assert.equal(D.saves.find(s => s.name === 'Strength').value, 6);
@@ -51,11 +68,11 @@ test('changing a pick drops what hung below it, and only offered picks count', (
 });
 test('every built-in game has its credits, and its name is one the publisher allows', () => {
   const words = g => `${g.name} ${g.short} ${g.about} ${g.note}`, never = /dungeons\b|d&d|dragon|wizards of|player.s handbook|player core|paizo|evil hat/i;
-  for (const g of gamesFor(false)) { assert.ok((g.credits || games[g.id].credits || '').length > 100, g.id); assert.doesNotMatch(words(g), never); assert.doesNotMatch(g.name + g.short, /blades in/i); if (/pathfinder|starfinder/i.test(words(g))) assert.match(g.mark, /Community Use Policy.*prohibited from charging.*not published, endorsed/s); }
+  for (const g of gamesFor(false)) { assert.ok((g.credits || games[g.id].credits || g.mark || '').length > 100, g.id); assert.doesNotMatch(words(g), never); assert.doesNotMatch(g.name + g.short, /blades in/i); if (/pathfinder|starfinder/i.test(words(g))) assert.match(g.mark, /Community Use Policy.*prohibited from charging.*not published, endorsed/s); }
   // once the site is sold: no trademark, play on one, book title or comparison
-  for (const g of gamesFor(true)) { assert.doesNotMatch(words(g), never); assert.doesNotMatch(words(g), /pathfinder|starfinder|find your|\bpath|greatest|blades in/i); assert.doesNotMatch(g.mark || '', /Community Use/); }
+  for (const g of gamesFor(true)) { assert.doesNotMatch(words(g), /kids on|blowing up|cyberpunk/i); assert.doesNotMatch(words(g), never); assert.doesNotMatch(words(g), /pathfinder|starfinder|find your|\bpath|greatest|blades in/i); assert.doesNotMatch(g.mark || '', /Community Use/); }
   // a rules file that names a game keeps working whichever names are shown
-  for (const a of gamesFor(false)) { const b = gamesFor(true).find(g => g.id === a.id); assert.ok([b.name, ...b.was].includes(a.name), a.id); assert.ok([a.name, ...(a.was || [])].includes(b.name), a.id); }
+  for (const a of gamesFor(false)) { const b = gamesFor(true).find(g => g.id === a.id); if (!b) { assert.equal(a.id in games, true); continue; } assert.ok([b.name, ...b.was].includes(a.name), a.id); assert.ok([a.name, ...(a.was || [])].includes(b.name), a.id); }
 });
 
 test('the names of the publisher’s setting are nowhere in the two ORC games', () => {

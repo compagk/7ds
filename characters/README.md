@@ -34,6 +34,10 @@ An entry can hold `text`, `facts`, `features` (by `level`), `choices`, `prof`, `
 `tracks`, `spells`, `picks`, `kits`, `cast`, `weapon`, `armor`, `shield`. A choice is `{id, label, count, from, as}`
 with `as` left out (pick an entry) or `prof`, `raise`, `boost`, `text`. `rules/fate/core.json` is the shortest full example.
 
+Also: `abilities.style: "die"` (each ability is a die; `add: {STR: 1}` goes on its roll), `buy: {budget, max, basic}` with a
+step of kind `buy` (skills bought with points, kept in the character's `ranks`), and `check.boom`: `again`, `grow` or `crit`
+for dice that roll on (`js/dice.js`). `rules/<id>/play.md` is the game's "How to play" page (`#/play/<id>`, listed in `PLAY`).
+
 ## Licenses
 
 Only rules their publishers released for reuse are here. The credits each license asks for are shown at `#/credits`
@@ -42,6 +46,10 @@ and must stay there.
 - `dnd5e-2024`, `dnd5e-2014`: SRD 5.2.1 and SRD 5.1, CC BY 4.0
 - `pf2e`, `sf2e`: ORC License. credits required
 - `fate`, `fitd`: CC BY 3.0
+- `kids-bikes`, `kids-brooms`, `blowing-up`, `cyberpunk-red`: not free to copy. Only how they work is used, in our own words
+  (`tools/rules/own_words.mjs`); no book text, tables, named lists or settings. Cyberpunk RED follows R. Talsorian's Homebrew
+  Content Policy: free, summaries only, no stat blocks, its notice at `#/credits`. No fan policy was found for the other three.
+  `sold: false` in `js/games.js` takes all four off the list when `SELLING` is true
 - `cairn2e`: CC BY-SA 4.0, and that rules file is shared under the same license
 
 Names (`js/games.js`; terms read December 2026). While the site is free, games go by their real names where that is allowed.
