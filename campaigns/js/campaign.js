@@ -12,6 +12,7 @@ import { lookPicker } from './lookpick.js';
 import { sheetUrl, campGame, charGame, gameById } from '../../characters/js/games.js';
 import { gamePick, wireGamePick } from './gamepick.js';
 import { ask as askDice, tumble } from './throw.js';
+import { backupCampaign, deleteCampaign } from './delcamp.js';
 import { openScreen, openAssistant, GM_ASSISTANT, hasAssistant } from './screenwin.js';
 
 let loadedFor = null;
@@ -307,9 +308,13 @@ async function choosePage(m) {
    <a class="btn primary" href="${esc(sheetUrl(game, null, { fresh: true, campaign: S.camp.id, level: st.starting_level || 3 }))}">➕ Build a new character</a></div>
    ${st.house_rules ? `<div class="tip"><b>House rules:</b> <span class="prose">${esc(st.house_rules)}</span></div>` : ''}
    ${mine.length ? `<div class="cards">${mine.map(c => { const why = ok(c); const d = c.data || {}; return `<div class="card"><div class="pc"><img src="${esc(/^data:image/.test(d.portrait || '') ? d.portrait : peopleArt(d.people))}" alt=""><div><h3 style="margin-top:0">${esc(d.name || c.name || 'Unnamed')}</h3><p class="note">${esc(d.people || '')} · level ${esc(d.level || 1)}${d.crewRole ? ' · ' + esc(d.crewRole) : ''}</p>
-     ${why ? `<p class="note err">${esc(why)}</p>` : `<button class="primary" data-pick="${esc(c.id)}">${seas ? 'Sail with' : 'Play'} ${esc(d.name || 'this character')}</button>`}</div></div></div>`; }).join('')}</div>`
+     ${why ? `<p class="note err">${esc(why)}</p>` : `<button class="primary" data-pick="${esc(c.id)}">${seas ? 'Sail with' : 'Play'} ${esc(d.name || 'this character')}</button>`} <button class="small danger" data-delchar="${esc(c.id)}">Delete</button></div></div></div>`; }).join('')}</div>`
      : `<div class="empty"><p>You have no characters${others ? ' for this game' : ' saved to your account'} yet.</p><p>Build one in the character builder. It saves to your account automatically while you're signed in.</p></div>`}
    <p class="note">Characters you built before signing in live only in that browser. Open the <a href="${seas ? '../builder/' : '../characters/'}">character builder</a> while signed in and it will offer to add them to your account.</p>${others ? `<p class="note">You also have ${others} ${others === 1 ? 'character' : 'characters'} made for other games. They can’t join this campaign.</p>` : ''}`;
+  $$('[data-delchar]', m).forEach(b => act(b, async () => {
+    const c = mine.find(x => x.id === b.dataset.delchar), { askRemove } = await import('../../characters/js/store.js');
+    if (await askRemove({ id: c.id, name: c.data?.name || c.name })) { S.camps = []; await choosePage(m); }
+  }));
   $$('[data-pick]', m).forEach(b => act(b, async () => {
     await q(sb.rpc('select_character', { p_campaign: S.camp.id, p_char: b.dataset.pick }));
     await loadParty(); S.camps = await q(sb.rpc('my_campaigns'));
@@ -415,16 +420,7 @@ async function settingsPage(m) {
       toast('Settings saved.'); renderNav('settings'); setChrome({ nav: true, campName: S.camp.name, trail: trailTo('settings') });
     } catch (x) { fail(x); }
   };
-  act($('#exp'), async () => {
-    const [data, homebrew] = await Promise.all([q(sb.rpc('export_campaign', { p_campaign: c.id })), q(sb.from('homebrew').select('*').eq('campaign_id', c.id))]); data.homebrew = homebrew;
-    const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify(data, null, 1)], { type: 'application/json' }));
-    a.download = c.name.replace(/[^\w]+/g, '-') + '-' + new Date().toISOString().slice(0, 10) + '.json'; a.click();
-  });
+  act($('#exp'), () => backupCampaign(c));
   act($('#arch'), async () => { S.camp = await q(sb.from('campaigns').update({ status: c.status === 'archived' ? 'active' : 'archived' }).eq('id', c.id).select().single()); settingsPage(m); });
-  act($('#del'), async () => {
-    const d = dialog(`<form id="df"><h2>Delete ${esc(c.name)}?</h2><p>This removes the campaign, its chat, notes, encounters, journal and adventure progress for everyone. Characters stay in their owners' accounts. This can't be undone, so download a backup first.</p>
-     <label class="fld"><span>Type the campaign name to confirm</span><input name="n" autocomplete="off"></label><div class="row end"><button type="button" onclick="this.closest('dialog').close()">Cancel</button><button class="primary danger">Delete forever</button></div></form>`);
-    $('#df', d).onsubmit = async e => { e.preventDefault(); if (e.target.n.value.trim() !== c.name) { toast('The name does not match.', { err: true }); return; }
-      try { await q(sb.from('campaigns').delete().eq('id', c.id)); closeDialog(); loadedFor = null; S.camps = []; toast('Campaign deleted.'); location.hash = '#/'; } catch (x) { fail(x); } };
-  });
+  act($('#del'), () => deleteCampaign(c, () => { loadedFor = null; S.camps = []; location.hash = '#/'; }));
 }

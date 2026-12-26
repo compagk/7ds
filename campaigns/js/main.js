@@ -6,6 +6,7 @@ import { moving, mend } from './fresh.js';
 import { reportDialog, waiting } from './bugs.js';
 import { watchAsk } from './askgm.js';
 import { lookPicker, tileColors } from './lookpick.js';
+import { deleteCampaign, ownsCampaign } from './delcamp.js';
 import { gamePick, wireGamePick } from './gamepick.js';
 
 const PENDING = '7ds-pending-invite';
@@ -208,16 +209,18 @@ async function dashboard(m) {
    ${camps.length ? `<div class="cards">${camps.map(tile).join('')}</div>` : `<div class="empty"><p>No campaigns yet.</p></div>`}`;
   act($('#newc'), createDialog);
   act($('#joinc'), joinDialog);
+  $$('[data-delcamp]', m).forEach(b => act(b, () => deleteCampaign(camps.find(c => c.id === b.dataset.delcamp), () => dashboard(m))));
 }
 
 function tile(c) {
   const art = c.art_url ? artUrl(c.art_url) : ART('map');
   const pend = c.membership === 'pending';
   const ns = c.next_session;
-  return `<a class="ctile" href="${pend ? '#/' : '#/c/' + c.id + '/home'}" ${pend ? 'aria-disabled="true" onclick="return false"' : ''}>
+  const own = ownsCampaign(c);
+  return `<div class="ctilebox${own ? ' own' : ''}"><a class="ctile" href="${pend ? '#/' : '#/c/' + c.id + '/home'}" ${pend ? 'aria-disabled="true" onclick="return false"' : ''}>
    <div class="top" style="background-image:url(${esc(art)});${tileColors(c.theme)}"><h2>${esc(c.name)}</h2>
    <span class="tag ${c.role === 'gm' ? 'gm' : ''}" style="position:absolute;top:10px;right:10px">${pend ? 'Waiting for approval' : c.role === 'gm' ? 'Dungeon Master' : 'Player'}</span>
-   ${c.status === 'archived' ? '<span class="tag" style="position:absolute;top:10px;left:10px">Archived</span>' : ''}</div>
+   ${c.status === 'archived' ? '<span class="tag" style="position:absolute;top:10px;right:auto;left:${own ? 56 : 10}px">Archived</span>' : ''}</div>
    <div class="body">
     <div><span class="k">Dungeon Master</span>${esc((c.gms || []).join(', ') || '—')}</div>
     ${pend ? `<p class="note">The Dungeon Master needs to approve you before you can see this campaign.</p>` : `
@@ -226,7 +229,7 @@ function tile(c) {
     <div class="row"><span><span class="k">Next session</span>${ns ? (ns.status === 'live' ? '<span class="tag ok">Live now</span> ' : '') + esc(when(ns.starts_at)) + (ns.title ? ' · ' + esc(ns.title) : '') : '<span class="muted">None scheduled</span>'}</span>
      <span class="spacer"></span>${c.unread ? `<span class="badge" title="Unread messages">${c.unread > 99 ? '99+' : c.unread} unread</span>` : ''}${c.pending ? `<span class="tag warn">${c.pending} waiting to join</span>` : ''}</div>
     ${c.activity?.length ? `<div><span class="k">Recent activity</span><ul class="act">${c.activity.map(a => `<li>${esc(a.summary)}<time>${esc(ago(a.at))}</time></li>`).join('')}</ul></div>` : ''}`}
-   </div></a>`;
+   </div></a>${own ? `<button class="tiledel" data-delcamp="${esc(c.id)}" title="Delete this campaign" aria-label="Delete ${esc(c.name)}">🗑</button>` : ''}</div>`;
 }
 
 export function fillSwitcher(current) {

@@ -52,6 +52,7 @@ SB_KEY=... NODE_PATH=$(npm root -g) node play-e2e.mjs           # a fight at the
 SB_KEY=... NODE_PATH=$(npm root -g) node guided-e2e.mjs         # the guided run: steps, pause, detours, fights sized for the party
 SB_KEY=... NODE_PATH=$(npm root -g) node screen-e2e.mjs         # the GM screen in its own window
 SB_KEY=... NODE_PATH=$(npm root -g) node homebrew-e2e.mjs       # homebrew, from the DM's page to a player's sheet
+SB_KEY=... NODE_PATH=$(npm root -g) node delete-e2e.mjs         # deleting characters and campaigns, bringing characters back, who may
 SB_KEY=... NODE_PATH=$(npm root -g) node itemcard-e2e.mjs       # item cards and their pictures, and who may open them
 SB_KEY=... NODE_PATH=$(npm root -g) node invites-e2e.mjs        # inviting players to a session
 SB_KEY=... NODE_PATH=$(npm root -g) node refs-e2e.mjs           # links on page numbers and handout names
