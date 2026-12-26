@@ -89,6 +89,26 @@ await step('right-clicking the water sends a ship there', async () => {
   await G.click('[data-lay="225"]'); await G.waitForTimeout(500); await G.$eval('#seagap', e => { e.value = 110; e.dispatchEvent(new Event('change')); }); await G.waitForTimeout(700);
 });
 await step('another sky reaches the player', async () => { await G.click('[data-sky=dusk]'); await until('dusk', async () => (await sea()).state.sky === 'dusk'); await shot(G, 'sea-01-dm'); await shot(M, 'sea-02-player'); await G.click('[data-sky=day]'); });
+const peek = async () => { const g = async (t, c = '*') => ok(await mara.sb.from(t).select(c)); return { state: (await g('sea_boards'))[0].state, props: (await g('vtt_props')).map(p => p.id), tokens: (await g('vtt_tokens')).map(t => t.label), models: (await g('vtt_models')).length, all: JSON.stringify([await g('sea_boards'), await g('sea_secrets'), await g('vtt_boards'), await g('vtt_props'), await g('vtt_tokens')]) }; }; // all that a player may read
+const drawn = (p, id) => p.evaluate(i => !!document.querySelector('#v3dwrap').__t3.sea().shipAt(i), id);
+await step('the DM hides the pirate ship: nothing a player can read or see tells of her', async () => {
+  const s = (await sea()).state, id = foeId(s), name = s.ships[id].name, before = await peek(); assert.ok(before.props.includes(id) && before.tokens.includes('Captain') && await drawn(M, id));
+  if (await G.$(`[data-pick="${id}"]`)) await G.click(`[data-pick="${id}"]`); await G.click('[data-hide]'); await G.waitForSelector('.seahid'); await until('her to leave the player\'s sea', async () => !await drawn(M, id)); assert.equal(await drawn(G, id), true);
+  const p = await peek(); assert.deepEqual(Object.keys(p.state.ships), [s.home]); assert.ok(!p.props.includes(id)); assert.ok(!p.tokens.includes('Captain') && p.tokens.includes('Mara')); assert.ok(p.models < before.models); assert.ok(!p.all.includes(id) && !p.all.replace(JSON.stringify(p.state.log || []), '').includes(name), 'her name is still there to read');
+  assert.ok(!(await M.textContent('body')).includes('Captain')); await shot(G, 'sea-20-hidden-dm'); await shot(M, 'sea-21-hidden-player');
+  await G.fill('#seanear', '80'); await G.dispatchEvent('#seanear', 'change'); await until('the distance to be kept', async () => (await secret()).hid[id].near === 80);
+  await G.reload(); await G.waitForSelector('#v3dwrap canvas'); await until('the DM to still have her after a reload', () => drawn(G, id).catch(() => false), 40000);
+});
+await step('she stays hidden while she moves far off, and shows herself once she is close', async () => {
+  const s = (await sea()).state, id = Object.keys((await secret()).hid)[0]; if (!await G.$('#seagap')) await G.click('[data-tab="sea"]'); if (await G.$(`[data-pick="${id}"]`)) await G.click(`[data-pick="${id}"]`); const gap = async v => { await G.$eval('#seagap', (e, x) => { e.value = x; e.dispatchEvent(new Event('input')); e.dispatchEvent(new Event('change')); }, v); };
+  await gap(120); await until('her to be moved', async () => Math.abs(((await secret()).hid[id]?.gap ?? 0) - 120) <= 5); assert.ok(!(await peek()).all.includes(id)); assert.equal(await drawn(M, id), false);
+  await gap(60); await until('her to come into sight', async () => (await sea()).state.ships[id]); await until('the player to see her', () => drawn(M, id)); const p = await peek(); assert.ok(p.props.includes(id) && p.tokens.includes('Captain')); assert.match(JSON.stringify(p.state.log), /into sight|a sail|dark shape/); assert.deepEqual((await secret()).hid, {}); assert.equal((await toks()).filter(t => t.hidden).length, 0);
+});
+await step('rough water reaches the player, and the ships lie on it', async () => {
+  const lie = p => p.evaluate(() => new Promise(done => { const s = document.querySelector('#v3dwrap').__t3.sea(); let lo = 9, hi = -9, n = 0; const t = setInterval(() => { const h = s.height(0, 0); lo = Math.min(lo, h); hi = Math.max(hi, h); if (++n > 40) { clearInterval(t); done(hi - lo); } }, 200); }));
+  const was = await lie(M); await G.click('label:has-text("Rough water")'); await until('rough water', async () => (await sea()).state.wx === 'severe'); await M.waitForTimeout(3000); const now = await lie(M); assert.ok(now > was * 1.8, `waves ${was} then ${now}`); await shot(M, 'sea-22-rough');
+  await G.click('label:has-text("Rough water")'); await until('calm again', async () => (await sea()).state.wx !== 'severe');
+});
 await step('before any battle the DM can already fire, and everyone sees it', async () => {
   await G.click('.sd-guns [data-fire]'); await M.waitForSelector('.sd-shot .sd-res', { timeout: 30000 }); await until('the end of it', async () => (await sea()).state.shot?.step === 'done', 40000); assert.equal((await sea()).state.ships[foeId((await sea()).state)].mounts[0].used, false); await G.waitForTimeout(1500); await shot(G, 'sea-13-sea-list');
 });
@@ -132,6 +152,11 @@ await step('the DM sails the players\' ship: helm, sails and crew orders, everyo
   await G.click('.seadir .sd-steer [data-speed="3"]'); await until('full sail', async () => (await sea()).state.speed === 3); await G.waitForTimeout(300); await G.click('.seadir [data-order=brace]'); await until('braced', async () => (await sea()).state.ships[s.home].brace); await shot(G, 'sea-12-helm');
   const { out } = await onDecks(); assert.equal(out.Mara, s.home); assert.equal(out.Captain, foeId(s)); await G.click('[data-helm]');
 });
+await step('hidden in the middle of a battle she leaves the order of turns; shown, she and her crew are back in it', async () => {
+  const s = (await sea()).state, id = foeId(s), n = s.battle.foes.length; if (await G.$(`[data-pick="${id}"]`)) await G.click(`[data-pick="${id}"]`); await G.click('[data-hide]'); await until('her to be gone', async () => !(await sea()).state.ships[id]);
+  const p = await peek(); assert.ok(!p.all.includes(id)); assert.ok(!p.state.battle.order.some(o => o.k === id || o.t === 'foes')); assert.equal(p.state.battle.foes.length, 0); assert.ok(p.state.battle.order[p.state.battle.turn]);
+  await G.click('.seadir [data-show]'); await until('her to be back', async () => (await sea()).state.ships[id]); await until('her crew to be back', async () => { const q = (await sea()).state.battle; return q.foes.length === n && q.order.some(o => o.k === id) && q.order.some(o => o.t === 'foes'); }); await until('the player to see her', () => drawn(M, id));
+});
 await step('a player may swing across and fight there; ending the turn moves on', async () => {
   const fid = foeId((await sea()).state); await turnTo(maraKey, s => { s.ships[fid].gap = 10; }); await M.click('.sd-cards button:has-text("Board them!")');
   await until('Mara on the pirate deck', async () => { const t = (await toks()).find(x => x.id === maraKey), s = (await sea()).state; return X.onShip(t, (await props()).find(p => p.id === fid), s.ships[fid], 200); });
@@ -160,6 +185,13 @@ await step('a sinking pirate ship goes down and the DM calls the victory', async
 });
 await step('the flat map shows the ships, and leaving the sea restores the usual view', async () => {
   await M.click('#v3d'); assert.ok(await M.locator('.vship').count() >= 1); const b = ok(await gm.sb.from('vtt_boards').insert({ campaign_id: cid, name: 'Dry land', grid: 20, fog: false, reveals: [] }).select().single()); await M.click('#v3d'); ok(await gm.sb.from('vtt_state').upsert({ campaign_id: cid, board_id: b.id })); await until('the flat board', () => M.evaluate(() => document.querySelector('#v3dwrap').hidden)); assert.equal(await M.locator('.seadir:visible').count(), 0);
+});
+await step('a scene may begin with the pirates hidden: the players see open sea, and not even a name', async () => {
+  await G.reload(); await until('the DM to see the flat board', () => G.evaluate(() => document.querySelector('#v3dwrap')?.hidden).catch(() => false)); if (!await G.$('#seanew')) await G.click('[data-tab=sea]'); await G.click('#seanew'); await G.waitForSelector('#seaf'); await G.check('#seaf [name=hid]'); await G.click('#seaf button.primary'); await G.waitForSelector('.seahid', { timeout: 60000 });
+  const r = ok(await gm.sb.from('sea_boards').select('*').eq('campaign_id', cid)).sort((a, b) => a.created_at < b.created_at ? 1 : -1).find(x => Object.keys(x.state.ships).length === 1), hid = Object.keys(ok(await gm.sb.from('sea_secrets').select('*').eq('board_id', r.board_id).single()).state.hid); assert.equal(hid.length, 1);
+  ok(await gm.sb.from('vtt_state').upsert({ campaign_id: cid, board_id: r.board_id })); await until('the sea at the player\'s', () => M.evaluate(i => !!document.querySelector('#v3dwrap').__t3?.sea()?.shipAt(i), r.state.home).catch(() => false), 40000);
+  const here = async t => ok(await mara.sb.from(t).select('*')).filter(x => (x.board_id || x.id) === r.board_id); assert.equal((await here('vtt_props')).length, 1); assert.ok((await here('vtt_tokens')).every(t => t.label === 'Mara')); assert.match((await here('vtt_boards'))[0].name, /^At sea - [^&]*$/); assert.ok(!/ and /.test((await here('vtt_boards'))[0].name));
+  await G.click('.seahid [data-show]'); await until('the player to see her', () => drawn(M, hid[0])); assert.ok((await here('vtt_tokens')).some(t => t.label === 'Captain'));
 });
 await step('no errors in either browser', async () => { assert.deepEqual(errors, []); });
 await browser.close();

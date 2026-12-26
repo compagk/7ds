@@ -91,9 +91,39 @@ export const hullOf = (st, sec, id) => st.ships[id]?.side === 'home' ? st.ships[
 export const condOf = n => !n ? 'sound' : n.hull <= 0 ? 'disabled' : n.hull <= n.max / 4 ? 'crippled' : n.hull <= n.max / 2 ? 'battered' : n.hull <= n.max * 0.75 ? 'weathered' : 'sound';
 const slow = { sound: 1, weathered: 1, battered: 0.75, crippled: 0.5, disabled: 0, sunk: 0 };
 export const speedOf = s => Math.floor(s.speed * (slow[s.cond] ?? 1) / 5) * 5;
-export const foesOf = st => Object.entries(st.ships).filter(([, s]) => s.side === 'foe' && s.cond !== 'sunk' && !s.gone).map(([id]) => id);
+export const foesOf = st => Object.entries(st.ships).filter(([, s]) => s.side === 'foe' && s.cond !== 'sunk' && !s.gone && !s.hid).map(([id]) => id);
 export const homeOf = st => st.ships[st.home];
 export const nearest = st => foesOf(st).sort((a, b) => (st.ships[a].gap ?? 999) - (st.ships[b].gap ?? 999))[0] || null;
+// ------------------------------------------------------------------ ships only the DM sees
+// A hidden ship (hid) is not in what everyone may read: it lies in the DM's own page (sec.hid) until it is
+// shown. In the DM's browser it stands among the others, so she can be moved. near = the distance in feet
+// at which she shows herself (null: only when the DM says so).
+export function unmask(st, sec) { const h = Object.entries(sec?.hid || {}); return h.length ? { ...st, ships: { ...st.ships, ...Object.fromEntries(h) } } : st; }
+export function mask(st, sec) { // takes the hidden ships out of what will be saved for everyone
+  const all = Object.entries(st.ships); sec.hid = Object.fromEntries(all.filter(([, s]) => s.hid)); return { ...st, ships: Object.fromEntries(all.filter(([, s]) => !s.hid)) };
+}
+// crew = the pirates aboard; keep = those the DM had hidden before.
+export function hideShip(st, sec, id, crew = [], keep = []) {
+  const s = st.ships[id], b = st.battle; if (!s || id === st.home || s.hid) return false;
+  s.hid = true; s.keep = keep; s.near = s.gap > 150 ? 150 : Math.floor((s.gap || 0) / 10) * 5 || null; if (s.grap) { s.grap = false; if (!foesOf(st).some(f => st.ships[f].grap)) homeOf(st).grap = false; }
+  if (st.shot && [st.shot.a, st.shot.b].includes(id)) delete st.shot;
+  for (const l of st.log || []) if (l.fx) l.fx = l.fx.filter(x => !JSON.stringify(x).includes(id)); // (old effects name her)
+  if (b) {
+    b.foes = b.foes.filter(f => !crew.includes(f.id)); const out = o => o.k === id || (o.t === 'foes' && !b.foes.length), at = b.order[b.turn], before = b.order.slice(0, b.turn).filter(out).length;
+    b.order = b.order.filter(o => !out(o)); b.turn -= before; if (at && out(at)) { b.acted = false; if (b.turn >= b.order.length) b.turn = 0; }
+  }
+  return true;
+}
+export function showShip(st, sec, id, crew = []) {
+  const s = st.ships[id], b = st.battle; if (!s?.hid) return false; delete s.hid; delete s.near; delete s.keep;
+  if (b) {
+    if (!b.order.some(o => o.k === id)) b.order.push({ k: id, n: s.name, t: 'ship', i: 0 });
+    for (const f of sec.foes || []) if (crew.includes(f.id) && !b.foes.some(x => x.id === f.id)) b.foes.push({ id: f.id, n: f.n, down: f.hp <= 0, hurt: f.hp < f.max / 2 });
+    if (b.foes.length && !b.order.some(o => o.t === 'foes')) b.order.push({ k: 'foes', n: 'The pirates', t: 'foes', i: 0 });
+  }
+  log(st, pick(st.sky === 'fog' ? [`A dark shape grows in the fog. It is ${s.name}, ${s.gap} feet off!`] : [`Sail ho! ${s.name} comes into sight, ${s.gap} feet off.`, `A shout from the masthead: a sail! It is ${s.name}, ${s.gap} feet off.`]), 'big'); return true;
+}
+export const nearing = st => Object.keys(st.ships).find(id => { const s = st.ships[id]; return s.hid && s.near != null && s.gap != null && s.gap <= s.near; }) || null;
 const dcAgainst = (st, id) => { const s = st.ships[id]; return Math.max(st.wx === 'severe' ? 15 : 10, 10 + (s?.hand || 0) + (s?.q || 0)); };
 
 // ------------------------------------------------------------------ sailors
