@@ -1,7 +1,7 @@
 // What the cards are made of (campaigns/js/cardmodel.js, campaigns/js/named.js). All names and text are made up.
 //   node cardmodel.test.mjs
 import assert from 'node:assert/strict';
-import { bookStats, foeCard, personCard, mergeCards, isShard, godshard, relicCard, sceneCards, findLoot, pickFind, oddsFor } from '../campaigns/js/cardmodel.js';
+import { realmOf, byRealm, byRating, bookStats, foeCard, personCard, mergeCards, isShard, godshard, relicCard, sceneCards, findLoot, pickFind, oddsFor } from '../campaigns/js/cardmodel.js';
 import { names } from '../campaigns/js/named.js';
 
 export const CREATURES = `<section class="pg" data-page="12"><h3>Mud Eel</h3>
@@ -36,6 +36,15 @@ const card = relicCard(g, 'A spoon.'); assert.equal(card.techs.length, 2); asser
 const scene = sceneCards({ encounters: [{ foes: [{ name: 'Mud Eel' }] }], treasure: [{ item: 'Tin Cup' }, { item: '40 Crowns' }, { item: 'Odd Button', qty: 3 }], html: '<p>Pip Marl’s boat; a mud eel; ferry hands.</p>' }, [...all, { group: 'item', key: 'cup-tin', name: 'Tin Cup', data: {} }]);
 assert.deepEqual(scene.map(c => c.name), ['Mud Eel', 'Tin Cup', 'Pip Marl', 'Odd Button']); assert.equal(scene.at(-1).qty, 3);
 assert.ok(names('See Pip Marl.', 'Pip Marl') && !names('Pip Marlow', 'Pip Marl') && !names('a puddle', 'Puddle'));
+
+// Sea or land, and by challenge rating.
+for (const [want, d] of [['sea', eel.data], ['sea', { type: 'Large beast', speed: '0 ft., swim 60 ft.' }], ['sea', { type: 'Small beast', speed: '20 ft., swim 35 ft.' }], ['land', { type: 'Large dragon', speed: '40 ft., climb 30 ft., swim 30 ft.' }],
+  ['land', { type: 'Tiny beast', speed: '25 ft., swim 30 ft.', home: 'Marsh. Eats flies.' }], ['sea', { type: 'Small beast', speed: '10 ft., fly 40 ft.', home: 'Cliff, open sea. A gull.' }], ['land', { type: 'Small beast', speed: '10 ft., fly 40 ft.', home: 'Cliff, farm. Far from the open sea.' }],
+  ['sea', { type: 'Gargantuan beast', home: 'Open sea. Big.' }], ['other', { speed: '30 ft.' }], ['other', { type: 'Medium humanoid', speed: '30 ft.', home: 'Reef.' }], ['land', { type: 'Large beast', speed: 'swim 40 ft.', realm: 'land' }],
+  ['sea', foeCard({ name: 'Mud Newt', text: 'Medium amphibious beast. Walk or swim 30 ft. Quick.' }).data], ['sea', foeCard({ name: 'Ditch Fish', text: 'Medium beast. Swim 40 ft., breathes water.' }).data]]) assert.equal(realmOf(d), want, JSON.stringify(d));
+const zoo = [['Ox', '2', 'land'], ['Whale', '', 'sea'], ['Crab', '1/8', 'sea'], ['Bee', '0', 'land'], ['Ant', '2', 'land'], ['Bear', '10', 'land'], ['Ray', '1', 'sea']].map(([name, cr, realm]) => ({ name, data: { cr, realm } }));
+assert.deepEqual(byRealm(zoo).map(s => [s.realm, s.ranks.map(r => [r.label, r.cards.map(c => c.name).join()])]), [['sea', [['CR 1/8', 'Crab'], ['CR 1', 'Ray'], ['No challenge rating', 'Whale']]], ['land', [['CR 0', 'Bee'], ['CR 2', 'Ant,Ox'], ['CR 10', 'Bear']]]]);
+assert.equal(byRating(zoo).length, 6);
 
 const pool = ['Common', 'Uncommon', 'Rare', 'Very rare', 'Legendary'].flatMap(rarity => ['home', 'magic'].flatMap(src => Array.from({ length: 30 }, (_, i) => ({ src, rarity, name: `${rarity} ${src} ${i}` })))), n = 4000, seen = {}; let home = 0;
 for (let i = 0; i < n; i++) { const x = pickFind(pool, 3); seen[x.rarity] = (seen[x.rarity] || 0) + 1; if (x.src === 'home') home++; }

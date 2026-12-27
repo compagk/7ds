@@ -53,11 +53,21 @@ await step('pictures for creatures out of a book: added by name, shown, and copi
   assert.equal(ok(await gm.sb.from('monsters').select('id').eq('campaign_id', cid)).length, 0); // (no row was made for it)
   assert.ok((await mara.sb.storage.from('files').createSignedUrl(path, 60)).error); artPath = path;
 });
+await step('creatures stand by sea and land and by challenge rating, and can be narrowed to one of them', async () => {
+  for (const [name, data] of [['Hill Ox', { type: 'Large beast', speed: '40 ft.', cr: '2' }], ['Old Whale', { type: 'Huge beast', speed: 'swim 50 ft.' }], ['Odd Toad', { type: 'Tiny beast', speed: 'swim 5 ft.', cr: '2', realm: 'land' }]]) ok(await gm.sb.from('monsters').insert({ campaign_id: cid, name, data: { kind: 'monster', ...data } }));
+  await go(G, 'cards/item'); await G.waitForSelector('#csrc'); await G.reload(); await go(G, 'cards/creature'); await tile('Hill Ox').waitFor();
+  const seen = () => G.$$eval('#cl .cr-shelf', s => s.map(x => [x.dataset.realm, ...[...x.querySelectorAll('.hb-rank')].map(r => r.querySelector('h3').firstChild.data.trim() + ': ' + [...r.querySelectorAll('.ct b')].map(b => b.textContent).join(', '))]));
+  assert.deepEqual(await seen(), [['sea', 'CR 1: Mud Eel', 'No challenge rating: Old Whale'], ['land', 'CR 2: Hill Ox, Odd Toad']]); await G.screenshot({ path: `${SHOTS}/cards-realms.png` });
+  await G.selectOption('#crealm', 'land'); assert.deepEqual(await seen(), [['land', 'CR 2: Hill Ox, Odd Toad']]); await G.selectOption('#crealm', 'all'); await G.selectOption('#ccr', '1'); assert.deepEqual(await seen(), [['sea', 'CR 1: Mud Eel']]); await G.selectOption('#ccr', 'all');
+  await G.click('.cr-shelf[data-realm=land] summary'); await G.fill('#cq', 'ox'); assert.ok(await tile('Hill Ox').isVisible()); await G.fill('#cq', ''); assert.equal(await G.locator('.cr-shelf[data-realm=land] .hb-rank').getAttribute('open'), null); await G.click('.cr-shelf[data-realm=land] summary');
+  await tile('Odd Toad').click(); assert.equal(await G.getAttribute('#carddlg', 'aria-label'), 'Odd Toad'); await G.locator('#cdto button').first().waitFor(); await shut();
+  ok(await gm.sb.from('monsters').delete().eq('campaign_id', cid).select()); await G.reload(); await G.waitForSelector('#cl');
+});
 await step('each kind has its tab, and a scene shows its own cards', async () => {
   await go(G, `adventure/${node.id}`); await G.locator('.cardstrip .ct').first().waitFor(); assert.deepEqual((await G.locator('.cardstrip .ct b').allInnerTexts()).sort(), ['Mud Eel', 'Pip Marl', 'The Test Spoon', 'Tin Cup']);
   await G.click('#nav a:has-text("Cards")'); await G.locator('#cl .ct').first().waitFor(); assert.equal(await G.locator('#cl .ct').count(), 4); await G.screenshot({ path: `${SHOTS}/cards-scene.png` });
   for (const [t, name] of [['Creatures', 'Mud Eel'], ['NPCs', 'Pip Marl'], ['Items', 'Tin Cup'], ['Unbound', ''], ['Godshards', 'The Test Spoon']]) { await G.click(`#cards .tabs a:has-text("${t}")`); await G.locator(`#cards .tabs a.on:has-text("${t}")`).waitFor(); await (name ? tile(name) : G.locator('#cl .ct').first()).waitFor(); }
-  await G.click('#cards .tabs a:has-text("Unbound")'); await G.waitForSelector('#ckind'); assert.equal(await G.locator('#cl .ct').count(), 144); await G.fill('#cq', 'blade mastery'); assert.equal(await G.locator('#cl .ct').count(), 12); await G.screenshot({ path: `${SHOTS}/cards-unbound.png` });
+  await G.click('#cards .tabs a:has-text("Unbound")'); await G.locator('#cards .tabs a.on:has-text("Unbound")').waitFor(); await G.waitForSelector('#ckind'); assert.equal(await G.locator('#cl .ct').count(), 144); await G.fill('#cq', 'blade mastery'); assert.equal(await G.locator('#cl .ct').count(), 12); await G.screenshot({ path: `${SHOTS}/cards-unbound.png` });
 });
 await step('one press hands a creature out of a book to a player, who reads it and adds it', async () => {
   await go(G, 'cards/creature'); await tile('Mud Eel').click(); await to('Mara').waitFor(); assert.match(await G.locator('#cdcard .ic-secret').innerText(), /bread/); await G.screenshot({ path: `${SHOTS}/cards-give.png` });

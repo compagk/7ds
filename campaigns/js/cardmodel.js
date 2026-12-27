@@ -2,7 +2,7 @@
 // adventure, Godshards and their techniques, and a random find. Kept free of page and database, for the tests.
 // A card: { group, key, name, line (one line under its name), data (fields as in brewmodel.js), from (where it
 // comes from), id (its row, once it is a piece of the campaign's homebrew or bestiary), page (in the book) }
-import { ABILITIES } from './brewmodel.js';
+import { ABILITIES, REALMS } from './brewmodel.js';
 import { same } from './itemlist.js';
 import { names } from './named.js';
 
@@ -124,6 +124,31 @@ export function godshard(title, html) {
 }
 // The Godshard as the player may read it: the techniques that come with the bond, and what the GM writes.
 export const relicCard = (g, text = '') => ({ domain: g.domain, text, techs: g.techs.filter(t => t.rank === 1).map(t => ({ name: t.name, rank: 1, cost: t.cost, kind: t.tier, action: [t.action, t.range].filter(Boolean).join(', '), text: t.text })) });
+
+// ---------------------------------------------------------------- creatures in order
+const feet = (t, how) => +(new RegExp(`\\b${how} (\\d+)`, 'i').exec(t)?.[1] || 0);
+// Whether a creature belongs to the sea or the land: as its GM says (data.realm), else by how it moves and
+// breathes, else by the places it lives in. A bird of the open sea counts as sea. People met in a fight and
+// creatures nothing is known about are neither.
+export function realmOf(d) {
+  if (REALMS.some(([k]) => k === d.realm)) return d.realm;
+  const move = [d.speed, d.extras].filter(Boolean).join('; '), first = String(d.home || '').split('.')[0], both = /\b(?:walk|land) or swim\b/i.test(move);
+  const swim = feet(move, 'swim'), walk = +(/^(?:walk |land )?(\d+)/i.exec(d.speed || '')?.[1] || 0), marsh = /^marsh/i.test(first);
+  if (/\bhumanoid\b/i.test(d.type || '')) return 'other';
+  if (/breathes water\b/i.test(move) || (swim && !walk && !both) || ((both || swim > walk) && !marsh)) return 'sea';
+  if (/\b(?:open sea|deep sea|calm sea|reefs?)\b/i.test(first) || /^(?:wreck|ship)/i.test(first)) return 'sea';
+  return d.type || d.home ? 'land' : 'other';
+}
+const crOf = v => { const m = /^\s*(\d+)(?:\s*\/\s*(\d+))?/.exec(v ?? ''); return m ? m[1] / (m[2] || 1) : Infinity; };
+// Cards by challenge rating, low to high, and by name in each: [{ cr, label, cards }]
+export function byRating(cards) {
+  return [...new Set(cards.map(c => crOf(c.data.cr)))].sort((a, b) => a - b).map(n => {
+    const list = cards.filter(c => crOf(c.data.cr) === n).sort((a, b) => a.name.localeCompare(b.name)), cr = n === Infinity ? '' : String(list[0].data.cr).trim();
+    return { cr, label: cr ? 'CR ' + cr : 'No challenge rating', cards: list };
+  });
+}
+// [{ realm, label, cards, ranks }]: sea first, then land.
+export const byRealm = cards => REALMS.map(([realm, label]) => { const here = cards.filter(c => realmOf(c.data) === realm); return { realm, label, cards: here, ranks: byRating(here) }; }).filter(s => s.cards.length);
 
 // ---------------------------------------------------------------- which cards belong to a scene
 // Its foes, its treasure, and everyone and everything its text calls by their full name.
