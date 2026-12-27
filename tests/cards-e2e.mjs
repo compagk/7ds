@@ -43,6 +43,16 @@ const go = (p, page) => p.goto(`${BASE}/campaigns/#/c/${cid}/${page}`), [G, M] =
 const tile = name => G.locator(`:is(#cl,#lootl) .ct:has(b:text-is("${name}"))`), to = name => G.locator(`#cdto button:has-text("${name}")`), said = t => G.locator('#cdsay', { hasText: t }).waitFor(), shut = () => G.click('#carddlg [data-x]');
 await go(M, 'home'); await M.waitForSelector('#ovcrew'); await M.waitForTimeout(1500); // (listening for changes)
 
+let artPath = '';
+await step('pictures for creatures out of a book: added by name, shown, and copied to the row when the card is given', async () => {
+  await go(G, 'cards/creature'); await G.click('#cpics'); const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAoAAAAICAIAAABPmPnhAAAAFElEQVR4nGP8z8DAwMDAxMDAgBcAAEEMAQ9/tNQ1AAAAAElFTkSuQmCC', 'base64');
+  const shot = await G.evaluate(async () => { const c = document.createElement('canvas'); c.width = 500; c.height = 400; const x = c.getContext('2d'); x.fillStyle = '#285'; x.fillRect(0, 0, 500, 400); return c.toDataURL('image/png').split(',')[1]; });
+  await G.setInputFiles('#hbmf', [{ name: 'Mud Eel.png', mimeType: 'image/png', buffer: Buffer.from(shot, 'base64') }, { name: 'Nobody.png', mimeType: 'image/png', buffer: png }]);
+  await G.locator('#hbms', { hasText: '1 of 2 pictures matches' }).waitFor(); await G.click('#hbm button.primary'); await G.locator('#cl .ct:has(b:text-is("Mud Eel")) img.ic-thumb').waitFor();
+  const notes = async who => ok(await who.sb.from('gm_notes').select('body').eq('campaign_id', cid).eq('subject_id', 'cardart')); const path = JSON.parse((await notes(gm))[0].body)['creature|eel-mud']; assert.match(path, /\/gm\//); assert.deepEqual(await notes(mara), []);
+  assert.equal(ok(await gm.sb.from('monsters').select('id').eq('campaign_id', cid)).length, 0); // (no row was made for it)
+  assert.ok((await mara.sb.storage.from('files').createSignedUrl(path, 60)).error); artPath = path;
+});
 await step('each kind has its tab, and a scene shows its own cards', async () => {
   await go(G, `adventure/${node.id}`); await G.locator('.cardstrip .ct').first().waitFor(); assert.deepEqual((await G.locator('.cardstrip .ct b').allInnerTexts()).sort(), ['Mud Eel', 'Pip Marl', 'The Test Spoon', 'Tin Cup']);
   await G.click('#nav a:has-text("Cards")'); await G.locator('#cl .ct').first().waitFor(); assert.equal(await G.locator('#cl .ct').count(), 4); await G.screenshot({ path: `${SHOTS}/cards-scene.png` });
@@ -54,7 +64,7 @@ await step('one press hands a creature out of a book to a player, who reads it a
   await to('Mara').click(); await said('Mara Tideward has the card now.'); await M.waitForSelector('#handdlg[open]'); await M.waitForTimeout(500); await M.screenshot({ path: `${SHOTS}/cards-popup.png` });
   assert.equal(await M.locator('#handdlg .ic-name').innerText().then(t => t.toLowerCase()), 'mud eel'); assert.ok(!/bread/i.test(JSON.stringify(await hands(mara))), 'nothing of the GM’s notes is sent'); assert.equal((await hands(finn)).length, 0);
   await M.click('#hdadd'); await M.waitForSelector('#handdlg[open]', { state: 'detached' }).catch(() => {}); await M.waitForFunction(() => !document.querySelector('#handdlg')?.open);
-  const s = await sheet(mara); assert.deepEqual(s.homebrew.map(b => [b.name, b.kind, b.ac]), [['Mud Eel', 'companion', 13]]); await to('on their sheet').waitFor(); await shut();
+  const s = await sheet(mara); assert.deepEqual(s.homebrew.map(b => [b.name, b.kind, b.ac]), [['Mud Eel', 'companion', 13]]); const pic = ok(await gm.sb.from('monsters').select('data').eq('campaign_id', cid).eq('name', 'Mud Eel').single()).data.pic; assert.ok(pic && pic !== artPath); assert.ok(ok(await mara.sb.storage.from('files').createSignedUrl(pic, 60)).signedUrl); await to('on their sheet').waitFor(); await shut();
   await G.locator('#cl .ct').first().waitFor(); assert.equal(ok(await gm.sb.from('monsters').select('id').eq('campaign_id', cid)).length, 1);
 });
 await step('a person goes out without numbers, with the words the DM chose, and only to read', async () => {

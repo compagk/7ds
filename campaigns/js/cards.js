@@ -15,6 +15,7 @@ import { tidy, GROUPS, groupOf, summary, ROMAN } from './brewmodel.js';
 import { cardFor, fillPics, cardPicture, isPic, sealImg, wearCard } from './itemcard.js';
 import { loadItems, homeItem, asBrew, nameFor, find, same, SOURCES } from './itemlist.js';
 import { keepItem, rewardDialog } from './rewards.js';
+import { loadArt, saveArt, artKey } from './cardart.js';
 import { bookStats, foeCard, personCard, mergeCards, keyOf, isShard, godshard, relicCard, sceneCards, findLoot, pickFind, SIZES } from './cardmodel.js';
 
 const TABS = { scene: ['🎬', 'This scene'], creature: ['🐙', 'Creatures'], npc: ['🧑', 'NPCs'], item: ['💎', 'Items'], unbound: ['🥋', 'Unbound'], godshard: ['✨', 'Godshards'], loot: ['🎲', 'Random loot'], hands: ['🤲', 'Handed out'] };
@@ -50,10 +51,12 @@ export function loadDeck() {
   if (!again(deck)) deck = hold((async () => {
     const all = (t, cols) => q(sb.from(t).select(cols).eq('campaign_id', S.camp.id)), cid = S.camp.id;
     if (book?.cid !== cid) { const b = book = { cid, p: fromBooks() }; b.p.catch(() => { if (book === b) book = null; }); }
-    const [brew, foes, people, fights, hands, { stats, shards, unbound }] = await Promise.all([all('homebrew', 'id,kind,name,data'), all('monsters', 'id,name,data'), q(sb.from('codex').select('id,name,summary,data').eq('campaign_id', cid).eq('kind', 'npc').order('sort')),
-      q(sb.from('adventure_nodes').select('id,encounters:content->encounters').eq('campaign_id', cid).not('content->encounters', 'is', null)), all('handouts', 'title,file_path'), book.p]);
+    const [brew, foes, people, fights, hands, art, { stats, shards, unbound }] = await Promise.all([all('homebrew', 'id,kind,name,data'), all('monsters', 'id,name,data'), q(sb.from('codex').select('id,name,summary,data').eq('campaign_id', cid).eq('kind', 'npc').order('sort')),
+      q(sb.from('adventure_nodes').select('id,encounters:content->encounters').eq('campaign_id', cid).not('content->encounters', 'is', null)), all('handouts', 'title,file_path'), loadArt(), book.p]);
     const met = fights.flatMap(n => (Array.isArray(n.encounters) ? n.encounters : []).flatMap(e => (e.foes || []).filter(f => f?.name).map(foeCard)));
     const cards = [...mergeCards([...brew, ...foes].map(ownCard), people.map(personCard), met, stats, unbound), ...shards].map(c => (c.group === 'npc' && !c.id && (c.data.type ||= 'Person'), c));
+    // The picture the DM added for a card without a row of its own.
+    for (const c of cards) if (!c.id && !isPic(c.data.pic) && art[artKey(c)]) { c.data.pic = art[artKey(c)]; c.lent = true; }
     // A portrait or a Godshard's painting that is among the handouts stands on the card until it has its own.
     for (const c of cards) if (!isPic(c.data.pic) && (c.group === 'npc' || c.group === 'relic')) { const want = same(c.group === 'relic' ? 'Godshard card: ' + c.name : c.name), h = hands.find(h => h.file_path && (same(h.title) === want || (c.group === 'npc' && h.title.endsWith(' ' + c.name) && h.title.split(' ').length <= c.name.split(' ').length + 1))); if (h) c.art = h.file_path; }
     return { cards, byName: new Map(cards.map(c => [tabOf(c) + '|' + c.key, c])) };
@@ -89,9 +92,14 @@ const isStat = c => c.group === 'creature' || c.group === 'npc', numbered = c =>
 const bare = d => Object.fromEntries(Object.entries(d).filter(([k]) => !NUMBERS.includes(k)));
 // The picture that stood in from the handouts becomes the card's own, cut to its shape.
 async function ownPicture(c) {
+  if (c.lent) { // (a copy: the row's own can be changed or deleted without the card losing its picture)
+    const from = c.data.pic; try { const b = await (await fetch(await keptFile(from))).blob(); c.data.pic = await uploadFile(new File([b], 'card.' + from.split('.').pop(), { type: b.type }), 'gm'); } catch (e) { delete c.data.pic; console.warn('card picture:', e); } c.lent = false; return;
+  }
   if (isPic(c.data.pic) || !c.art) return;
   try { const u = await keptFile(c.art), b = await (await fetch(u)).blob(); c.data.pic = await uploadFile(await cardPicture(new File([b], 'card', { type: b.type }), { high: true }), 'gm'); } catch (e) { console.warn('card picture:', e); } // (the card goes out without it)
 }
+// A picture for a card: on its row when it has one (read again, it may have been edited since), else beside it.
+const savePicture = async (r, file) => r.card.id ? (await import('./homebrew.js')).putPic(await q(sb.from('monsters').select('id,name,data').eq('id', r.card.id).single()), file) : saveArt(r.card, file);
 // Gives the card a row of its own in the campaign, unless it has one.
 async function keep(c, gear) {
   if (c.id) return c;
@@ -210,10 +218,11 @@ export async function mountCards(el, { tab = 'scene', card = '', page = false } 
   } else if (tab === 'loot') await lootTab(body, alive, move);
   else if (tab === 'hands') await handsTab(body, alive);
   else {
-    const G = GROUPS[tab], first = tab === 'unbound' ? c => c.data.discipline || 'Any discipline' : tab === 'godshard' ? c => c.group === 'godshard' ? 'Your techniques' : c.open ? 'Free to give' : 'Held or reserved' : null, kinds = first ? [...new Set(list.map(first))].sort((a, b) => ['Your techniques', 'Free to give', 'Held or reserved'].indexOf(a) - ['Your techniques', 'Free to give', 'Held or reserved'].indexOf(b)) : [];
-    body.innerHTML = finder(0, `${kinds.length > 1 ? `<select id="ckind" aria-label="Which"><option value="">All</option>${kinds.map(k => `<option>${esc(k)}</option>`).join('')}</select>` : ''}<a class="btn" href="${route('homebrew', tab)}">🧪 Make your own</a>`);
+    const G = GROUPS[tab], pictured = (tab === 'creature' || tab === 'npc') && list.length, first = tab === 'unbound' ? c => c.data.discipline || 'Any discipline' : tab === 'godshard' ? c => c.group === 'godshard' ? 'Your techniques' : c.open ? 'Free to give' : 'Held or reserved' : null, kinds = first ? [...new Set(list.map(first))].sort((a, b) => ['Your techniques', 'Free to give', 'Held or reserved'].indexOf(a) - ['Your techniques', 'Free to give', 'Held or reserved'].indexOf(b)) : [];
+    body.innerHTML = finder(0, `${kinds.length > 1 ? `<select id="ckind" aria-label="Which"><option value="">All</option>${kinds.map(k => `<option>${esc(k)}</option>`).join('')}</select>` : ''}${pictured ? '<button type="button" id="cpics">🖼 Add many pictures</button>' : ''}<a class="btn" href="${route('homebrew', tab)}">🧪 Make your own</a>`);
     const low = list.map(c => `${c.name} ${c.line} ${c.data.type || ''} ${c.data.home || ''}`.toLowerCase());
     const draw = () => { const ws = $('#cq', body).value.toLowerCase().split(/\s+/).filter(Boolean), k = $('#ckind', body)?.value, got = list.filter((c, i) => ws.every(w => low[i].includes(w)) && (!k || first(c) === k)); tiles($('#cl', body), got, opts); $('#cn', body).textContent = got.length ? `${got.length} card${got.length === 1 ? '' : 's'}` : list.length ? 'No card has those words.' : `No ${G.many} yet.`; };
+    if (pictured) act($('#cpics', body), async () => (await import('./homebrew.js')).manyPics(list.map(c => ({ name: c.name, card: c, data: { pic: isPic(c.data.pic) ? c.data.pic : c.art } })), () => { forget(); if (alive()) mountCards(el, { tab, page }).catch(fail); }, G.one, savePicture));
     $('#cq', body).oninput = draw; if ($('#ckind', body)) $('#ckind', body).onchange = draw; draw();
   }
   if (card && alive()) { const c = list.find(x => x.key === card || x.id === card); if (c) openCard(c, opts).catch(fail); }
