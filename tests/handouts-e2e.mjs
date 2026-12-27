@@ -71,5 +71,42 @@ await step('the player sees only what was shared, and can open it', async () => 
   const [w] = await Promise.all([M.waitForEvent('popup'), card(M, 'Harbor notice').locator('p a.btn').click()]); await w.waitForSelector('.page canvas'); await w.close();
   await card(G, 'reef chart, east').locator('[data-hr]').click(); await card(M, 'reef chart, east').locator('img[src]').waitFor();
 });
+// What people share in the chats: the DM keeps it as a handout with the button or a right-click.
+const share = async (name, buf, type, body) => { const path = `${cid}/shared/${mara.id}/${run}-${name}`; ok(await mara.sb.storage.from('files').upload(path, buf, { contentType: type })); return { campaign_id: cid, body, attachment_path: path }; };
+const general = ok(await gm.sb.from('channels').select('id').eq('campaign_id', cid).eq('key', 'general').single()).id;
+const inChat = (p, text) => p.locator('.msg', { hasText: text });
+const chatUrl = `${BASE}/campaigns/#/c/${cid}/chat/${general}`;
+const shared = ok(await mara.sb.from('messages').insert({ ...await share('a.png', PNG, 'image/png', 'Our crew flag'), channel_id: general }).select().single());
+await step('the DM right-clicks a picture in a channel and saves it to handouts', async () => {
+  await G.goto(chatUrl); const img = inChat(G, 'Our crew flag').locator('img.att[src]'); await img.waitFor();
+  await img.click({ button: 'right' }); await G.screenshot({ path: `${SHOTS}/chat-save-menu.png` });
+  await G.click('#vctx >> text=Save to handouts'); await G.waitForSelector('#hf');
+  assert.equal(await G.inputValue('#hf [name=title]'), 'Our crew flag'); assert.equal(await G.inputValue('#hf [name=kind]'), 'image');
+  await G.waitForFunction(() => document.querySelector('#hprev').naturalWidth === 400); await G.screenshot({ path: `${SHOTS}/chat-save-dialog.png` });
+  await G.click('#hf button.primary'); await G.waitForSelector('.toast >> text=Saved to handouts');
+});
+await step('the handout has its own copy, private until revealed, and outlives the message', async () => {
+  const h = ok(await gm.sb.from('handouts').select('*').eq('campaign_id', cid).eq('title', 'Our crew flag').single());
+  assert.equal(h.audience, 'gm'); assert.ok(h.file_path.startsWith(`${cid}/gm/`));
+  assert.equal(ok(await mara.sb.from('handouts').select('id').eq('id', h.id)).length, 0);
+  ok(await mara.sb.from('messages').delete().eq('id', shared.id)); ok(await mara.sb.storage.from('files').remove([shared.attachment_path]));
+  await G.click('.toast a'); await card(G, 'Our crew flag').locator('img[src]').waitFor();
+  await G.waitForFunction(id => document.querySelector(`#h-${id} img`).naturalWidth === 400, h.id);
+});
+await step('the button in a docked private chat saves a PDF, and an open Handouts page shows it', async () => {
+  const dm = ok(await mara.sb.rpc('start_dm', { p_campaign: cid, p_users: [gm.id] }));
+  ok(await mara.sb.from('dm_messages').insert({ ...await share('b.pdf', PDF, 'application/pdf', ''), thread_id: dm }));
+  await G.goto(url); await G.reload(); await G.click('#cdockbtn'); await G.click(`[data-dock="open:dm:${dm}"]`);
+  const win = G.locator(`.cwin[data-w="dm:${dm}"]`); await win.locator('[data-keep]').waitFor(); await G.screenshot({ path: `${SHOTS}/chat-save-dock.png` });
+  await win.locator('[data-keep]').click(); await G.waitForSelector('#hf'); assert.equal(await G.inputValue('#hf [name=title]'), 'PDF from Mara');
+  await G.click('#hf button.primary'); await card(G, 'PDF from Mara').locator('p a.btn').waitFor();
+});
+await step('players have no save button or menu, and GIFs from GIPHY offer none', async () => {
+  ok(await mara.sb.from('messages').insert({ ...await share('c.png', PNG, 'image/png', 'Another flag'), channel_id: general }));
+  ok(await mara.sb.from('messages').insert({ campaign_id: cid, channel_id: general, body: 'A gif', attachment_path: 'giphy:abc123' }));
+  await M.goto(chatUrl); const img = inChat(M, 'Another flag').locator('img.att[src]'); await img.waitFor(); assert.equal(await M.locator('[data-keep]').count(), 0);
+  await img.click({ button: 'right' }); assert.equal(await M.locator('#vctx').count(), 0);
+  await G.goto(chatUrl); await inChat(G, 'Another flag').locator('[data-keep]').waitFor(); assert.equal(await inChat(G, 'A gif').locator('[data-keep],[data-share]').count(), 0);
+});
 assert.deepEqual(errors, []);
 await browser.close(); console.log('All handout checks passed.');
