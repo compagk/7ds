@@ -58,6 +58,7 @@ export function seaPlay(api) {
       const fresh = (s.log || []).filter(l => l.i > seen);
       if (fresh.length) { seen = s.seq; told = fresh.length > 4 ? fresh.slice(-4) : [...told, ...fresh].slice(-4); const fx = fresh.flatMap(l => l.fx || []); if (fx.length) { const pic = api.t3()?.sea(); if (pic) shown = pic.queue(fx, heard); noises(pic ? fx.filter(f => f.f !== 'shot') : fx); } }
     }
+    for (const id of where.keys()) if (!s.ships[id]) where.delete(id); // (a hidden ship may come back somewhere else)
     for (const id of Object.keys(s.ships)) { const p = prop(id); if (p && !where.has(id)) where.set(id, { x: p.x, y: p.y, turn: p.turn }); }
     draw(); tick(); api.live(); const near = api.gm && X.nearing(s); if (near) setTimeout(() => show(near).catch(fail), 0); // she is close enough to be seen
   }
@@ -68,8 +69,8 @@ export function seaPlay(api) {
     known = true; if (!n?.board_id || n.board_id !== api.board()?.id) return;
     if (row && n.rev < row.rev) return;
     if (!n.state || !n.orders || (api.gm && row?.rev !== n.rev)) { load().then(api.draw).catch(fail); return; } // too big to come along, or another window of the DM's played it
-    const was = !!st(), look = was && JSON.stringify([st().sky, st().speed, st().ships]); take(n);
-    if (!was) api.draw(); else if (look !== JSON.stringify([st()?.sky, st()?.speed, st()?.ships])) api.t3()?.update('pieces');
+    const was = !!st(), look = was && JSON.stringify([st().sky, st().speed, st().ships, st().eye]); take(n);
+    if (!was) api.draw(); else if (look !== JSON.stringify([st()?.sky, st()?.speed, st()?.ships, st()?.eye])) api.t3()?.update('pieces');
   }
   async function loadMine() { mine = null; try { mine = await (await import('./dice.js')).myCharacter(); } catch (x) { console.warn(x); } draw(); }
   async function refreshSheets() { try { sheets = await (await import('./party.js')).loadSheets(api.party()); draw(); } catch (x) { console.warn(x); } }
@@ -128,7 +129,7 @@ export function seaPlay(api) {
     if (!m) return;
     for (const r of m.props || []) { const p = prop(r.id); if (p) { Object.assign(p, r); where.set(r.id, spot(p)); sent(r.id, spot(p)); } }
     for (const r of m.tokens || []) { const t = token(r.id); if (t) { Object.assign(t, r); sent(t.id, { x: t.x, y: t.y }); } }
-    if (m.shift) api.t3()?.sea()?.shift(); api.draw(true);
+    if (m.shift) api.t3()?.sea()?.shift(); api.draw(true); draw(); // (whose deck somebody stands on decides what the card offers)
   }
   // The DM dragged or turned a ship by hand: whoever is aboard comes along, and the distances are measured again.
   async function dropped(id) {
@@ -261,6 +262,7 @@ export function seaPlay(api) {
 
   // ---------------------------------------------------------------- making a scene
   const shipModels = () => api.models().filter(m => /^(ship|boat)s? - |\b(ship|sloop|cutter|brig|frigate|galleon|schooner)\b/i.test(m.name) && !/wreck|interior|cabin|hold|deck\b|figurehead|cannon|mast/i.test(m.name.replace(/^ships? - /i, '')));
+  const beastModels = () => { const l = api.models().filter(m => !shipModels().includes(m)), wild = m => /^(creature|monster|beast|animal)s? - /i.test(m.name); return [l.filter(wild), l.filter(m => !wild(m))]; };
   const figures = () => api.models().filter(m => /^(sailor|pirate|character|figure|crew|hero|npc|people)s? - /i.test(m.name));
   const short = n => n.replace(/^.{1,40}? - (?=.)/, '').replace(/ \(detailed\)$/i, '');
   const foeLike = n => /pirate|scout|cutter|raider|black|corsair/i.test(n);
@@ -275,9 +277,15 @@ export function seaPlay(api) {
     const h = hull.isEmpty() ? size : hull.getSize(new T.Vector3()), long = Math.max(h.x, h.z) * k / 2, wide = Math.min(h.x, h.z) * k / 2;
     return { size: Math.round(sq * 10) / 10, L: Math.round(long * 100) / 100, B: Math.round(wide * 100) / 100, kind: X.hullFor(long * 2) };
   }
+  // A creature: as long as its model is made (or 15 feet, where that makes no sense), its head towards +z.
+  async function measureBeast(m) {
+    const T = await import('../../vendor/three-3d.js'), { modelLoader } = await import('./table3d.js'), g = await (await modelLoader(T)).loadAsync(await keptFile(m.path)); g.scene.updateMatrixWorld(true);
+    const v = new T.Box3().setFromObject(g.scene).getSize(new T.Vector3()), long = Math.max(v.x, v.z), sq = long / SQUARE_M, size = sq >= 0.5 && sq <= 80 ? Math.round(sq * 10) / 10 : 3, r = x => Math.max(0.2, Math.round(x / long * size * 50) / 100);
+    return { size, L: r(v.z), B: r(v.x) };
+  }
   const modelOf = (list, re) => list.find(m => re.test(m.name) && !/\(detailed\)/i.test(m.name)) || list.find(m => re.test(m.name));
   async function newProp(board, m, dims, at, hidden = false) {
-    return q(sb.from('vtt_props').insert({ board_id: board, campaign_id: S.camp.id, model_id: m.id, x: at.x, y: at.y, turn: at.turn, size: dims.size, lift: -Math.round((0.14 + 0.013 * dims.size) * 100) / 100, solid: true, grid: true, hidden, locked: false }).select().single());
+    return q(sb.from('vtt_props').insert({ board_id: board, campaign_id: S.camp.id, model_id: m.id, x: at.x, y: at.y, turn: at.turn, size: dims.size, lift: dims.lift ?? -Math.round((0.14 + 0.013 * dims.size) * 100) / 100, solid: true, grid: true, hidden, locked: false }).select().single());
   }
   // Places along a deck, spread out so nobody stands in the mast.
   const PLACES = [[-0.32, -0.45], [-0.32, 0.45], [0.02, -0.5], [0.02, 0.5], [0.32, -0.4], [0.32, 0.4], [-0.62, 0.3], [-0.62, -0.4], [0.56, 0], [-0.15, -0.5], [-0.15, 0.5], [0.18, 0]];
@@ -348,6 +356,32 @@ export function seaPlay(api) {
     await change((a, c) => { a.ships[p.id] = x; c.ships[p.id] = X.newHull(dims.kind); if (hid) X.hideShip(a, c, p.id); }); sel = p.id; where.set(p.id, spot(p)); await api.reload(['props']); api.panel(); return p.id;
   }
 
+  async function addBeast(m, hid) {
+    await centre(); const dims = await measureBeast(m), s = st(), h = prop(s.home), hs = s.ships[s.home], x = X.newBeast(m.name.replace(/^creatures? - /i, '').slice(0, 40), dims);
+    const taken = Object.keys(s.ships).filter(i => i !== s.home).map(i => Math.round(X.bearingOf(h, prop(i) || h, G()) / 45) * 45 % 360), b = [90, 270, 135, 225, 45, 315, 180, 0].find(v => !taken.includes(v)) ?? 90; x.gap = 40;
+    const p = await newProp(row.board_id, m, { ...dims, lift: 0 }, X.spotAt(h, hs, x, b, x.gap, G()), hid);
+    await change((a, c) => { a.ships[p.id] = x; if (hid) X.hideShip(a, c, p.id); else a.seq = a.seq || 0; }); sel = p.id; where.set(p.id, spot(p)); await api.reload(['props']); api.sync('props'); api.panel(); return p.id;
+  }
+  const beast = (id, fn) => change(a => { const x = a.ships[id]; if (x?.side !== 'beast') return false; fn(x); });
+  // How long it is, in feet: the model and the room it takes grow together.
+  async function beastSize(id, feet) {
+    const p = prop(id), x = st().ships[id], size = Math.round(Math.max(2, Math.min(400, feet || 0)) / X.FT * 10) / 10, k = size / p.size; if (!(k > 0) || k === 1) return;
+    p.size = size; await api.savePiece('props', id, { size }); await change(a => { const y = a.ships[id]; y.L = x.L * k; y.B = x.B * k; }); api.sync('props'); const s = st(); await lay(id, X.bearingOf(prop(s.home), p, G()), x.gap ?? 40); api.draw(true);
+  }
+  async function under(id) { // right below the keel
+    await centre(); const h = prop(st().home); await beast(id, x => { x.deep = 2; if (x.swim === 'round') x.swim = 'with'; }); await moveShip(id, spot(h)); await measure();
+  }
+  // Back to the start: our ship whole and alone on a fair sea, her people on deck, everybody else gone.
+  async function reset() {
+    const s = st(), home = s.home, rest = Object.keys(s.ships).filter(id => id !== home), foes = api.tokens().filter(t => t.kind === 'monster'), names = rest.map(id => s.ships[id].name);
+    told = []; doneUntil = 0; sel = null; pick = null; await change((a, c) => { X.calmSea(a, c); return { done: 'all' }; }); told = [];
+    if (foes.length) await q(sb.from('vtt_tokens').delete().in('id', foes.map(t => t.id))); if (rest.length) await q(sb.from('vtt_props').delete().in('id', rest)); await api.reload(['tokens', 'props']);
+    await centre(); const hs = st().ships[home]; await moveShip(home, { x: 0.5, y: 0.5, turn: 270 });
+    const lost = crewTokens().filter(t => shipOf(t) !== home), free = freePlaces(home, prop(home), hs); await Promise.all(lost.map((t, i) => { const at = free[i % free.length] || X.deckSpot(prop(home), hs, 0, 0, G()); Object.assign(t, at); sent(t.id, at); return api.savePiece('tokens', t.id, at); }));
+    const b = api.board(), name = names.reduce((n, x) => n.replace(' and ' + x, ''), b.name); if (name !== b.name && /^At sea - /.test(name)) await q(sb.from('vtt_boards').update({ name }).eq('id', b.id));
+    api.sync('boards', 'tokens', 'props'); await redrawn(['boards', 'tokens', 'props']); api.t3()?.sea()?.whole();
+  }
+
   // ---------------------------------------------------------------- the DM's ⛵ Sea list
   function panel(el) {
     if (!el.isConnected) return;
@@ -362,6 +396,7 @@ export function seaPlay(api) {
     const live = api.state()?.board_id === row.board_id, ids = Object.keys(s.ships).filter(id => prop(id) && !['sunk'].includes(s.ships[id].cond)), others = ids.filter(id => id !== s.home), b = s.battle;
     if (!sel || !others.includes(sel)) sel = X.nearest(s) && others.includes(X.nearest(s)) ? X.nearest(s) : others[0] || null;
     const h = prop(s.home), at = sel && h ? Math.round(X.bearingOf(h, prop(sel), G()) / 45) * 45 % 360 : null;
+    const B = sel && s.ships[sel].side === 'beast' ? s.ships[sel] : null, below = !!B && !!h && Math.hypot(prop(sel).x - h.x, prop(sel).y - h.y) * G() < 1.5, she = B ? 'It' : 'She', her = B ? 'it' : 'her', [wild, tame] = beastModels();
     const pad = [315, 0, 45, 270, null, 90, 225, 180, 135];
     const nums = id => { const x = s.ships[id], n = X.hullOf(s, sec, id) || X.newHull(x.kind); return `<details class="seanum" data-num="${id}" ${openNum === id ? 'open' : ''}><summary>⚙️ ${esc(x.name)}: hull ${n.hull}/${n.max}, armor ${n.ac}</summary><div class="seagrid">${[['hull', 'Hull', n.hull], ['max', 'Hull at full', n.max], ['ac', 'Armor', n.ac], ['thr', 'Shrugs off under', n.thr], ['bundles', 'Repair bundles', n.bundles], ['shots', 'Shots', n.shots], ['speed', 'Speed (ft)', x.speed], ['hand', 'Handling', x.hand], ['hands', 'Deck crew', x.hands]].map(([k, l, v]) => `<label><span>${l}</span><input type="number" data-n="${k}" value="${v}"></label>`).join('')}</div>
       <label class="fld"><span>Name</span><input data-n="name" maxlength="40" value="${esc(x.name)}"></label><div class="seaguns"><span>Weapons</span>${x.mounts.map((m, i) => `<div><select data-mk="${i}" aria-label="Weapon ${i + 1}">${Object.entries(X.MOUNTS).map(([k, y]) => `<option value="${k}" ${k === m.k ? 'selected' : ''}>${y.label}</option>`).join('')}</select><select data-ma="${i}" aria-label="Where weapon ${i + 1} fires from">${X.ARCS.map(([k, l]) => `<option value="${k}" ${k === X.arcOf(m) ? 'selected' : ''}>${l}</option>`).join('')}</select><button class="small" data-mx="${i}" aria-label="Remove weapon ${i + 1}" title="Remove">✕</button></div>`).join('')}${x.mounts.length < 8 ? '<button class="small" data-madd>➕ A weapon</button>' : ''}</div>
@@ -370,21 +405,27 @@ export function seaPlay(api) {
     const who = t => { const f = b && sec.foes?.find(x => x.id === t.id); return `<li><span class="vdot" style="background:${esc(t.color)}"></span><span class="main">${esc(t.label)}${shipOf(t) ? '' : ' <span class="tag gm">overboard</span>'}</span>${f ? `<label class="seahp"><input type="number" data-fhp="${t.id}" value="${f.hp}" aria-label="Hit points of ${esc(t.label)}">/${f.max}</label>` : ''}<select data-fig="${t.id}" aria-label="Model for ${esc(t.label)}"><option value="">No model</option>${(figs.some(m => m.id === t.model_id) || !t.model_id ? figs : [...api.models().filter(m => m.id === t.model_id), ...figs]).map(m => `<option value="${m.id}" ${m.id === t.model_id ? 'selected' : ''}>${esc(m.name.replace(/^.{1,40}? - (?=.)/, ''))}</option>`).join('')}</select><button class="small" data-off="${t.id}" aria-label="Remove ${esc(t.label)}" title="Remove">✕</button></li>`; };
     el.innerHTML = `${live ? '<span class="tag ok">Players see this sea</span>' : '<button class="primary" id="sealive" style="width:100%">🎲 Put it on the table</button>'}
       <h3>Around ${esc(s.ships[s.home].name)}</h3>
-      ${others.length > 1 ? `<div class="seg seapick" role="group" aria-label="Ship to move">${others.map(id => `<button class="small ${id === sel ? 'on' : ''}" data-pick="${id}">${s.ships[id].hid ? '🙈 ' : ''}${esc(s.ships[id].name)}</button>`).join('')}</div>` : ''}
-      ${sel ? `<p class="note">Pick where <b>${esc(s.ships[sel].name)}</b> sails to. It is ${X.spotName(at).toLowerCase()}, ${s.ships[sel].gap ?? '?'} feet off.</p>
-        <div class="seapad" role="group" aria-label="Place ${esc(s.ships[sel].name)}"><span class="seabow">▲ bow</span>${pad.map(v => v === null ? `<i class="seahull">${HULL('#2b6cb0')}</i>` : `<button data-lay="${v}" class="${v === at ? 'on' : ''}" title="${X.spotName(v)}" aria-label="${X.spotName(v)}">${v === at ? `<i style="transform:rotate(${Math.round(prop(sel).turn - h.turn)}deg)">${HULL('#9b2c2c')}</i>` : ''}</button>`).join('')}</div>
+      ${others.length > 1 ? `<div class="seg seapick" role="group" aria-label="Ship to move">${others.map(id => `<button class="small ${id === sel ? 'on' : ''}" data-pick="${id}">${s.ships[id].hid ? '🙈 ' : s.ships[id].side === 'beast' ? '🐙 ' : ''}${esc(s.ships[id].name)}</button>`).join('')}</div>` : ''}
+      ${sel ? `<p class="note">Pick where <b>${esc(s.ships[sel].name)}</b> ${B ? 'swims' : 'sails'} to. It is ${below ? 'right under your ship' : `${X.spotName(at).toLowerCase()}, ${s.ships[sel].gap ?? '?'} feet off`}.</p>
+        <div class="seapad" role="group" aria-label="Place ${esc(s.ships[sel].name)}"><span class="seabow">▲ bow</span>${pad.map(v => v === null ? `<i class="seahull">${HULL('#2b6cb0')}</i>` : `<button data-lay="${v}" class="${v === at && !below ? 'on' : ''}" title="${X.spotName(v)}" aria-label="${X.spotName(v)}">${v === at && !below ? `<i style="transform:rotate(${Math.round(prop(sel).turn - h.turn)}deg)">${HULL('#9b2c2c')}</i>` : ''}</button>`).join('')}</div>
         <label class="seagap"><span>Distance</span><input type="range" id="seagap" min="0" max="400" step="5" value="${s.ships[sel].gap ?? 100}"><output>${s.ships[sel].gap ?? 100} ft</output></label>
         <div class="seg seaturn" role="group" aria-label="Heading"><button class="small" data-turn="same">⇈ Same course</button><button class="small" data-turn="in">↘ Bow at us</button><button class="small" data-turn="cross">⇄ Across</button><button class="small" data-turn="against">⇅ Opposite</button></div>
-        ${s.ships[sel].hid ? `<div class="seahid"><b>🙈 The players can't see ${esc(s.ships[sel].name)}</b><label><span>She shows herself within</span><input type="number" id="seanear" min="0" max="500" step="5" value="${s.ships[sel].near ?? ''}" placeholder="never"><span>feet</span></label><button class="primary" data-show="${sel}">👁 Show her now</button></div>` : `<button class="small" data-hide="${sel}">🙈 Hide ${esc(s.ships[sel].name)} from the players</button>`}` : '<p class="note">Only your ship is in sight.</p>'}
+        ${B ? `<div class="seabeast"><div class="seg" role="group" aria-label="How deep">${X.DEPTHS.map(([n, t], i) => `<button class="small ${i === B.deep ? 'on' : ''}" data-deep="${i}" title="${t}">${n}</button>`).join('')}</div>
+          <div class="seg" role="group" aria-label="How it moves">${X.SWIMS.map(([k, n]) => `<button class="small ${k === B.swim ? 'on' : ''}" data-swim="${k}">${n}</button>`).join('')}</div>
+          <div class="row"><button class="small ${below ? 'on' : ''}" data-under>⬇️ Right under our ship</button><label><span>Length</span><input type="number" id="sealong" min="2" max="400" step="5" value="${Math.round(prop(sel).size * X.FT)}"><span>feet</span></label></div></div>` : ''}
+        ${s.ships[sel].hid ? `<div class="seahid"><b>🙈 The players can't see ${esc(s.ships[sel].name)}</b><label><span>${she} shows ${B ? 'itself' : 'herself'} within</span><input type="number" id="seanear" min="0" max="500" step="5" value="${s.ships[sel].near ?? ''}" placeholder="never"><span>feet</span></label><button class="primary" data-show="${sel}">👁 Show ${her} now</button></div>` : `<button class="small" data-hide="${sel}">🙈 Hide ${esc(s.ships[sel].name)} from the players</button>`}${B ? ` <button class="small danger" data-shipdel="${sel}">Remove ${esc(B.name)}</button>` : ''}` : '<p class="note">Only your ship is in sight.</p>'}
+      <div class="row seanew"><select id="seabeast" aria-label="A sea creature"><option value="">🐙 Something in the water…</option>${[['Creatures', wild], ['Other models', tame]].filter(x => x[1].length).map(([n, l]) => `<optgroup label="${n}">${l.map(m => `<option value="${m.id}">${esc(m.name.replace(/^creatures? - /i, ''))}</option>`).join('')}</optgroup>`).join('')}</select></div>
       <div class="row"><select id="seaadd" aria-label="Another ship"><option value="">➕ A ship comes into sight…</option>${shipModels().map(m => `<option value="${m.id}">${esc(short(m.name))}</option>`).join('')}</select><label class="check"><input type="checkbox" id="seaaddhid"> Hidden from the players at first</label></div>
       ${b ? '' : gunsHtml(s)}<h3>Sail ${esc(s.ships[s.home].name)} yourself</h3>${steerHtml(s)}
       ${b ? '<button class="danger" id="seaend" style="width:100%">🏁 End the battle</button>' : `<button class="primary" id="seafight" style="width:100%" ${X.foesOf(s).length ? '' : 'disabled title="No enemy ship is in sight"'}>⚔️ ${s.muster ? 'Gathering initiative…' : 'Battle stations!'}</button>`}
       <h3>Sky and sea</h3><div class="seg seasky" role="group" aria-label="Sky">${X.SKIES.map(([k, n]) => `<button class="small ${k === s.sky ? 'on' : ''}" data-sky="${k}">${n}</button>`).join('')}</div>
+      <button class="seaeye ${s.eye?.on ? 'on' : ''}" id="seaeye">${s.eye?.on ? '👁 Close the eye' : '👁 The great eye opens below'}</button>
       <label class="check"><input type="checkbox" id="seawx" ${s.wx === 'severe' ? 'checked' : ''}> 🌊 Rough water: big waves, and steering is harder (DC 15)</label><label class="check"><input type="checkbox" id="seasnd" ${soundOn ? 'checked' : ''}> Battle sounds from my browser</label>
       <h3>Crew</h3><ul class="list vtt-list seacrew">${crew.map(who).join('') || '<li class="muted">Nobody on deck yet.</li>'}</ul><div class="row"><button class="small" id="seaparty">👥 Party on deck</button><button class="small" id="seasailor">➕ A sailor I play</button></div>
-      <h3>Pirates</h3><ul class="list vtt-list seacrew">${pir.map(who).join('') || '<li class="muted">None.</li>'}</ul>${sel ? `<div class="row seapir">${PIRATES.map(([k, l]) => `<button class="small" data-pir="${k}">➕ ${l}</button>`).join('')}</div>` : ''}
-      <h3>The ships' numbers</h3>${ids.map(nums).join('')}
-      <p class="note">You can also drag a ship across the water, or right-click the water to send one there. Whoever is on deck comes along. Players drag their own sailor around the deck.</p>`;
+      <h3>Pirates</h3><ul class="list vtt-list seacrew">${pir.map(who).join('') || '<li class="muted">None.</li>'}</ul>${sel && !B ? `<div class="row seapir">${PIRATES.map(([k, l]) => `<button class="small" data-pir="${k}">➕ ${l}</button>`).join('')}</div>` : ''}
+      <h3>The ships' numbers</h3>${ids.filter(id => s.ships[id].side !== 'beast').map(nums).join('')}
+      <p class="note">You can also drag a ship across the water, or right-click the water to send one there. Whoever is on deck comes along. Players drag their own sailor around the deck.</p>
+      <button class="danger" id="seareset" style="width:100%">↺ Reset the sea</button>`;
     const refresh = async parts => { await api.reload(parts); api.panel(); };
     if (!live) act($('#sealive', el), async () => { await api.show(row.board_id, true); api.panel(); });
     $$('[data-pick]', el).forEach(x => x.onclick = () => { sel = x.dataset.pick; api.panel(); });
@@ -396,6 +437,11 @@ export function seaPlay(api) {
       const p = prop(sel), k = x.dataset.turn, brg = X.bearingOf(h, p, G()), t = k === 'same' ? h.turn : k === 'cross' ? h.turn + 90 : k === 'against' ? h.turn + 180 : h.turn + brg + 180, gap = st().ships[sel].gap;
       await lay(sel, brg, gap, ((Math.round(t) % 360) + 360) % 360); api.panel(); }));
     $('#seaadd', el).onchange = async e => { const m = api.models().find(x => x.id === e.target.value); if (!m) return; e.target.disabled = true; try { const hid = $('#seaaddhid', el).checked; await addShip(m, hid); toast(hid ? `${esc(short(m.name))} is out there. Only you can see her.` : `${esc(short(m.name))} comes into sight.`); } catch (x) { fail(x); api.panel(); } };
+    $('#seabeast', el).onchange = async e => { const m = api.models().find(x => x.id === e.target.value); if (!m) return; e.target.disabled = true; try { const hid = $('#seaaddhid', el).checked; await addBeast(m, hid); toast(hid ? 'It is out there. Only you can see it.' : 'It is in the water.'); } catch (x) { fail(x); api.panel(); } };
+    $$('[data-deep]', el).forEach(x => act(x, async () => { await beast(sel, y => { y.deep = +x.dataset.deep; }); api.panel(); })); $$('[data-swim]', el).forEach(x => act(x, async () => { await beast(sel, y => { y.swim = x.dataset.swim; y.since = Date.now(); }); api.panel(); }));
+    $$('[data-under]', el).forEach(x => act(x, async () => { await under(sel); api.panel(); })); const lg = $('#sealong', el); if (lg) lg.onchange = () => beastSize(sel, +lg.value).then(api.panel).catch(fail);
+    act($('#seaeye', el), async () => { await change(a => X.theEye(a, !a.eye?.on)); api.panel(); });
+    act($('#seareset', el), async () => { if (await confirmBox('Reset the sea? Your ship goes back to the middle with a whole hull, on a fair day. Every other ship, creature and pirate is removed, and a battle ends. The party stays on deck and keeps its hit points.', 'Reset', true)) { await reset(); toast('Your ship is alone on a calm sea.'); } });
     if (b) act($('#seaend', el), async () => { if (await confirmBox('End the ship battle? The ships stay where they are.', 'End it')) await endBattle('The guns fall silent.'); }); else act($('#seafight', el), muster);
     $$('[data-sky]', el).forEach(x => act(x, async () => { await change(a => { a.sky = x.dataset.sky; a.wx = x.dataset.sky === 'storm' ? 'severe' : a.sky !== 'storm' && s.sky === 'storm' ? 'fair' : a.wx; }); api.panel(); }));
     wireHelm(el, api.panel);
@@ -431,9 +477,10 @@ export function seaPlay(api) {
     const h = prop(s.home), ids = Object.keys(s.ships).filter(id => prop(id) && s.ships[id].cond !== 'sunk');
     if (propId) {
       if (!s.ships[propId] || propId === s.home || !h) return [];
-      return [s.ships[propId].hid ? { label: '👁 Show her to the players', run: () => show(propId) } : { label: '🙈 Hide her and her crew', run: () => hide(propId) }, ...X.SPOTS.map(([b, n]) => ({ label: `⛵ ${n}`, run: () => { sel = propId; return lay(propId, b, s.ships[propId].gap ?? 100).then(api.panel); } }))];
+      return [s.ships[propId].hid ? { label: `👁 Show ${s.ships[propId].side === 'beast' ? 'it' : 'her'} to the players`, run: () => show(propId) } : { label: s.ships[propId].side === 'beast' ? '🙈 Hide it' : '🙈 Hide her and her crew', run: () => hide(propId) },
+        ...(s.ships[propId].side === 'beast' ? [...X.DEPTHS.map(([n], i) => ({ label: n, run: () => beast(propId, y => { y.deep = i; }).then(api.panel) })), ...X.SWIMS.map(([k, n]) => ({ label: n, run: () => beast(propId, y => { y.swim = k; y.since = Date.now(); }).then(api.panel) }))] : []), ...X.SPOTS.map(([b, n]) => ({ label: `⛵ ${n}`, run: () => { sel = propId; return lay(propId, b, s.ships[propId].gap ?? 100).then(api.panel); } }))];
     }
-    return ids.map(id => ({ label: `⛵ Sail ${s.ships[id].name} here`, run: async () => { const by = await centre(), on = v => Math.max(0.08, Math.min(0.92, v)); await moveShip(id, { x: on(at.x + by.x), y: on(at.y + by.y), turn: prop(id).turn }); await measure(); api.panel(); } }));
+    return ids.map(id => ({ label: s.ships[id].side === 'beast' ? `🐙 ${s.ships[id].name} swims here` : `⛵ Sail ${s.ships[id].name} here`, run: async () => { const by = await centre(), on = v => Math.max(0.08, Math.min(0.92, v)); await moveShip(id, { x: on(at.x + by.x), y: on(at.y + by.y), turn: prop(id).turn }); await measure(); api.panel(); } }));
   }
 
   // ---------------------------------------------------------------- starting and ending a battle
@@ -453,7 +500,7 @@ export function seaPlay(api) {
   async function begin(typed) {
     await change((s, c) => {
       const e = [], ord = row.orders;
-      for (const [id, x] of Object.entries(s.ships)) if (x.cond !== 'sunk' && !x.gone && !x.hid) e.push({ k: id, n: x.name, t: 'ship', i: d(20) + x.hand });
+      for (const [id, x] of Object.entries(s.ships)) if (x.cond !== 'sunk' && !x.gone && !x.hid && x.side !== 'beast') e.push({ k: id, n: x.name, t: 'ship', i: d(20) + x.hand });
       for (const [k, x] of Object.entries(s.crew || {})) { const r = ord[k]?.rolls?.[0]; e.push({ k, n: x.n, t: 'pc', i: Number.isFinite(typed[k]) ? typed[k] : r ? r.total : d(20) + X.person(x.uid ? sheets.get(x.uid) : null).init }); }
       if (c.foes.length) e.push({ k: 'foes', n: 'The pirates', t: 'foes', i: d(20) + Math.max(...c.foes.map(f => X.CREW[crewKind(token(f.id) || { label: f.n })].init)) });
       s.battle = { sailors: s.crew || {}, foes: c.foes.map(f => ({ id: f.id, n: f.n, down: false, hurt: false })) }; delete s.crew; delete s.muster; X.startBattle(s, c, e); return { done: 'all' };
@@ -699,7 +746,7 @@ export function seaPlay(api) {
   }
 
   // ---------------------------------------------------------------- sounds (the DM's soundboard)
-  const SOUND = { shot: 'cannon', melee: 'clash', sail: 'surge', sink: 'splash', flood: 'splash' };
+  const SOUND = { shot: 'cannon', melee: 'clash', sail: 'surge', sink: 'splash', flood: 'splash', eye: 'titan' };
   // With the 3D sea in view, the guns are heard when they are seen.
   const heard = (f, when) => { if (!api.gm || !soundOn) return; const id = when === 'land' ? f.hit ? 'ship-hit' : 'splash' : f.k === 'cannon' ? 'cannon' : null; if (id) import('./sound.js').then(m => m.press('fx', { id })).catch(x => console.warn(x)); };
   async function noises(fx) {
@@ -710,7 +757,7 @@ export function seaPlay(api) {
   // Ships on the flat map, for anyone who switched the 3D view off.
   function flat(w, h) {
     const s = st(); if (!s) return ''; const c = w / G();
-    return Object.entries(s.ships).filter(([id, x]) => prop(id) && x.cond !== 'sunk' && !x.gone).map(([id, x]) => { const p = prop(id); return `<div class="vship" style="left:${(p.x * w - x.B * c).toFixed(1)}px;top:${(p.y * h - x.L * c).toFixed(1)}px;width:${(2 * x.B * c).toFixed(1)}px;height:${(2 * x.L * c).toFixed(1)}px;transform:rotate(${p.turn}deg)" title="${esc(x.name)}">${HULL(x.side === 'home' ? '#5b3a1e' : '#2a1c16')}</div>`; }).join('');
+    return Object.entries(s.ships).filter(([id, x]) => prop(id) && x.cond !== 'sunk' && !x.gone).map(([id, x]) => { const p = prop(id); return `<div class="vship" style="left:${(p.x * w - x.B * c).toFixed(1)}px;top:${(p.y * h - x.L * c).toFixed(1)}px;width:${(2 * x.B * c).toFixed(1)}px;height:${(2 * x.L * c).toFixed(1)}px;transform:rotate(${p.turn}deg)" ${x.side === 'beast' ? '' : `title="${esc(x.name)}"`}>${x.side === 'beast' ? `<i class="vbeast" style="opacity:${x.deep === 2 ? 0.35 : 0.8}"></i>` : HULL(x.side === 'home' ? '#5b3a1e' : '#2a1c16')}</div>`; }).join('');
   }
   return {
     vis: (id, hidden) => hidden ? hide(id) : show(id),

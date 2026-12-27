@@ -75,13 +75,14 @@ export function openSea(t) {
   const U = { t: { value: 0 }, off: { value: off }, amp: { value: 0.15 }, rough: { value: 0 }, cell: { value: cell }, zen: { value: rgb(LOOK.day.zen) }, hor: { value: rgb(LOOK.day.hor) }, deep: { value: rgb(LOOK.day.deep) }, mid: { value: rgb(LOOK.day.mid) },
     sunC: { value: rgb(LOOK.day.sun) }, sunD: { value: new T.Vector3(0, 1, 0) }, glint: { value: 1 }, haze: { value: 0.002 }, flash: { value: 0 }, cloud: { value: 0.4 }, cloudC: { value: rgb('#ffffff') }, stars: { value: 0 },
     shipP: { value: Array.from({ length: MAX }, () => new T.Vector4()) }, shipD: { value: Array.from({ length: MAX }, () => new T.Vector4()) } }; // shipD: half length, half width, how hard she runs; shipP: place and heading
+  Object.assign(U, { eye: { value: 0 }, lid: { value: 0 }, eyeP: { value: new T.Vector4(0, 0, 1, 0) }, eyeR: { value: 26 }, eyeL: { value: new T.Vector3(0, 0, 1) } }); // eye: how dark the water is, lid: how far it is open, eyeP: its place and long axis, eyeR: half its length, eyeL: where it looks, and its pupil
   U.bend = { value: Array.from({ length: MAX }, () => new T.Vector2()) }; // how the wake curves after a turn
   const water = new T.Mesh(new T.PlaneGeometry(1, 1, 150, 150), new T.ShaderMaterial({ uniforms: U,
     // The sheet follows the camera, with its fine middle where people look and its edge at the horizon.
     vertexShader: `uniform float t, amp, cell, rough; uniform vec2 off; varying vec3 vW; varying float vH, vS; ${WAVE_GL}${SWELL_GL}
       void main() { vec2 q = position.xy * 2.0; vec2 s = sign(q) * (abs(q) * 70.0 + pow(abs(q), vec2(4.0)) * 1100.0); vec3 w = (modelMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz; w.x += s.x; w.z -= s.y;
       float far = 1.0 - smoothstep(60.0, 260.0, length(s)); vH = wave((w.xz + off) * 0.5 / cell, t, 1.0) * far; w.y = vH * amp; vS = 0.0; if (rough > 0.001) { vS = swell((w.xz + off) * 0.5 / cell, t).x * far; w.y += vS * rough * ${f1(TALL)} * cell; } vW = w; gl_Position = projectionMatrix * viewMatrix * vec4(w, 1.0); }`,
-    fragmentShader: `uniform float t, amp, cell, glint, haze, flash, rough; uniform vec2 off; uniform vec3 zen, hor, deep, mid, sunC, sunD; uniform vec4 shipP[${MAX}], shipD[${MAX}]; uniform vec2 bend[${MAX}]; varying vec3 vW; varying float vH, vS; ${WAVE_GL}${SWELL_GL}${NOISE_GL}
+    fragmentShader: `uniform float t, amp, cell, glint, haze, flash, rough, eye, lid, eyeR; uniform vec4 eyeP; uniform vec3 eyeL; uniform vec2 off; uniform vec3 zen, hor, deep, mid, sunC, sunD; uniform vec4 shipP[${MAX}], shipD[${MAX}]; uniform vec2 bend[${MAX}]; varying vec3 vW; varying float vH, vS; ${WAVE_GL}${SWELL_GL}${NOISE_GL}
       void main() {
         vec2 p = (vW.xz + off) * 0.5 / cell; vec3 V = normalize(cameraPosition - vW); float dist = length(cameraPosition - vW), near = 1.0 - smoothstep(30.0, 240.0, dist);
         vec2 g = slope(p, t, 0.55) * 0.9; float e = 0.12;
@@ -94,7 +95,20 @@ export function openSea(t) {
         vec3 col = mix(deep, mid, clamp(0.28 + vH * 0.42 + g.x * 0.25 + 0.16 * n0, 0.0, 1.0));
         if (rough > 0.001) { // dark, heavy water, with light coming through the thin tops
           float top = smoothstep(0.1, 0.95, vS) * rough; col = mix(col, deep * mix(0.5, 1.0, smoothstep(-0.7, 0.3, vS)), 0.62 * rough); col += mid * vec3(0.55, 1.05, 0.9) * top * (0.3 + 0.5 * pow(1.0 - nv, 2.0)); }
-        col = mix(col, skyC, clamp(fres * (0.72 - 0.17 * rough), 0.0, 0.8));
+        if (eye > 0.001) { // something under the ship, wider than she is: first only darkness, then the eye
+          vec2 d = (vW.xz - eyeP.xy) / eyeR, q = vec2(dot(d, eyeP.zw), dot(d, vec2(-eyeP.w, eyeP.z))) + g * 0.035; float aq = abs(q.x), wide = length(q * vec2(0.62, 0.8));
+          col = mix(col, vec3(0.004, 0.035, 0.036) + deep * 0.12, eye * 0.94 * (1.0 - smoothstep(0.75, 1.75, wide + 0.12 * n0)));
+          if (lid > 0.001) {
+            float arch = pow(max(0.0, 1.0 - aq * aq), 0.8), h = 0.56 * lid * arch, ay = abs(q.y), in1 = smoothstep(0.0, 0.035, h - ay) * step(aq, 1.0);
+            float fold = 0.5 + 0.5 * sin((ay - h) * 46.0 + n0 * 2.0 + q.x * 3.0), skin = exp(-max(0.0, ay - h) * 5.0) * smoothstep(1.35, 0.7, aq) * (1.0 - in1);
+            col += skin * lid * (vec3(0.02, 0.085, 0.06) * (0.4 + fold) + vec3(0.16, 0.075, 0.01) * exp(-max(0.0, ay - h) * 22.0));
+            vec2 i = q - eyeL.xy; float r = length(i) / 0.5; vec2 dir = i / (length(i) + 0.001); float ray = noise(dir * 9.0 + r * 1.3) * 0.55 + noise(dir * 23.0 - r * 2.0) * 0.45, fleck = noise(i * 34.0);
+            vec3 iris = mix(vec3(1.0, 0.62, 0.14), vec3(0.62, 0.17, 0.03), smoothstep(0.3, 1.0, r + 0.25 * (ray - 0.5))) * (0.22 + 1.35 * ray * ray + 0.35 * fleck * ray); iris += vec3(1.0, 0.7, 0.25) * 0.45 * exp(-abs(r - 0.36) * 9.0) * ray;
+            vec3 white = vec3(0.03, 0.09, 0.07) * (0.5 + noise(q * 13.0)); vec3 e = mix(iris, white, smoothstep(0.9, 1.04, r)) * (1.0 - 0.75 * exp(-abs(r - 1.0) * 16.0));
+            float tall = 1.0 - pow(min(1.0, abs(i.y) / 0.43), 2.0), slit = abs(i.x) - 0.15 * eyeL.z * sqrt(max(0.0, tall)); e = mix(e, vec3(0.004, 0.008, 0.01), 1.0 - smoothstep(-0.012, 0.014, slit));
+            e *= smoothstep(0.0, 0.16, h - ay) * 0.75 + 0.25; vec2 spot = i - vec2(0.17, -0.2); e += vec3(0.75, 0.85, 0.8) * (1.0 - smoothstep(0.02, 0.05, length(spot * vec2(1.0, 1.4)))) * step(0.5, lid);
+            col = mix(col, e, in1 * 0.96); } }
+        col = mix(col, skyC, clamp(fres * (0.72 - 0.17 * rough) * (1.0 - 0.6 * eye), 0.0, 0.8));
         float sp = max(dot(R, sunD), 0.0); col += sunC * glint * (pow(sp, 260.0) * 1.1 + pow(sp, 40.0) * 0.16);
         float grain = fbm(p * 5.5 + vec2(t * 0.12, 0.0)), foam = smoothstep(0.52, 0.95, vH) * smoothstep(0.45, 0.72, grain) * 0.75;
         if (rough > 0.001) { // breaking crests, the lace they leave on their backs, and streaks torn along the wind
@@ -103,11 +117,14 @@ export function openSea(t) {
           foam += rough * crest * smoothstep(0.62 - 0.3 * crest * front, 0.78 - 0.2 * front, torn * 0.55 + grain * 0.6) * mix(0.6, 1.05, front);
           if (top2 > 0.0 && near > 0.0) { lace = noise(p * 1.7 + vec2(t * 0.1, 0.0)) * 0.6 + grain * 0.4; foam += rough * smoothstep(0.0, 0.75, top2) * (1.0 - front * 0.6) * (1.0 - smoothstep(0.0, 0.07, abs(lace - 0.5))) * smoothstep(0.3, 0.6, torn) * 0.5 * near; }
           foam += rough * smoothstep(0.6, 0.86, noise(vec2(al * 0.28 + t * 0.12, ac * 2.6))) * smoothstep(0.38, 0.72, grain) * smoothstep(0.42, 0.68, noise(p * 0.16 + 7.3)) * 0.3; }
+        foam *= 1.0 - 0.9 * eye;
         for (int i = 0; i < ${MAX}; i++) { vec4 P = shipP[i], S = shipD[i]; if (S.x <= 0.0) continue;
-          vec2 d = vW.xz - P.xy; float al = dot(d, P.zw), u = clamp((-al - S.x * 0.4) / (S.x * 3.0), 0.0, 2.2), sd = dot(d, vec2(P.w, -P.z)) - u * u * (bend[i].x + bend[i].y * u), as = abs(sd), run = S.z;
+          vec2 d = vW.xz - P.xy; float al = dot(d, P.zw), u = clamp((-al - S.x * 0.4) / (S.x * 3.0), 0.0, 2.2), sd = dot(d, vec2(P.w, -P.z)) - u * u * (bend[i].x + bend[i].y * u), as = abs(sd), run = S.z, bst = step(1.5, S.w), sh = bst * (S.w - 2.0), up = 1.0 - bst; // S.w: 0 a ship, 2 to 3 a creature, 3 being only a shadow
+          if (bst > 0.5) { float tail = 1.0 - 0.55 * smoothstep(0.1, -1.0, al / S.x); vec2 b2 = vec2(al / S.x, (sd + sin(t * 1.6 + al / S.x * 3.0) * S.y * 0.16) / (S.y * tail)) + g * 0.12; float rr = length(b2); col = mix(col, deep * 0.16, (0.3 + 0.56 * sh) * (1.0 - smoothstep(0.45, 1.12, rr)));
+            foam += (1.0 - sh) * (0.35 + 0.4 * run) * (1.0 - smoothstep(0.1, 0.42, abs(rr - 0.5 + (grain - 0.5) * 0.7))) * smoothstep(0.38, 0.62, grain); }
           float taper = S.y * sqrt(max(0.02, 1.0 - pow(clamp(al / S.x, -0.75, 1.0), 2.0))), hull = as - taper, inl = step(abs(al), S.x);
-          col *= 1.0 - 0.35 * inl * (1.0 - smoothstep(0.0, S.y * 0.9, hull));
-          foam += inl * (1.0 - smoothstep(0.0, cell * (0.9 + run), hull + (grain - 0.5) * cell * 1.6)) * (0.35 + 0.5 * run);
+          col *= 1.0 - 0.35 * up * inl * (1.0 - smoothstep(0.0, S.y * 0.9, hull));
+          foam += up * inl * (1.0 - smoothstep(0.0, cell * (0.9 + run), hull + (grain - 0.5) * cell * 1.6)) * (0.35 + 0.5 * run);
           float back = S.x - al, arm = S.y * 0.15 + back * 0.3, fade = exp(-back / (S.x * 2.6)) * step(0.0, back);
           foam += run * fade * (1.0 - smoothstep(0.0, cell * (0.55 + back * 0.09 / cell), abs(as - arm))) * smoothstep(0.3, 0.62, grain) * 1.1;
           float aft = -al - S.x * 0.8, wide = S.y * 0.75 + max(aft, 0.0) * 0.07;
@@ -159,6 +176,7 @@ export function openSea(t) {
   // ---- ships and who rides them
   const ships = new Map(); // prop id -> { x, z, r now; h: her course, yaw: how far the bow points off it, sw: how far she has swung to fire; to, way, k0, dur of a move; shock, heel, sink }
   const E = o => { o.rotation.order = 'YXZ'; };
+  const st0 = () => ctx.sea();
   const isShip = p => !!ctx.sea()?.ships?.[p.id];
   const eu = new T.Vector3(), v3 = new T.Vector3(), v4 = new T.Vector3(), ray = new T.Raycaster();
   const base = { x: 0, z: 0 }; let shifted = false; // how far the picture was moved along with the ships (seaplay.js, centre)
@@ -170,7 +188,7 @@ export function openSea(t) {
       const h = ships.get(st.home), o = propObjs.get(st.home); shifted = false;
       if (h && o) {
         const x = o.position.x - h.to.x, z = o.position.z - h.to.z, d = new T.Vector3(x, 0, z); off.x -= x; off.y -= z; base.x += x; base.z += z; camera.position.add(d); controls.target.add(d); if (glide) for (const k of ['p0', 'p1', 't0', 't1']) glide[k].add(d);
-        for (const m of ships.values()) { if (m.way) { m.way = null; m.x = m.to.x; m.z = m.to.z; m.h = m.to.r; } m.x += x; m.z += z; m.to = { x: m.to.x + x, z: m.to.z + z, r: m.to.r }; } round = null;
+        for (const m of ships.values()) { if (m.way) { m.way = null; m.x = m.to.x; m.z = m.to.z; m.h = m.to.r; } m.x += x; m.z += z; if (m.goal) { m.goal.x += x; m.goal.z += z; m.ox += x; m.oz += z; } m.to = { x: m.to.x + x, z: m.to.z + z, r: m.to.r }; } round = null;
       }
     }
     for (const p of ctx.props()) {
@@ -180,21 +198,21 @@ export function openSea(t) {
       if (!m) {
         ships.set(p.id, m = { x, z, r, h: r, yaw: 0, swing: 0, sw: 0, vx: 0, vz: 0, to: { x, z, r }, way: null, t: 0, dur: 1, shock: 0, shockV: 0, heel: 0, sink: 0, run: 0, track: [] });
         // A ship that comes into sight sails in from farther out.
-        const h = propObjs.get(st.home); if (!first && h && h !== o) { v3.set(x - h.position.x, 0, z - h.position.z).normalize(); m.x = x + v3.x * cell * 45 - Math.sin(r) * cell * 25; m.z = z + v3.z * cell * 45 - Math.cos(r) * cell * 25; steer(p.id, m, L, B, 7); }
+        const h = propObjs.get(st.home); if (!first && h && h !== o && s.side === 'beast') m.dip = 1.3; else if (!first && h && h !== o) { v3.set(x - h.position.x, 0, z - h.position.z).normalize(); m.x = x + v3.x * cell * 45 - Math.sin(r) * cell * 25; m.z = z + v3.z * cell * 45 - Math.cos(r) * cell * 25; steer(p.id, m, L, B, 7); }
       } else if (Math.hypot(m.to.x - x, m.to.z - z) > 1e-4 || Math.abs(turnTo(m.to.r, r)) > 1e-4) {
         m.to = { x, z, r }; if (held || calm) { m.way = null; if (calm) m.yaw = 0; } else { steer(p.id, m, L, B); follow = Math.max(follow, Math.min(4, m.dur)); if (m.way.len > 1.2 * Math.hypot(m.x - x, m.z - z) + L) round = { m, from: { ...m, L, B } }; }
       }
       m.L = L; m.B = B; m.held = held; m.lift = p.lift * cell; m.sunk = s.cond === 'sunk'; m.low = s.cond === 'disabled'; m.burn = s.cond === 'crippled' || s.cond === 'disabled'; m.o = o;
-      if (p.id === st.home) headSet = true;
+      m.beast = s.side === 'beast' ? s : null; if (p.id === st.home) headSet = true;
     }
     for (const id of ships.keys()) if (!propObjs.has(id) || !st.ships[id]) ships.delete(id);
     if (ships.size) first = false;
-    if (follow) { if (film && now - touched > 6) { const h = ships.get(st.home); if (round && h && round.m !== h) frame(h, round.from, 1.8, 1.45, 1.9, round.m.way.at(0.6)); else { round = null; whole(Math.max(1.6, follow)); } } else round = null; follow = 0; }
+    if (follow && eyeOn) follow = 0; if (follow) { if (film && now - touched > 6) { const h = ships.get(st.home); if (round && h && round.m !== h) frame(h, round.from, 1.8, 1.45, 1.9, round.m.way.at(0.6)); else { round = null; whole(Math.max(1.6, follow)); } } else round = null; follow = 0; }
     ride(); sail();
   }
   // Sets a ship on her way to m.to. What speed she still has from the move before is carried over.
   function steer(id, m, L, B, dur) {
-    const others = [...ships].filter(([i, o]) => i !== id && !o.sunk && o.L).map(([, o]) => ({ ...o.to, L: o.L, B: o.B }));
+    const others = [...ships].filter(([i, o]) => i !== id && !o.sunk && o.L && !(o.beast && (o.beast.deep === 2 || o.beast.swim === 'round')) && !(st0()?.ships[id]?.side === 'beast' && st0().ships[id].deep === 2)).map(([, o]) => ({ ...o.to, L: o.L, B: o.B }));
     m.way = course({ x: m.x, z: m.z, r: m.h, L, B }, m.to, others, cell); m.t = 0; m.dur = dur || clamp(2.6 + m.way.len / (cell * 7.5), 3.2, 10); m.carry = { x: m.vx, z: m.vz };
   }
   const CARRY = 2.2; // seconds until the old speed is spent
@@ -254,7 +272,7 @@ export function openSea(t) {
   }
   function sail() { const st = ctx.sea(); if (!st) return; want = (st.speed ?? 2) / 3; if (sky !== (st.sky || 'day')) paint(st.sky || 'day'); }
   function paint(k) {
-    sky = k; look = LOOK[k] || LOOK.day; const L = look;
+    dimmed = dimmed || 1e-6; sky = k; look = LOOK[k] || LOOK.day; const L = look;
     U.zen.value = rgb(L.zen); U.hor.value = rgb(L.hor); U.deep.value = rgb(L.deep); U.mid.value = rgb(L.mid); U.sunC.value = rgb(L.sun); U.cloudC.value = rgb(L.cloudC); U.sunD.value.set(...L.dir).normalize();
     U.glint.value = L.glint; U.haze.value = L.fog; U.cloud.value = L.cloud; U.stars.value = L.stars || 0; rain.visible = !!L.rain;
     scene.fog = new T.FogExp2(new T.Color(L.hor), L.fog); t.hemi.color.set(L.hemi[0]); t.hemi.groundColor.set(L.hemi[1]); t.hemi.intensity = L.hemi[2]; t.sun.color.set(L.light[0]); t.sun.intensity = L.light[1];
@@ -282,11 +300,11 @@ export function openSea(t) {
   // ---- one frame
   function step(ms) {
     const real = (ms - (last || ms)) / 1000, dt = Math.min(0.06, real), sailed = Math.min(0.25, real); last = ms; // (ships keep to the clock on a slow computer) now += dt; if (!headSet) sail();
-    U.t.value += dt * (calm ? 0.45 : 1); speed += (want - speed) * Math.min(1, dt * 0.7); wind += dt;
-    const wild = ctx.sea()?.wx === 'severe' ? calm ? 0.35 : 1 : 0; U.rough.value += (wild - U.rough.value) * Math.min(1, dt * 0.7); if (Math.abs(wild - U.rough.value) < 0.002) U.rough.value = wild; const rough = U.rough.value;
-    const targetAmp = Math.min(0.66, look.amp * (1 + 0.6 * wild)) * cell * (calm ? 0.5 : 1); U.amp.value += (targetAmp - U.amp.value) * Math.min(1, dt * 0.8);
+    U.t.value += dt * (calm ? 0.45 : 1); const gaze = watch(dt, ships.get(ctx.sea()?.home)); speed += ((gaze > 0.02 && eyeOn ? 0 : want) - speed) * Math.min(1, dt * 0.7); wind += dt;
+    const wild = ctx.sea()?.wx === 'severe' && !eyeOn ? calm ? 0.35 : 1 : 0; U.rough.value += (wild - U.rough.value) * Math.min(1, dt * 0.7); if (Math.abs(wild - U.rough.value) < 0.002) U.rough.value = wild; const rough = U.rough.value;
+    const targetAmp = Math.min(0.66, look.amp * (1 + 0.6 * wild)) * cell * (calm ? 0.5 : 1) * (1 - 0.72 * gaze); U.amp.value += (targetAmp - U.amp.value) * Math.min(1, dt * 0.8);
     const hm = ships.get(ctx.sea()?.home); if (hm) head = hm.h; // the sea runs past the players' ship, and turns with her
-    const v = (0.12 + speed * 1.6) * cell * 5 * (calm ? 0.3 : 1); off.x += Math.sin(head) * v * dt; off.y += Math.cos(head) * v * dt;
+    const v = (0.12 * (1 - gaze) + speed * 1.6) * cell * 5 * (calm ? 0.3 : 1); off.x += Math.sin(head) * v * dt; off.y += Math.cos(head) * v * dt;
     water.position.set(controls.target.x, 0, controls.target.z); dome.position.copy(camera.position);
     const fx = Math.sin(head), fz = Math.cos(head);
     for (const i of isles) { i.userData.along -= v * dt * 0.35; if (i.userData.along < -750) i.userData.along += 1500; i.position.set(base.x + fx * i.userData.along - fz * i.userData.side, i.userData.h * 0.42, base.z + fz * i.userData.along + fx * i.userData.side); }
@@ -294,6 +312,7 @@ export function openSea(t) {
     // ships
     let n = 0;
     for (const m of ships.values()) {
+      if (m.beast) { n = swim(m, hm, sailed, v, rough, n); continue; }
       const px = m.x, pz = m.z, turning = helm(m, sailed, v), s = Math.sin(m.r), c = Math.cos(m.r), go = sailed ? Math.hypot(m.x - px, m.z - pz) / sailed / (cell * 14) : 0;
       m.run += ((m.low || m.sunk ? 0 : Math.min(1.2, speed + go * 0.7)) - m.run) * Math.min(1, dt * 1.5); m.heel += (clamp(turning * 0.34, -0.2, 0.2) - m.heel) * (1 - Math.exp(-sailed * 2.4)); // she leans out of a turn
       m.shockV += (-m.shock * 26 - m.shockV * 2.6) * dt; m.shock += m.shockV * dt;
@@ -307,7 +326,7 @@ export function openSea(t) {
       }
       const pu = o.userData.pu; if (pu) { pu.u.uLP.value.set(m.x, m.z); pu.u.uLR.value.set(Math.cos(m.r), Math.sin(m.r)); }
       if (!m.o.userData.sea && o.children.some(b => b.userData.body)) { const y = deckY(o, 0, m.L * 0.3, m.B * 0.3); m.o.userData.sea = { y: y || 1.4 * cell }; }
-      if (n < MAX && m.sink < 0.6) { U.shipP.value[n].set(m.x, m.z, s, c); U.shipD.value[n].set(m.L, m.B, clamp(m.run, 0, 1.2), 1); wakeBend(m, sailed, v, U.bend.value[n]); n++; }
+      if (n < MAX && m.sink < 0.6) { U.shipP.value[n].set(m.x, m.z, s, c); U.shipD.value[n].set(m.L, m.B, clamp(m.run, 0, 1.2), 0); wakeBend(m, sailed, v, U.bend.value[n]); n++; }
       if (m.run > 0.35 && !calm && Math.random() < dt * 14 * m.run) { const sd = Math.random() < 0.5 ? 1 : -1; puff({ x: m.x + s * m.L * 0.92 + c * sd * m.B * 0.25, y: cell * 0.2, z: m.z + c * m.L * 0.92 - s * sd * m.B * 0.25 }, [c * sd * cell * 2.4 - s * cell * 3, cell * (1.6 + Math.random() * 1.6), -s * sd * cell * 2.4 - c * cell * 3], { size: cell * 0.6, grow: cell * 0.7, life: 0.9, c: [0.95, 0.99, 1], a: 0.5, g: cell * 6 }); }
       if (m.burn && !m.sunk && Math.random() < dt * 9) { const q = { x: m.x + rnd(m.L * 0.4) * s, y: o.position.y + deckOf(m) + cell * 0.4, z: m.z + rnd(m.L * 0.4) * c }; puff(q, [-s * cell * 2 + rnd(cell * 0.6), cell * 3.2, -c * cell * 2 + rnd(cell * 0.6)], { size: cell * 1.3, grow: cell * 1.3, life: 3.4, c: [0.16, 0.15, 0.16], a: 0.5, drag: 0.1 }); if (Math.random() < 0.6) puff(q, [rnd(cell * 0.4), cell * 2.2, rnd(cell * 0.4)], { size: cell * 0.8, life: 0.6, c: [1, 0.55, 0.15], a: 0.9 }); }
     }
@@ -325,6 +344,48 @@ export function openSea(t) {
     if (rain.visible) { const c = controls.target; for (let i = 0; i < RAIN; i++) { const d = drops[i]; d[1] -= dt * 1.7; if (d[1] < 0) d[1] += 1; const x = c.x + d[0] * 70, y = d[1] * 34, z = c.z + d[2] * 70; rainA.set([x, y, z, x + 0.28, y + 1.15, z + 0.1], i * 6); } rainG.attributes.position.needsUpdate = true;
       if (!calm && (nextFlash -= dt) < 0) { nextFlash = 9 + Math.random() * 14; U.flash.value = 1; } }
     U.flash.value *= Math.exp(-dt * 5);
+  }
+  // A creature: where it was put, and from there it keeps up with the ship, circles her or drifts; up, half
+  // under, or only a shadow. Circling is reckoned from the clock, so everyone sees it on the same side.
+  function swim(m, hm, dt, flow, rough, n) {
+    const o = m.o, b = m.beast, T1 = U.t.value, px = m.x, pz = m.z; helm(m, dt, flow); let x = m.x, z = m.z, r = m.r; const seed = m.L * 3.7;
+    if (b.swim === 'round' && hm && hm !== m) {
+      const dx = m.to.x - hm.to.x, dz = m.to.z - hm.to.z, far = Math.max(Math.hypot(dx, dz), hm.L + m.B + cell * 2), a = Math.atan2(dx, dz) + (Date.now() - (b.since || 0)) / 1000 * Math.min(0.5, cell * 5.5 / far) * (calm ? 0.3 : 1);
+      x = hm.x + Math.sin(a) * far; z = hm.z + Math.cos(a) * far; r = a + Math.PI / 2;
+    } else if (b.swim === 'with') { const s = Math.sin(r), c = Math.cos(r), side = Math.sin(T1 * 0.45 + seed) * cell * 0.9, on = Math.sin(T1 * 0.27 + seed) * cell * 1.3; x += c * side + s * on; z += -s * side + c * on; r += Math.cos(T1 * 0.45 + seed) * 0.13; }
+    // It swims there instead of jumping, when it is told something else.
+    const g = m.goal ||= { x, z, r }, dx = x - g.x, dz = z - g.z, d = Math.hypot(dx, dz), go = Math.min(d, Math.max(cell * 9 * dt, d * (1 - Math.exp(-dt * 2)))); if (d > 1e-5) { g.x += dx / d * go; g.z += dz / d * go; }
+    const busy = d > cell * 2.5 ? Math.atan2(dx, dz) : r; g.r += turnTo(g.r, busy) * (1 - Math.exp(-dt * 1.8));
+    const vx = dt ? (g.x - (m.ox ?? g.x)) / dt : 0, vz = dt ? (g.z - (m.oz ?? g.z)) / dt : 0; m.ox = g.x; m.oz = g.z; m.pace = mix(m.pace || 0, Math.hypot(vx, vz), Math.min(1, dt * 2));
+    if (!m.tall && o.children.some(c => c.userData.body)) { const q = o.rotation.clone(), y = o.position.y; o.rotation.set(0, 0, 0); o.updateMatrixWorld(true); const box = new T.Box3().setFromObject(o); m.tall = Math.max(0.1, box.max.y - box.min.y); m.foot = box.min.y - y; o.rotation.copy(q); }
+    const deep = [0.13, 0.52, 1.15][b.deep] ?? 0.13; if (m.dip == null) m.dip = deep; m.dip += (deep - m.dip) * (1 - Math.exp(-dt * 0.9)); if (m.deep != null && m.deep !== b.deep && !calm && Math.min(b.deep, m.deep) < 2) for (let i = 0; i < 4; i++) splash(new T.Vector3(g.x + rnd(m.L), 0, g.z + rnd(m.L)), 14); m.deep = b.deep;
+    const s = Math.sin(g.r), c = Math.cos(g.r), tall = m.tall || cell, lie = (height(g.x + s * m.L * 0.5, g.z + c * m.L * 0.5) + height(g.x - s * m.L * 0.5, g.z - c * m.L * 0.5)) / 2, heave = calm ? 0 : Math.sin(T1 * 0.9 + seed) * 0.035 * tall;
+    o.position.set(g.x, lie * 0.8 - (m.foot || 0) - m.dip * tall + heave, g.z); o.rotation.set(calm ? 0 : Math.sin(T1 * 0.7 + seed) * 0.05, g.r, calm ? 0 : Math.sin(T1 * 0.55 + seed) * 0.05); o.visible = !!m.tall && m.dip < 1.04;
+    m.run += ((b.deep === 2 ? 0 : b.swim === 'still' && m.pace < cell ? 0 : Math.min(0.9, speed * 0.7 + m.pace / (cell * 14))) - m.run) * Math.min(1, dt * 1.5);
+    if (n < MAX) { U.shipP.value[n].set(g.x, g.z, s, c); U.shipD.value[n].set(m.L, m.B, clamp(m.run, 0, 1) * 0.8, 2 + clamp((m.dip - 0.3) / 0.6, 0, 1)); wakeBend(m, dt, flow, U.bend.value[n]); n++; }
+    if (m.run > 0.3 && !calm && m.dip < 0.8 && Math.random() < dt * 7) puff({ x: g.x + s * m.L * 0.7 + rnd(m.B), y: cell * 0.15, z: g.z + c * m.L * 0.7 + rnd(m.B) }, [rnd(cell * 2), cell * (1 + Math.random() * 1.5), rnd(cell * 2)], { size: cell * 0.35, grow: cell * 0.5, life: 0.8, c: [0.95, 0.99, 1], a: 0.45, g: cell * 6 });
+    return n;
+  }
+  // The great eye: the wind dies and the light goes, a darkness wider than the ship lies under her, and it
+  // opens. It stays, looking, until it is closed; then the sea moves again.
+  let eyeOn = false, eyeT = 0, dimmed = 0;
+  function watch(dt, hm) {
+    const st = ctx.sea(), on = !!st?.eye?.on && !!hm; if (on !== eyeOn) { eyeOn = on; eyeT = 0; if (on) { const p = eyeAt(hm); toEye(p); } else whole(5); } eyeT += dt;
+    const ease = (u, to, sec) => { u.value = clamp(u.value + Math.sign(to - u.value) * Math.min(Math.abs(to - u.value), dt / sec), 0, 1); };
+    if (on) { ease(U.eye, 1, 4.5); if (U.eye.value > 0.9) ease(U.lid, 1, 2.6); } else { ease(U.lid, 0, 1.1); if (U.lid.value < 0.01) ease(U.eye, 0, 4); }
+    const e = smooth(U.eye.value); if (e > 0 && hm) {
+      const p = eyeAt(hm), k = Math.min(1, dt * 1.1), a = eyeT - 7; U.eyeP.value.set(p.x, p.z, p.ax, p.az); U.eyeR.value = p.R;
+      // it finds the ship, then goes along her from end to end
+      const X1 = p.R, q = (x, z) => [((x - p.x) * p.ax + (z - p.z) * p.az) / X1, (-(x - p.x) * p.az + (z - p.z) * p.ax) / X1], walk = a > 3 ? Math.sin((a - 3) * 0.5) * 0.7 : 0, [lx, lz] = q(hm.x + Math.sin(hm.r) * hm.L * walk, hm.z + Math.cos(hm.r) * hm.L * walk), look1 = a > 0.5 ? 0.3 : 0, L = U.eyeL.value;
+      L.x += (clamp(lx, -1, 1) * look1 - L.x) * k; L.y += (clamp(lz, -1, 1) * look1 - L.y) * k; L.z += ((a > 0.8 ? 0.62 + 0.08 * Math.sin(eyeT * 0.8) : 1.25) - L.z) * k;
+    }
+    if (e > 0 || dimmed) { const k = 1 - 0.5 * e; t.hemi.intensity = look.hemi[2] * k; t.sun.intensity = look.light[1] * (1 - 0.72 * e); dimmed = e; }
+    return e;
+  }
+  const eyeAt = h => { const R = Math.max(cell * 24, h.L * 3.6), a = h.to.r + 0.55, s = Math.sin(h.to.r), c = Math.cos(h.to.r); return { R, ax: Math.sin(a), az: Math.cos(a), x: h.to.x + c * R * 0.34 + s * R * 0.2, z: h.to.z - s * R * 0.34 + c * R * 0.2 }; };
+  function toEye(p) { // from high up, across the ship
+    measureRoom(); const h = ships.get(ctx.sea().home), x = mix(p.x, h.to.x, 0.3), z = mix(p.z, h.to.z, 0.3), d = clamp(p.R * 1.6 / Math.min(room.high, room.wide * 0.8) / (2 * Math.tan(camera.fov * Math.PI / 360)), p.R, 165); let ax = p.az, az = -p.ax; if (ax * (h.to.x - p.x) + az * (h.to.z - p.z) < 0) { ax = -ax; az = -az; } framed = null; // the eye lies level, the ship on this side of it
+    lookAt(new T.Vector3(x, 0, z), new T.Vector3(x + ax * d * 0.42, d * 0.9, z + az * d * 0.42), 6);
   }
   // Water thrown up on both sides of the bow, and some of it over the deck.
   function slam(m, s, c, k) {
@@ -434,7 +495,7 @@ export function openSea(t) {
   let slide = { x: 0, y: 0 }, room = { x: 0, y: 0, wide: 1.5, high: 1 }, measured = -9, framed = null;
   function measureRoom() { const w = cv.clientWidth || 1, h = cv.clientHeight || 1, c = ctx.covered?.() || {}, l = c.l || 0, r = c.r || 0, b = c.b || 0; measured = now; room = { x: (r - l) / 2, y: b / 2, wide: Math.max(200, w - l - r) / h, high: Math.max(160, h - b) / h }; }
   function aside(dt) {
-    if (now - measured > 0.4) { measureRoom(); if (framed && film && !glide && now - touched > 6 && (Math.abs(framed.y - room.y) > 45 || Math.abs(framed.x - room.x) > 60)) whole(1.2); } const w = cv.clientWidth, h = cv.clientHeight, k = 1 - Math.exp(-dt * 4); if (!w || !h) return;
+    if (now - measured > 0.4) { measureRoom(); if (framed && film && !eyeOn && !glide && now - touched > 6 && (Math.abs(framed.y - room.y) > 45 || Math.abs(framed.x - room.x) > 60)) whole(1.2); } const w = cv.clientWidth, h = cv.clientHeight, k = 1 - Math.exp(-dt * 4); if (!w || !h) return;
     slide.x += (room.x - slide.x) * k; slide.y += (room.y - slide.y) * k; camera.setViewOffset(w, h, Math.round(slide.x), Math.round(slide.y), w, h);
   }
   // Both ships in the picture, seen over the shoulder of whichever side the camera is on now.
@@ -446,13 +507,14 @@ export function openSea(t) {
     lookAt(new T.Vector3(x, a.L * 0.28, z), new T.Vector3(x + ax / m * d * 0.92, Math.max(d * 0.36, a.L * 0.9) * high, z + az / m * d * 0.92), dur);
   }
   const pair = () => { const st = ctx.sea(), h = ships.get(st?.home) || [...ships.values()][0]; if (!h) return null; const f = [...ships].filter(([id, m]) => m !== h && !m.sunk && !st.ships[id]?.gone).map(([, m]) => m).sort((a, b) => Math.hypot(a.to.x - h.to.x, a.to.z - h.to.z) - Math.hypot(b.to.x - h.to.x, b.to.z - h.to.z))[0]; const at = m => ({ ...m, x: m.to.x, z: m.to.z, r: m.to.r }); return [at(h), at(f || h)]; };
-  function focus(a, b) { if (!film || now - touched < 6) return; const p = pair(); if (p) frame(p[0], a === b ? a : p[1], 1.4, a === b ? 1.3 : 0.9); }
+  function focus(a, b) { if (!film || eyeOn || now - touched < 6) return; const p = pair(); if (p) frame(p[0], a === b ? a : p[1], 1.4, a === b ? 1.3 : 0.9); }
   function whole(dur = 1.4) { const p = pair(); if (p) frame(p[0], p[1], dur); else lookAt(new T.Vector3(), new T.Vector3(-14 * cell * 2, 12 * cell, 22 * cell), dur); }
   function deck() { const p = pair(); if (!p) return; const h = p[0], s = Math.sin(h.r), c = Math.cos(h.r); lookAt(new T.Vector3(h.x + s * h.L * 0.1, deckOf(h) , h.z + c * h.L * 0.1), new T.Vector3(h.x - s * h.L * 1.15 + c * h.L * 0.75, h.L * 1.25, h.z - c * h.L * 1.15 - s * h.L * 0.75), 1.4); }
 
   return {
     step, placed, shift() { shifted = true; }, queue, whole, deck, height, filming: () => film, film(v) { film = v; localStorage.setItem('7ds-sea-film', v ? '1' : '0'); },
-    ready: () => ships.size > 0, shipAt: id => { const m = ships.get(id); return m && { x: m.x, z: m.z, r: m.r, moving: !!m.way || m.yaw !== 0 || m.sw !== 0 }; }, // (also used by the browser tests)
+    ready: () => ships.size > 0, shipAt: id => { const m = ships.get(id); return m && { x: m.goal?.x ?? m.x, z: m.goal?.z ?? m.z, r: m.goal?.r ?? m.r, dip: m.dip, seen: m.o?.visible, moving: !!m.way || m.yaw !== 0 || m.sw !== 0 }; }, // (also used by the browser tests)
+    eye: () => ({ dark: U.eye.value, open: U.lid.value }),
     rides: id => tokObjs.get(id)?.userData.ride?.ship || null, busy: () => flying.length > 0,
     close() { dead = true; scene.remove(G); scene.fog = null; G.traverse(o => { o.geometry?.dispose?.(); o.material?.dispose?.(); }); },
   };

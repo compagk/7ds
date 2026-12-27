@@ -386,7 +386,7 @@ function pieceIn(part, n) {
     const diff = Object.keys(n).filter(k => k !== 'updated_at' && k !== 'created_at' && JSON.stringify(n[k]) !== JSON.stringify(old[k]));
     Object.assign(old, n, drag || {});
     if (!diff.length) return;
-    if (diff.every(k => k === 'x' || k === 'y')) { showPieces(part); return; } // a move: the side panel doesn't show places
+    if (diff.every(k => k === 'x' || k === 'y')) { showPieces(part); if (st.sea?.state()) st.sea.draw(); return; } // a move: the side panel doesn't show places
   } else st[part] = [...list, n];
   const my = st, done = () => { if (st !== my) return; showPieces(part); livePanel(part === 'props' ? 'models' : 'tokens'); if (st.sea?.state()) { st.sea.draw(); livePanel('sea'); } };
   if (n.model_id) missingModels().then(done, fail); else done();
