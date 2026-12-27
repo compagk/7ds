@@ -8,7 +8,7 @@ import { brews } from './rules.js';
 import { pinButton } from './screenwin.js';
 import { GROUPS, isStat, groupOf, DISCIPLINES, ABILITIES, CATEGORIES, RARITIES, TIERS, RECHARGE, ROMAN, DICE, bodyOf, summary, limitedIn, limitedOut, tidy } from './brewmodel.js';
 import { linesOf, sortDocument, readAs, TIDY_PROMPT } from './brewsort.js';
-import { itemCard, fillPics, cardPicture, isPic, sealImg } from './itemcard.js';
+import { itemCard, creatureCard, fillPics, cardPicture, isPic, sealImg } from './itemcard.js';
 import { shelves } from './itemlist.js';
 import { readZip } from './zipfile.js';
 
@@ -19,16 +19,17 @@ async function save(g, name, data, id) {
   return id ? q(sb.from(table(g)).update(row).eq('id', id).select().single()) : q(sb.from(table(g)).insert(row).select().single());
 }
 
-// Takes a picture out of storage once no item of the campaign shows it any more (a copy of an item shares it).
+// Takes a picture out of storage once nothing in the campaign shows it any more (a copy shares it).
 async function dropPic(path) {
-  if (!isPic(path) || (await q(sb.from('homebrew').select('id').eq('campaign_id', S.camp.id).eq('data->>pic', path).limit(1))).length) return;
+  if (!isPic(path)) return;
+  for (const t of ['homebrew', 'monsters']) if ((await q(sb.from(t).select('id').eq('campaign_id', S.camp.id).eq('data->>pic', path).limit(1))).length) return;
   await q(sb.storage.from('files').remove([path]));
 }
 const dropLater = path => dropPic(path).catch(e => console.warn('Old picture not removed:', e.message));
-// Saves a picture for an item. The old one goes only after the new one is in place.
+// Saves a picture for an item, a creature or a person. The old one goes only after the new one is in place.
 async function putPic(r, file) {
   const path = await uploadFile(await cardPicture(file), 'gm'), old = r.data.pic;
-  try { await q(sb.from('homebrew').update({ data: { ...r.data, pic: path } }).eq('id', r.id).select('id').single()); } catch (e) { sb.storage.from('files').remove([path]); throw e; }
+  try { await q(sb.from(table(groupOf(r))).update({ data: { ...r.data, pic: path } }).eq('id', r.id).select('id').single()); } catch (e) { sb.storage.from('files').remove([path]); throw e; }
   r.data = { ...r.data, pic: path }; if (old) await dropLater(old);
 }
 
@@ -42,26 +43,26 @@ export async function homebrewPage(m, tab = 'item', focus) {
   const g = GROUPS[tab] ? tab : 'item', G = GROUPS[g];
   const [all, sheets] = await Promise.all([loadAll(), loadSheets(activePlayers())]);
   const rows = all.filter(r => groupOf(r) === g), has = id => [...sheets].filter(([, d]) => brews(d).some(b => b.id === id));
-  const itemHtml = r => {
+  const pictured = g === 'item' || isStat(g), itemHtml = r => {
     const who = has(r.id);
-    return `<div class="${r.id === focus ? 'here' : ''}" data-id="${r.id}">${itemCard(r.name, r.data, { seas: isSeas(), secret: true, empty: '<button class="primary" data-pic>Add a picture</button>',
-      foot: `${who.length ? `<p class="hb-who">On the sheet of ${esc(who.map(([, d]) => d.name).join(', '))}</p>` : ''}<button class="primary" data-give>Give to…</button><button data-edit>Edit</button><button data-copy>Copy</button><button data-pin title="Add to your GM screen">🖥</button><button data-del aria-label="Delete ${esc(r.name)}">🗑</button>` })}</div>`;
+    return `<div class="${r.id === focus ? 'here' : ''}" data-id="${r.id}">${(isStat(g) ? creatureCard : itemCard)(r.name, r.data, { seas: isSeas(), secret: true, empty: '<button class="primary" data-pic>Add a picture</button>',
+      foot: `${r.data.public_name ? `<p class="hb-who">Players see “${esc(r.data.public_name)}”</p>` : ''}${who.length ? `<p class="hb-who">On the sheet of ${esc(who.map(([, d]) => d.name).join(', '))}</p>` : ''}<button class="primary" data-give>Give to…</button><button data-edit>Edit</button><button data-copy>Copy</button>${g === 'npc' ? '<button data-codex title="Adds an entry players can be shown when they meet this person">🏝 Add to NPCs page</button>' : ''}<button data-pin title="Add to your GM screen">🖥</button><button data-del aria-label="Delete ${esc(r.name)}">🗑</button>` })}</div>`;
   }, shelf = g === 'item' ? shelves(rows) : [];
   m.innerHTML = `<div class="pagehead"><div><h1>🧪 Homebrew</h1><p>Your own items, creatures, people and abilities. Players see a piece only once you give it to them.</p></div>
-     <div class="row"><a class="btn" href="${route('homebrew', 'import')}">📄 Add from a document</a>${g === 'item' && rows.length ? '<button id="hbpics">🖼 Add many pictures</button>' : ''}<button class="primary" id="hbnew">➕ New ${G.one}</button></div></div>
+     <div class="row"><a class="btn" href="${route('homebrew', 'import')}">📄 Add from a document</a>${pictured && rows.length ? '<button id="hbpics">🖼 Add many pictures</button>' : ''}<button class="primary" id="hbnew">➕ New ${G.one}</button></div></div>
    ${draft?.cid === S.camp.id ? `<div class="tip">You have ${draft.list.length} entries from “${esc(draft.name)}” waiting to be checked. <a href="${route('homebrew', 'import')}">Go back to them</a></div>` : ''}
    <nav class="tabs">${Object.entries(GROUPS).map(([k, x]) => `<a href="${route('homebrew', k)}" class="${k === g ? 'on' : ''}">${x.icon} ${x.many} <span class="note">${all.filter(r => groupOf(r) === k).length || ''}</span></a>`).join('')}</nav>
    <p class="muted">${esc(G.about)}</p>
    ${rows.length > 8 ? '<label class="fld"><span class="sr">Find</span><input type="search" id="hbfind" placeholder="Find by name or words…"></label>' : ''}
    ${shelf.length > 1 ? `<nav class="hb-jump" aria-label="Go to a kind of item">${shelf.map((s, i) => `<button type="button" data-jump="${i}">${s.title} <span class="note">${s.count}</span></button>`).join('')}</nav>` : ''}
-   ${shelf.length ? `<div class="hb">${shelf.map(s => `<section class="hb-shelf"><h2 tabindex="-1">${s.title}</h2>${s.ranks.map(x => `<details class="hb-rank" open><summary><h3>${sealImg(x.rarity, 30)}${esc(x.rarity || 'No rarity set')} <span class="note">${x.rows.length}</span></h3></summary><div class="hb-items">${x.rows.map(itemHtml).join('')}</div></details>`).join('')}</section>`).join('')}</div><p class="empty" id="hbnone" hidden>No item has those words.</p>` : rows.length ? `<div class="cards hb">${rows.map(r => {
+   ${shelf.length ? `<div class="hb">${shelf.map(s => `<section class="hb-shelf"><h2 tabindex="-1">${s.title}</h2>${s.ranks.map(x => `<details class="hb-rank" open><summary><h3>${sealImg(x.rarity, 30)}${esc(x.rarity || 'No rarity set')} <span class="note">${x.rows.length}</span></h3></summary><div class="hb-items">${x.rows.map(itemHtml).join('')}</div></details>`).join('')}</section>`).join('')}</div><p class="empty" id="hbnone" hidden>No item has those words.</p>` : isStat(g) && rows.length ? `<div class="hb"><div class="hb-items">${rows.map(itemHtml).join('')}</div></div>` : rows.length ? `<div class="cards hb">${rows.map(r => {
     const who = has(r.id);
-    return `<article class="card ${r.id === focus ? 'here' : ''}" data-id="${r.id}"><h3>${esc(r.name)}</h3>${r.data.public_name ? `<p class="note">Players see “${esc(r.data.public_name)}”</p>` : ''}<p class="note">${esc(summary(g, r.data))}</p>
-      <div class="prose hb-text">${esc(isStat(g) ? r.data.text : r.data.text || '')}</div>${r.data.secret ? `<div class="secret prose">${esc(r.data.secret)}</div>` : ''}
+    return `<article class="card ${r.id === focus ? 'here' : ''}" data-id="${r.id}"><h3>${esc(r.name)}</h3><p class="note">${esc(summary(g, r.data))}</p>
+      <div class="prose hb-text">${esc(r.data.text || '')}</div>${r.data.secret ? `<div class="secret prose">${esc(r.data.secret)}</div>` : ''}
       ${who.length ? `<p>${who.map(([, d]) => `<span class="tag ok">On ${esc(d.name)}'s sheet</span>`).join(' ')}</p>` : ''}
-      <div class="row"><button class="small primary" data-give>🎁 Give to…</button><button class="small" data-edit>Edit</button><button class="small" data-copy>Copy</button>${g === 'npc' ? '<button class="small" data-codex title="Adds an entry players can be shown when they meet this person">🏝 Add to NPCs page</button>' : ''}<button class="small" data-pin title="Add to your GM screen">🖥</button><span class="spacer"></span><button class="small ghost" data-del aria-label="Delete ${esc(r.name)}">🗑</button></div></article>`;
+      <div class="row"><button class="small primary" data-give>🎁 Give to…</button><button class="small" data-edit>Edit</button><button class="small" data-copy>Copy</button><button class="small" data-pin title="Add to your GM screen">🖥</button><span class="spacer"></span><button class="small ghost" data-del aria-label="Delete ${esc(r.name)}">🗑</button></div></article>`;
   }).join('')}</div>` : `<div class="empty"><p>No homebrew ${G.many.replace(/^[IC]/, x => x.toLowerCase())} yet.</p></div>`}`;
-  fillPics(m, keptFile); if ($('#hbpics', m)) act($('#hbpics', m), () => manyPics(rows, () => again()));
+  fillPics(m, keptFile); if ($('#hbpics', m)) act($('#hbpics', m), () => manyPics(rows, () => again(), G.one));
   if (focus) $('.here', m)?.scrollIntoView({ block: 'center' });
   const again = () => homebrewPage(m, g);
   act($('#hbnew', m), () => editDialog(g, null, async (name, data) => { await save(g, name, data); toast(`${esc(name)} saved. Use “Give to…” to put it on a sheet.`); again(); }));
@@ -127,8 +128,10 @@ function fields(g, d) {
   if (isStat(g)) return `<div class="grid3">${fld('Armor class', num('ac', d.ac, 0, 40))}${fld('Hit points', num('hp', d.hp, 0, 9999))}${fld('Initiative bonus', num('init', d.init, -10, 30))}${fld('Challenge rating', inp('cr', d.cr, 'maxlength="5" placeholder="3 or 1/2"'))}${fld('Speed', inp('speed', d.speed, 'maxlength="120" placeholder="30 ft., swim 40 ft."'))}${g === 'creature' ? fld('Side', sel('kind', d.kind || 'monster', [['monster', 'Enemy'], ['ally', 'Ally']])) : ''}</div>
     <div class="grid2">${fld('Size and type', inp('type', d.type, `maxlength="120" placeholder="${g === 'npc' ? 'Medium humanoid, harbor pilot' : 'Large beast'}"`))}${fld('Name players see (optional)', inp('public_name', d.public_name, 'maxlength="120" placeholder="Hooded figure"'))}</div>
     <div class="hb-scores">${ABILITIES.map(a => fld(a, num('s_' + a, d.scores?.[a], 1, 40))).join('')}</div>
+    ${fld('First sight: one line on how it looks', inp('tale', d.tale, 'maxlength="300" placeholder="A ripple moves against the current."'))}${fld('Where it lives', area('home', d.home, 2))}
     ${fld('Saves, skills, senses, languages', area('extras', d.extras, 2, 'Skills Stealth +5. Darkvision 60 ft.'))}
     ${fld('Traits and actions', area('body', bodyOf(d), 8, 'Bite. +6 to hit, reach 5 ft. Hit: 2d8+4 piercing damage.'))}
+    ${fld('How to make a friend of it (a player reads this once you give it to them)', area('trust', d.trust, 2))}
     ${fld('Limited abilities to track in a fight, one per line as "Name / uses"', area('abil', limitedOut(d.abilities), 2, 'Ink Cloud / 1'))}`;
   if (g === 'item') return `<div class="grid3">${fld('Kind of item', sel('category', d.category || 'Gear', CATEGORIES))}${fld('Rarity', sel('rarity', d.rarity, RARITIES))}${fld('Value', inp('value', d.value, 'maxlength="60" placeholder="500 Crowns"'))}${fld('Weight (lb)', inp('weight', d.weight, 'type="number" min="0" step="0.01"'))}${usesFields(d)}</div>
     <label class="check"><input type="checkbox" name="attune" ${d.attune ? 'checked' : ''}> Needs attunement</label>
@@ -150,15 +153,15 @@ function readForm(g, form, old) {
   for (const k of ['attune', 'attack', 'addMod']) v[k] = v[k] === 'on';
   if (isStat(g)) {
     v.scores = {}; for (const a of ABILITIES) { if (v['s_' + a]) v.scores[a] = +v['s_' + a]; delete v['s_' + a]; }
-    v.abilities = limitedIn(v.abil); delete v.abil; if (old?.source) v.source = old.source;
+    v.abilities = limitedIn(v.abil); delete v.abil; if (old?.source) v.source = old.source; for (const k of ['tale', 'home', 'trust']) v[k] = v[k].trim();
   }
   return { name, data: tidy(g, v) };
 }
 // r = null for a new one. `done(name, data)` saves it.
 function editDialog(g, r, done) {
-  const withPic = g === 'item' && !r?.raw; // (an entry still being checked has no place to keep one)
+  const withPic = (g === 'item' || isStat(g)) && !r?.raw; // (an entry still being checked has no place to keep one)
   const G = GROUPS[g], d = dialog(`<form id="hbf"><h2>${r?.id || r?.raw ? 'Edit' : 'New'} ${G.one}</h2>${fld('Name', inp('name', r?.name, 'maxlength="120" required'))}${fields(g, r?.data || {})}
-    ${withPic ? `<fieldset class="hb-set hb-picset"><legend>Picture</legend><div class="hb-picbox" id="hbpb"><span class="note">No picture yet</span></div><div><div class="row"><label class="btn fbtn">🖼 <span id="hbpt">Choose a picture</span><input type="file" id="hbpf" accept="image/*"></label><button type="button" id="hbpx">Remove it</button></div><p class="note">You can also drop a picture here. Its middle is cut to the card’s shape, 5 wide by 4 high. Only you and the players you give the item to can open it.</p></div></fieldset>` : ''}
+    ${withPic ? `<fieldset class="hb-set hb-picset"><legend>Picture</legend><div class="hb-picbox" id="hbpb"><span class="note">No picture yet</span></div><div><div class="row"><label class="btn fbtn">🖼 <span id="hbpt">Choose a picture</span><input type="file" id="hbpf" accept="image/*"></label><button type="button" id="hbpx">Remove it</button></div><p class="note">You can also drop a picture here. Its middle is cut to the card’s shape, 5 wide by 4 high. Only you and the players you give this to can open it.</p></div></fieldset>` : ''}
     ${fld('🔒 GM notes (never shown to players)', area('secret', r?.data?.secret, 2))}
     <div class="row end"><button type="button" onclick="this.closest('dialog').close()">Cancel</button><button class="primary">Save</button></div></form>`, { wide: true });
   const cat = $('[name=category]', d), weapon = $('[data-weapon]', d); if (cat) { const f = () => { weapon.hidden = cat.value !== 'Weapon' && !$('[name=die]', d).value; }; cat.onchange = f; f(); }
@@ -166,7 +169,7 @@ function editDialog(g, r, done) {
   if (withPic) {
     const box = $('#hbpb', d), draw = async () => {
       if (shown) URL.revokeObjectURL(shown); shown = next ? URL.createObjectURL(next) : ''; const u = shown || (pic ? await keptFile(pic).catch(() => '') : '');
-      box.innerHTML = u ? `<img src="${esc(u)}" alt="The item’s picture">` : `<span class="note">${pic ? 'The picture could not be loaded.' : 'No picture yet'}</span>`; $('#hbpx', d).hidden = !(next || pic); $('#hbpt', d).textContent = next || pic ? 'Change picture' : 'Choose a picture';
+      box.innerHTML = u ? `<img src="${esc(u)}" alt="The picture">` : `<span class="note">${pic ? 'The picture could not be loaded.' : 'No picture yet'}</span>`; $('#hbpx', d).hidden = !(next || pic); $('#hbpt', d).textContent = next || pic ? 'Change picture' : 'Choose a picture';
     }, take = f => { if (f) reading = (async () => { try { next = await cardPicture(f); await draw(); } catch (x) { fail(x); } })(); };
     $('#hbpf', d).onchange = e => { take(e.target.files[0]); e.target.value = ''; }; $('#hbpx', d).onclick = () => { next = null; pic = ''; draw(); };
     const set = $('.hb-picset', d); set.ondragover = e => { e.preventDefault(); set.classList.add('over'); }; set.ondragleave = () => set.classList.remove('over'); set.ondrop = e => { e.preventDefault(); set.classList.remove('over'); take(e.dataTransfer.files[0]); };
@@ -184,10 +187,11 @@ function editDialog(g, r, done) {
 }
 
 // ---------------------------------------------------------------- many pictures at once
-// Pictures, or a .zip of them, find their item by file name: "first-bell-cutlass.jpg" is First Bell Cutlass.
+// Pictures, or a .zip of them, find their item, creature or person by file name: "first-bell-cutlass.jpg" is First Bell Cutlass.
 const plain = t => t.normalize('NFD').replace(/[\u0300-\u036f’']/g, '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
-function manyPics(rows, done) {
-  const d = dialog(`<form id="hbm"><h2>Add many pictures</h2><p>Name each picture after its item, such as “${esc(rows[0].name)}.jpg”. You can choose the pictures themselves or one .zip with all of them.</p>
+function manyPics(rows, done, one) {
+  const a = /^[aeiou]/i.test(one) || one === 'NPC' ? 'an' : 'a';
+  const d = dialog(`<form id="hbm"><h2>Add many pictures</h2><p>Name each picture after its ${one}, such as “${esc(rows[0].name)}.jpg”. You can choose the pictures themselves or one .zip with all of them.</p>
     <label class="hb-drop"><input type="file" id="hbmf" multiple accept="image/*,.zip"><b>🖼 Choose pictures or a .zip, or drop them here</b></label><div id="hbms" role="status"></div>
     <div class="row end"><button type="button" onclick="this.closest('dialog').close()">Close</button><button class="primary" disabled>Add them</button></div></form>`), form = $('#hbm', d), drop = $('.hb-drop', d), say = $('#hbms', d), go = $('button.primary', d), by = new Map(rows.map(r => [plain(r.name), r]));
   let hits = [], busy = false;
@@ -198,14 +202,14 @@ function manyPics(rows, done) {
       const pics = all.filter(f => /\.(png|jpe?g|webp|gif|avif)$/i.test(f.name) && !/(^|\/)(\.|__MACOSX)/.test(f.name)), lost = []; hits = [];
       for (const f of pics) { const short = f.name.split('/').pop(), r = by.get(plain(short.replace(/\.\w+$/, ''))); if (r && !hits.some(h => h.r === r)) hits.push({ r, f }); else lost.push(short); }
       const old = hits.filter(h => h.r.data.pic).length;
-      say.innerHTML = `<p>${hits.length} of ${pics.length} picture${pics.length === 1 ? '' : 's'} match${hits.length === 1 ? 'es' : ''} an item.</p>${old ? `<label class="check"><input type="checkbox" id="hbmo"> Also change the ${old} that ${old === 1 ? 'has' : 'have'} a picture already</label>` : ''}${lost.length ? `<details class="x"><summary>${lost.length} without an item</summary><p class="note">${esc(lost.join(', '))}</p></details>` : ''}`;
+      say.innerHTML = `<p>${hits.length} of ${pics.length} picture${pics.length === 1 ? '' : 's'} match${hits.length === 1 ? 'es' : ''} ${a} ${one}.</p>${old ? `<label class="check"><input type="checkbox" id="hbmo"> Also change the ${old} that ${old === 1 ? 'has' : 'have'} a picture already</label>` : ''}${lost.length ? `<details class="x"><summary>${lost.length} without ${a} ${one}</summary><p class="note">${esc(lost.join(', '))}</p></details>` : ''}`;
       go.disabled = !hits.length;
     } catch (x) { say.innerHTML = ''; fail(x); } finally { busy = false; }
   };
   $('#hbmf', d).onchange = e => { const l = [...e.target.files]; e.target.value = ''; take(l); };
   drop.ondragover = e => { e.preventDefault(); drop.classList.add('over'); }; drop.ondragleave = () => drop.classList.remove('over'); drop.ondrop = e => { e.preventDefault(); drop.classList.remove('over'); take([...e.dataTransfer.files]); };
   form.onsubmit = async e => {
-    e.preventDefault(); if (busy) return; const list = hits.filter(h => !h.r.data.pic || $('#hbmo', d)?.checked); if (!list.length) { toast('Those items have pictures already. Tick the box to change them.'); return; }
+    e.preventDefault(); if (busy) return; const list = hits.filter(h => !h.r.data.pic || $('#hbmo', d)?.checked); if (!list.length) { toast('Those have pictures already. Tick the box to change them.'); return; }
     busy = true; go.disabled = true; let n = 0; const bad = [], todo = [...list], one = async () => { for (let h; d.open && (h = todo.shift());) { try { await putPic(h.r, new File([await h.f.blob()], h.f.name.split('/').pop())); n++; } catch (x) { console.warn(x); bad.push(h.r.name); } say.innerHTML = `<p>${n} of ${list.length} saved…</p>`; } };
     await Promise.all([one(), one(), one()]); busy = false; if (d.open) closeDialog();
     toast(`${n} picture${n === 1 ? '' : 's'} added.${bad.length ? ` These did not work: ${esc(bad.slice(0, 6).join(', '))}${bad.length > 6 ? ' and more' : ''}.` : ''}`, { err: !!bad.length }); done();
