@@ -947,6 +947,7 @@ body.filming{overflow:hidden}
 .cts{list-style:none;margin:10px 0;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,270px),1fr));gap:8px}.cts>li{display:flex;flex-direction:column;gap:4px}
 .ct{display:flex;align-items:center;justify-content:flex-start;gap:10px;width:100%;flex:1;padding:6px 10px 6px 6px;text-align:left;background:var(--paper);border:1px solid var(--line);border-radius:9px;color:var(--ink)}.ct:hover{border-color:var(--brass);background:var(--brassbg)}
 .ct-t{display:flex;flex-direction:column;gap:2px;min-width:0;overflow-wrap:anywhere}.ct-t .note{line-height:1.25}.ct-none{display:flex;align-items:center;justify-content:center;font-size:26px}.ic-thumb.ic-high{object-position:50% 12%}
+.cr-shelf{margin:18px 0 34px}.cr-shelf>h2{margin:0;padding-bottom:4px;border-bottom:2px solid var(--brass)}.cr-shelf .hb-rank>summary{margin:12px 0 8px}
 .cfind{display:flex;flex-wrap:wrap;gap:8px;align-items:center}.cfind input{flex:1 1 220px}.cfind select{flex:0 1 auto;width:auto;max-width:100%}#cn{margin:8px 0 0}
 #cardsdlg{width:min(1100px,96vw);height:90vh}
 #carddlg{width:min(860px,96vw);padding:18px}#carddlg:has(.one),#handdlg{width:min(440px,96vw)}.cd-x{position:absolute;top:8px;right:8px;z-index:2;min-height:36px;padding:4px 11px}

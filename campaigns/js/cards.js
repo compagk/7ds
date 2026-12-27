@@ -16,7 +16,7 @@ import { cardFor, fillPics, cardPicture, isPic, sealImg, wearCard } from './item
 import { loadItems, homeItem, asBrew, nameFor, find, same, SOURCES } from './itemlist.js';
 import { keepItem, rewardDialog } from './rewards.js';
 import { loadArt, saveArt, artKey } from './cardart.js';
-import { bookStats, foeCard, personCard, mergeCards, keyOf, isShard, godshard, relicCard, sceneCards, findLoot, pickFind, SIZES } from './cardmodel.js';
+import { bookStats, foeCard, personCard, mergeCards, keyOf, isShard, godshard, relicCard, sceneCards, byRealm, byRating, findLoot, pickFind, SIZES } from './cardmodel.js';
 
 const TABS = { scene: ['🎬', 'This scene'], creature: ['🐙', 'Creatures'], npc: ['🧑', 'NPCs'], item: ['💎', 'Items'], unbound: ['🥋', 'Unbound'], godshard: ['✨', 'Godshards'], loot: ['🎲', 'Random loot'], hands: ['🤲', 'Handed out'] };
 const tabOf = c => c.group === 'relic' ? 'godshard' : c.group;
@@ -172,7 +172,15 @@ export async function openCard(c, { done, close } = {}) {
 // ---------------------------------------------------------------- lists of cards
 const thumb = c => isPic(c.data.pic) || c.art ? `<img class="ic-thumb ${isPic(c.data.pic) ? '' : 'ic-high'}" data-itempic="${esc(isPic(c.data.pic) ? c.data.pic : c.art)}" alt="">` : c.group === 'unbound' && c.data.discipline ? `<img class="ic-thumb" src="../assets/art/d-${esc(c.data.discipline.toLowerCase().replace(/ /g, '-'))}.jpg" alt="" loading="lazy">` : `<span class="ic-thumb ct-none" aria-hidden="true">${c.group === 'relic' ? '✨' : GROUPS[c.group]?.icon || '💎'}</span>`;
 const tile = (c, i, more = '') => `<li><button type="button" class="ct" data-c="${i}">${thumb(c)}<span class="ct-t"><b>${esc(c.name)}</b><span class="note">${c.group === 'item' ? sealImg(c.data.rarity, 20) : ''}${esc(c.line || '')}</span>${c.qty > 1 ? `<span class="note">${c.qty} of them</span>` : ''}</span></button>${more}</li>`;
-function tiles(el, list, opts) { wearCard(); el.innerHTML = list.map((c, i) => tile(c, i)).join(''); fillPics(el, keptFile); el.onclick = e => { const b = e.target.closest('[data-c]'); if (b) openCard(list[+b.dataset.c], opts).catch(fail); }; }
+function tiles(el, list, opts, html = list.map((c, i) => tile(c, i)).join('')) { wearCard(); el.innerHTML = html; fillPics(el, keptFile); el.onclick = e => { const b = e.target.closest('[data-c]'); if (b) openCard(list[+b.dataset.c], opts).catch(fail); }; }
+
+// Creatures: sea and land apart, and in each the challenge ratings from low to high. What was folded stays folded, but a search shows all it finds.
+const folded = new Set();
+function shelves(el, list, opts, searching) {
+  const order = [];
+  tiles(el, order, opts, byRealm(list).map(s => `<section class="cr-shelf" data-realm="${s.realm}"><h2>${s.label} <span class="note">${s.cards.length}</span></h2>${s.ranks.map(r => { const id = `${s.realm} ${r.cr}`; return `<details class="hb-rank" data-fold="${esc(id)}" ${folded.has(id) && !searching ? '' : 'open'}><summary><h3>${esc(r.label)} <span class="note">${r.cards.length}</span></h3></summary><ul class="cts">${r.cards.map(c => tile(c, order.push(c) - 1)).join('')}</ul></details>`; }).join('')}</section>`).join(''));
+  if (!searching) $$('[data-fold]', el).forEach(x => { x.firstElementChild.onclick = () => { if (x.open) folded.add(x.dataset.fold); else folded.delete(x.dataset.fold); }; }); // (the click comes before it opens or closes)
+}
 
 // "Cards in this scene" for the adventure guide, the tabletop and the guided run.
 // small: in the narrow guide it starts folded.
@@ -200,7 +208,7 @@ export async function mountCards(el, { tab = 'scene', card = '', page = false } 
   el.innerHTML = `<nav class="tabs" aria-label="Kinds of cards">${keys.map(k => `<${page ? `a href="${route('cards', k)}"` : 'button type="button"'} data-tab="${k}" class="${k === tab ? 'on' : ''}" ${k === tab ? 'aria-current="true"' : ''}>${TABS[k][0]} ${TABS[k][1]}</${page ? 'a' : 'button'}>`).join('')}</nav><div id="cbody"></div>`;
   if (!page) $$('[data-tab]', el).forEach(b => b.onclick = () => move(b.dataset.tab));
   const body = $('#cbody', el), opts = { close: () => { if (page && alive() && card) { card = ''; history.replaceState(history.state, '', route('cards', tab)); } } };
-  const finder = (n, about) => `<div class="cfind"><input type="search" id="cq" placeholder="Find by name or kind…" aria-label="Find a card">${about || ''}</div><p class="note" id="cn" role="status"></p><ul class="cts" id="cl"></ul>`;
+  const finder = (n, about) => `<div class="cfind"><input type="search" id="cq" placeholder="Find by name or kind…" aria-label="Find a card">${about || ''}</div><p class="note" id="cn" role="status"></p>${tab === 'creature' ? '<div id="cl"></div>' : '<ul class="cts" id="cl"></ul>'}`;
 
   if (tab === 'scene') {
     const id = S.camp.current_node, node = id && await q(sb.from('adventure_nodes').select('id,title,content').eq('id', id).maybeSingle()); if (!alive()) return;
@@ -219,10 +227,14 @@ export async function mountCards(el, { tab = 'scene', card = '', page = false } 
   else if (tab === 'hands') await handsTab(body, alive);
   else {
     const G = GROUPS[tab], pictured = (tab === 'creature' || tab === 'npc') && list.length, first = tab === 'unbound' ? c => c.data.discipline || 'Any discipline' : tab === 'godshard' ? c => c.group === 'godshard' ? 'Your techniques' : c.open ? 'Free to give' : 'Held or reserved' : null, kinds = first ? [...new Set(list.map(first))].sort((a, b) => ['Your techniques', 'Free to give', 'Held or reserved'].indexOf(a) - ['Your techniques', 'Free to give', 'Held or reserved'].indexOf(b)) : [];
-    body.innerHTML = finder(0, `${kinds.length > 1 ? `<select id="ckind" aria-label="Which"><option value="">All</option>${kinds.map(k => `<option>${esc(k)}</option>`).join('')}</select>` : ''}${pictured ? '<button type="button" id="cpics">🖼 Add many pictures</button>' : ''}<a class="btn" href="${route('homebrew', tab)}">🧪 Make your own</a>`);
+    // For creatures: which of them are in the chosen realm and of the chosen rating.
+    const realms = tab === 'creature' ? byRealm(list) : [], rated = realms.length ? byRating(list) : [], pick = (id, all, rows) => `<select id="${id}" aria-label="${all[1]}"><option value="${all[0]}">${all[1]}</option>${rows.map(([k, l, n]) => `<option value="${esc(k)}">${esc(l)} (${n})</option>`).join('')}</select>`;
+    const among = (rows, id, key) => new Set(rows.find(x => x[key] === $(id, body)?.value)?.cards || list);
+    body.innerHTML = finder(0, `${realms.length ? pick('crealm', ['all', 'Sea and land'], realms.map(s => [s.realm, s.label, s.cards.length])) + pick('ccr', ['all', 'Any challenge rating'], rated.map(r => [r.cr, r.label, r.cards.length])) : ''}${kinds.length > 1 ? `<select id="ckind" aria-label="Which"><option value="">All</option>${kinds.map(k => `<option>${esc(k)}</option>`).join('')}</select>` : ''}${pictured ? '<button type="button" id="cpics">🖼 Add many pictures</button>' : ''}<a class="btn" href="${route('homebrew', tab)}">🧪 Make your own</a>`);
     const low = list.map(c => `${c.name} ${c.line} ${c.data.type || ''} ${c.data.home || ''}`.toLowerCase());
-    const draw = () => { const ws = $('#cq', body).value.toLowerCase().split(/\s+/).filter(Boolean), k = $('#ckind', body)?.value, got = list.filter((c, i) => ws.every(w => low[i].includes(w)) && (!k || first(c) === k)); tiles($('#cl', body), got, opts); $('#cn', body).textContent = got.length ? `${got.length} card${got.length === 1 ? '' : 's'}` : list.length ? 'No card has those words.' : `No ${G.many} yet.`; };
+    const draw = () => { const ws = $('#cq', body).value.toLowerCase().split(/\s+/).filter(Boolean), k = $('#ckind', body)?.value, there = among(realms, '#crealm', 'realm'), strong = among(rated, '#ccr', 'cr'), got = list.filter((c, i) => ws.every(w => low[i].includes(w)) && (!k || first(c) === k) && there.has(c) && strong.has(c)); if (realms.length) shelves($('#cl', body), got, opts, ws.length > 0); else tiles($('#cl', body), got, opts); $('#cn', body).textContent = got.length ? `${got.length} card${got.length === 1 ? '' : 's'}` : list.length ? 'No card has those words.' : `No ${G.many} yet.`; };
     if (pictured) act($('#cpics', body), async () => (await import('./homebrew.js')).manyPics(list.map(c => ({ name: c.name, card: c, data: { pic: isPic(c.data.pic) ? c.data.pic : c.art } })), () => { forget(); if (alive()) mountCards(el, { tab, page }).catch(fail); }, G.one, savePicture));
+    if (realms.length) $('#crealm', body).onchange = $('#ccr', body).onchange = draw;
     $('#cq', body).oninput = draw; if ($('#ckind', body)) $('#ckind', body).onchange = draw; draw();
   }
   if (card && alive()) { const c = list.find(x => x.key === card || x.id === card); if (c) openCard(c, opts).catch(fail); }

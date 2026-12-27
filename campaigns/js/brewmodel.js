@@ -13,6 +13,7 @@ export const groupOf = row => row.kind || (row.data?.kind === 'npc' ? 'npc' : 'c
 
 export const DISCIPLINES = ['Blade Mastery', 'Iron Body', 'Deadeye', 'Creature Hunter', 'Inventor', 'Spirit Discipline', 'Medicine', 'Hand-to-Hand', 'Shadow Arts', 'Acrobatics', 'Beast Bond', 'Command'];
 export const ABILITIES = ['STR', 'DEX', 'CON', 'INT', 'WIS', 'CHA'];
+export const REALMS = [['sea', '🌊 Sea'], ['land', '🌲 Land'], ['other', '👥 People and others']]; // where the Cards page puts a creature
 export const CATEGORIES = ['Weapon', 'Armor or shield', 'Worn item', 'Consumable', 'Relic', 'Tool', 'Gear'];
 export const RARITIES = ['', 'Common', 'Uncommon', 'Rare', 'Very rare', 'Legendary', 'Unique'];
 export const TIERS = ['Ordinary', 'Major', 'Ultimate'];

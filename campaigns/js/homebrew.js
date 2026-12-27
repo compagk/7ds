@@ -6,7 +6,7 @@ import { loadSheets } from './party.js';
 import { activePlayers } from './fightmodel.js';
 import { brews } from './rules.js';
 import { pinButton } from './screenwin.js';
-import { GROUPS, isStat, groupOf, DISCIPLINES, ABILITIES, CATEGORIES, RARITIES, TIERS, RECHARGE, ROMAN, DICE, bodyOf, summary, limitedIn, limitedOut, tidy } from './brewmodel.js';
+import { GROUPS, isStat, groupOf, DISCIPLINES, ABILITIES, CATEGORIES, REALMS, RARITIES, TIERS, RECHARGE, ROMAN, DICE, bodyOf, summary, limitedIn, limitedOut, tidy } from './brewmodel.js';
 import { linesOf, sortDocument, readAs, TIDY_PROMPT } from './brewsort.js';
 import { itemCard, creatureCard, fillPics, cardPicture, isPic, sealImg } from './itemcard.js';
 import { shelves } from './itemlist.js';
@@ -125,7 +125,7 @@ const area = (n, v, rows, ph = '') => `<textarea name="${n}" rows="${rows}" maxl
 const usesFields = d => fld('Limited uses (empty = no limit)', num('uses', d.uses, 0, 99)) + fld('Uses come back after', sel('recharge', d.recharge || 'long', RECHARGE));
 
 function fields(g, d) {
-  if (isStat(g)) return `<div class="grid3">${fld('Armor class', num('ac', d.ac, 0, 40))}${fld('Hit points', num('hp', d.hp, 0, 9999))}${fld('Initiative bonus', num('init', d.init, -10, 30))}${fld('Challenge rating', inp('cr', d.cr, 'maxlength="5" placeholder="3 or 1/2"'))}${fld('Speed', inp('speed', d.speed, 'maxlength="120" placeholder="30 ft., swim 40 ft."'))}${g === 'creature' ? fld('Side', sel('kind', d.kind || 'monster', [['monster', 'Enemy'], ['ally', 'Ally']])) : ''}</div>
+  if (isStat(g)) return `<div class="grid3">${fld('Armor class', num('ac', d.ac, 0, 40))}${fld('Hit points', num('hp', d.hp, 0, 9999))}${fld('Initiative bonus', num('init', d.init, -10, 30))}${fld('Challenge rating', inp('cr', d.cr, 'maxlength="5" placeholder="3 or 1/2"'))}${fld('Speed', inp('speed', d.speed, 'maxlength="120" placeholder="30 ft., swim 40 ft."'))}${g === 'creature' ? fld('Side', sel('kind', d.kind || 'monster', [['monster', 'Enemy'], ['ally', 'Ally']])) + fld('Place on the Cards page', sel('realm', d.realm, [['', 'By how it moves'], ...REALMS])) : ''}</div>
     <div class="grid2">${fld('Size and type', inp('type', d.type, `maxlength="120" placeholder="${g === 'npc' ? 'Medium humanoid, harbor pilot' : 'Large beast'}"`))}${fld('Name players see (optional)', inp('public_name', d.public_name, 'maxlength="120" placeholder="Hooded figure"'))}</div>
     <div class="hb-scores">${ABILITIES.map(a => fld(a, num('s_' + a, d.scores?.[a], 1, 40))).join('')}</div>
     ${fld('First sight: one line on how it looks', inp('tale', d.tale, 'maxlength="300" placeholder="A ripple moves against the current."'))}${fld('Where it lives', area('home', d.home, 2))}
