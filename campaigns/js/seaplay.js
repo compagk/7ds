@@ -113,12 +113,22 @@ export function seaPlay(api) {
     if (!s.hid) api.send('sea', { props: [{ id, ...to }], tokens: rows.map(([t]) => ({ id: t.id, x: t.x, y: t.y })) });
     await inLine(async () => { await api.savePiece('props', id, to); await Promise.all(rows.map(([t, c]) => api.savePiece('tokens', t.id, c))); });
   }
+  // The board has edges, the sea has none. Before a ship is sent anywhere, a scene that drifted off is brought
+  // back to the middle: every ship and token by the same way, and the 3D picture with them. Returns that way.
+  async function centre() {
+    const h = prop(st()?.home), none = { x: 0, y: 0 }; if (!api.gm || !h || (Math.abs(h.x - 0.5) < 0.12 && Math.abs(h.y - 0.5) < 0.12)) return none;
+    const by = { x: 0.5 - h.x, y: 0.5 - h.y }, to = p => ({ x: Math.max(0, Math.min(1, p.x + by.x)), y: Math.max(0, Math.min(1, p.y + by.y)) }), props = api.props().filter(p => isShip(p.id)).map(p => [p, { ...to(p), turn: p.turn }]), tokens = api.tokens().map(t => [t, to(t)]);
+    for (const [p, a] of props) { Object.assign(p, a); where.set(p.id, { ...a }); sent(p.id, a); } for (const [t, a] of tokens) { Object.assign(t, a); sent(t.id, a); }
+    api.t3()?.sea()?.shift(); api.draw(true);
+    api.send('sea', { shift: true, props: props.filter(([p]) => !st().ships[p.id].hid && !p.hidden).map(([p, a]) => ({ id: p.id, ...a })), tokens: tokens.filter(([t]) => !t.hidden).map(([t, a]) => ({ id: t.id, ...a })) });
+    await inLine(() => Promise.all([...props.map(([p, a]) => api.savePiece('props', p.id, a)), ...tokens.map(([t, a]) => api.savePiece('tokens', t.id, a))])); return by;
+  }
   // Another person's browser moved a ship: ship and crew together, so nobody is left in the water.
   function moved(m) {
     if (!m) return;
     for (const r of m.props || []) { const p = prop(r.id); if (p) { Object.assign(p, r); where.set(r.id, spot(p)); sent(r.id, spot(p)); } }
     for (const r of m.tokens || []) { const t = token(r.id); if (t) { Object.assign(t, r); sent(t.id, { x: t.x, y: t.y }); } }
-    api.draw(true);
+    if (m.shift) api.t3()?.sea()?.shift(); api.draw(true);
   }
   // The DM dragged or turned a ship by hand: whoever is aboard comes along, and the distances are measured again.
   async function dropped(id) {
@@ -147,11 +157,13 @@ export function seaPlay(api) {
   const redrawn = async parts => { await api.reload(parts); api.draw(true); api.panel(); };
   // Lays a ship in one of the eight places round the players' ship, `gap` feet off.
   async function lay(id, bearing, gap, turn) {
+    if (isShip(id)) await centre();
     const s = st(), h = prop(s.home); if (!h || id === s.home) return;
     await moveShip(id, X.spotAt(h, s.ships[s.home], s.ships[id], bearing, gap, G(), turn ?? prop(id).turn));
     await change(x => { gapsIn(x); if (x.ships[id].gap > 15) x.ships[id].grap = x.ships[x.home].grap = false; });
   }
   async function toGap(id, gap) { // in a battle: nearer or farther on the same side, drawing alongside when close
+    await centre();
     const s = st(), h = prop(s.home), p = prop(id); if (!h || !p) return;
     await moveShip(id, X.spotAt(h, s.ships[s.home], s.ships[id], X.closing(X.bearingOf(h, p, G()), gap), gap, G(), h.turn));
   }
@@ -166,6 +178,7 @@ export function seaPlay(api) {
     port: ['↶', 'Turn to port', ''], star: ['↷', 'Turn to starboard', ''], about: ['🔄', 'Come about', 'turn right round'],
   };
   async function steer(k) {
+    await centre();
     const s = st(), h = prop(s.home), hs = s.ships[s.home], id = X.foesOf(s).includes(sel) ? sel : X.nearest(s), p = id && prop(id), os = id && s.ships[id]; if (!h) return;
     const turn = { port: -45, star: 45, about: 180 }[k]; if (turn) return sailHome({ x: h.x, y: h.y, turn: ((h.turn + turn) % 360 + 360) % 360 });
     if (!p) return; const brg = X.bearingOf(p, h, G()), gap = X.gapOf(p, os, h, hs, G());
@@ -329,7 +342,7 @@ export function seaPlay(api) {
     await api.show(b.id, false); toast('The sea is ready. Lay the ships where you want them, then put it on the table.');
   }
   async function addShip(m, hid, side = 'foe') {
-    const dims = await measureShip(m), s = st(), h = prop(s.home), hs = s.ships[s.home], x = X.newShip(short(m.name), side, dims.kind, dims);
+    await centre(); const dims = await measureShip(m), s = st(), h = prop(s.home), hs = s.ships[s.home], x = X.newShip(short(m.name), side, dims.kind, dims);
     const taken = Object.keys(s.ships).filter(i => i !== s.home).map(i => Math.round(X.bearingOf(h, prop(i) || h, G()) / 45) * 45 % 360), b = [225, 135, 315, 45, 90, 270, 180, 0].find(v => !taken.includes(v)) ?? 180, at = X.spotAt(h, hs, x, b, 200, G());
     const p = await newProp(row.board_id, m, dims, at, hid); x.gap = 200;
     await change((a, c) => { a.ships[p.id] = x; c.ships[p.id] = X.newHull(dims.kind); if (hid) X.hideShip(a, c, p.id); }); sel = p.id; where.set(p.id, spot(p)); await api.reload(['props']); api.panel(); return p.id;
@@ -420,7 +433,7 @@ export function seaPlay(api) {
       if (!s.ships[propId] || propId === s.home || !h) return [];
       return [s.ships[propId].hid ? { label: '👁 Show her to the players', run: () => show(propId) } : { label: '🙈 Hide her and her crew', run: () => hide(propId) }, ...X.SPOTS.map(([b, n]) => ({ label: `⛵ ${n}`, run: () => { sel = propId; return lay(propId, b, s.ships[propId].gap ?? 100).then(api.panel); } }))];
     }
-    return ids.map(id => ({ label: `⛵ Sail ${s.ships[id].name} here`, run: async () => { await moveShip(id, { x: at.x, y: at.y, turn: prop(id).turn }); await measure(); api.panel(); } }));
+    return ids.map(id => ({ label: `⛵ Sail ${s.ships[id].name} here`, run: async () => { const by = await centre(), on = v => Math.max(0.08, Math.min(0.92, v)); await moveShip(id, { x: on(at.x + by.x), y: on(at.y + by.y), turn: prop(id).turn }); await measure(); api.panel(); } }));
   }
 
   // ---------------------------------------------------------------- starting and ending a battle
