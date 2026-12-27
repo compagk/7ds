@@ -65,6 +65,7 @@ SB_KEY=... NODE_PATH=$(npm root -g) node journal-e2e.mjs        # the journal: p
 SB_KEY=... NODE_PATH=$(npm root -g) node sound-e2e.mjs          # the soundboard, for the DM and for players who listen in
 SB_KEY=... NODE_PATH=$(npm root -g) node look-e2e.mjs           # a campaign's colors: preview, saving, players, the main pages
 SB_KEY=... NODE_PATH=$(npm root -g) node chat-e2e.mjs           # private chats: adding people, the message box
+SB_KEY=... NODE_PATH=$(npm root -g) node erase-e2e.mjs          # the DM erases chat messages and clears the recent rolls
 SB_KEY=... NODE_PATH=$(npm root -g) node sea-e2e.mjs            # ships at sea on the tabletop: placing ships, directing a battle (MODELS=<folder of .glb files> for real ships)
 SB_KEY=... NODE_PATH=$(npm root -g) node reader-e2e.mjs         # the reading window, and who may open the books (owner, player, another DM, visitor)
 SB_KEY=... NODE_PATH=$(npm root -g) node characters-e2e.mjs     # characters for other games: uploaded rules, building, playing, the GM's pages

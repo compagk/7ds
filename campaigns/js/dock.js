@@ -64,6 +64,7 @@ function onClick(e) {
   else if (act === 'open') openWin(kind, id);
   else if (act === 'del') { const t = st.threads.find(x => x.id === id); import('./chat.js').then(c => c.deleteDm(id, t?.label)).then(ok => { if (ok) dropDm(id); }).catch(fail); }
   else if (act === 'people') import('./chat.js').then(c => c.dmPeople(id, renameDms)).catch(fail);
+  else if (act === 'erase') { const c = S.channels.find(x => x.id === id); if (c) import('./erase.js').then(x => x.eraseChat(c)).catch(fail); }
   else if (act === 'nicks') nickDialog().catch(fail);
   else if (act === 'new') import('./chat.js').then(c => c.newDm(async t => { st.threads = await c.dmThreads(); openWin('dm', t); })).catch(fail);
   else if (act === 'min') { const w = st.wins.find(x => wkey(x) === kind + ':' + id); if (w) { w.min = !w.min; if (!w.min && phone()) fold(w); save(); render(); } }
@@ -108,7 +109,7 @@ function render(fresh = false) {
       s.dataset.w = k; s.setAttribute('role', 'dialog');
       s.innerHTML = w.list
         ? `<header class="cwin-head"><button type="button" class="cwin-t" id="cdockbtn" data-dock="list" aria-expanded="false" title="Chat and private messages">💬 <span class="cwin-name">Chats</span> ${badge(0)}</button></header><div class="cwin-body" id="cdocklist"></div>`
-        : `<header class="cwin-head"><button type="button" class="cwin-t" data-dock="min:${k}" aria-expanded="true" title="Fold or open this chat"><span class="cwin-name"></span> ${badge(0)}</button>${w.kind === 'dm' ? `<button type="button" class="cwin-x cwin-people" data-dock="people:${k}"></button>` : ''}<button type="button" class="cwin-x" data-dock="close:${k}" aria-label="Close this chat">✕</button></header><div class="cwin-body"></div>`;
+        : `<header class="cwin-head"><button type="button" class="cwin-t" data-dock="min:${k}" aria-expanded="true" title="Fold or open this chat"><span class="cwin-name"></span> ${badge(0)}</button>${w.kind === 'dm' ? `<button type="button" class="cwin-x cwin-people" data-dock="people:${k}"></button>` : isGM() ? `<button type="button" class="cwin-x" data-dock="erase:${k}" title="Erase messages for everyone" aria-label="Erase messages">🧹</button>` : ''}<button type="button" class="cwin-x" data-dock="close:${k}" aria-label="Close this chat">✕</button></header><div class="cwin-body"></div>`;
     }
     // In order, the Chats tab first: the row runs right to left. A window already in its place is left
     // alone, because taking it out and putting it back sends its messages to the top.

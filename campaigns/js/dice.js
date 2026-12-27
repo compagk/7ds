@@ -1,5 +1,5 @@
 // Dice roller: every roll is made by the server (roll_dice) and stored where it can't be edited.
-import { sb, S, $, $$, esc, q, toast, fail, act, ago, timeOnly, on, isGM, nameOf, sg } from './core.js';
+import { sb, S, $, $$, esc, q, toast, fail, act, ago, timeOnly, on, isGM, nameOf, sg, rollsFrom, rollShown } from './core.js';
 import { ask, tumble, waits } from './throw.js';
 import { soundOn, setSound } from './dicesound.js';
 import { ABIL, ABNAME, SKILLS, M, PB, saveBonus, skillBonus, weaponAttack, initBonus, GODSHARD_RANKS, UNBOUND_RANKS, brewWeapons } from './rules.js';
@@ -110,16 +110,22 @@ export function wireRoller(root, { asName = () => S.me?.char_name || '', onRolle
   return doRoll;
 }
 
+// The DM's button beside a list of recent rolls.
+export const clearBtn = () => isGM() ? '<button type="button" class="small ghost" data-clear-rolls title="Empty the recent rolls for everyone">🧹 Clear</button>' : '';
+export const wireClear = root => act($('[data-clear-rolls]', root), async () => (await import('./erase.js')).clearRolls());
+
 export async function dicePage(m) {
   const c = isGM() ? null : await myCharacter();
   m.innerHTML = `<div class="pagehead"><div><h1>Dice roller</h1><p>${c ? `Rolling as <b>${esc(c.name)}</b>. Tap any bonus to roll it.` : isGM() ? 'Roll openly, or keep it to yourself with GM only or Private.' : 'Choose a character to get one-tap rolls for your sheet.'}</p></div></div>
    <div class="cols"><div><section class="card">${rollerPanel()}</section>${c ? `<section class="card"><h2>${esc(c.name)}</h2>${quickRolls(c)}</section>` : ''}</div>
-   <section class="card"><h2>Recent rolls</h2><div id="feed"><div class="loading"></div></div></section></div>`;
+   <section class="card"><div class="row"><h2 style="margin:0">Recent rolls</h2><span class="spacer"></span>${clearBtn()}</div><div id="feed"><div class="loading"></div></div></section></div>`;
   const feed = $('#feed');
-  const list = await q(sb.from('dice_rolls').select('*').eq('campaign_id', S.camp.id).order('created_at', { ascending: false }).limit(40));
+  wireClear(m);
+  let list = await q(sb.from('dice_rolls').select('*').eq('campaign_id', S.camp.id).gt('created_at', rollsFrom()).order('created_at', { ascending: false }).limit(40));
   const draw = rows => feed.innerHTML = rows.length ? rows.map(rollCard).join('') : '<p class="muted">No rolls yet.</p>';
   draw(list);
   const add = r => { if (feed.querySelector(`[data-roll-id="${r.id}"]`)) return; list.unshift(r); draw(list.slice(0, 60)); };
   wireRoller(m, { onRolled: r => { add(r); toast(`🎲 <b>${r.total}</b> ${esc(r.label || r.expression)}`); } });
   on('dice_rolls', p => { if (p.eventType === 'INSERT') add(p.new); });
+  on('rolls_cleared', () => { list = list.filter(rollShown); draw(list.slice(0, 60)); });
 }

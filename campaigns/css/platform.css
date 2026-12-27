@@ -424,7 +424,7 @@ body:has(.vtt.gm) #toasts{right:auto;bottom:auto;left:50%;top:190px;transform:tr
 .vd-last{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px}.vd-last b{font-size:17px}
 .vd-vis{font-size:12px}.vd-vis.secret{background:var(--brassbg);border-color:var(--brass)}
 .vdice .tool-pane{padding:0 8px 8px}
-.vdice.line .roller>:not(:nth-child(2)),.vdice.line .tool-h,.vdice.line .tool-feed{display:none}
+.vdice.line .roller>:not(:nth-child(2)),.vdice.line .tool-hr,.vdice.line .tool-feed{display:none}
 .vdice.line .roller>:nth-child(2){margin-top:0!important}
 .vdice.mini{width:auto}.vdice.mini .vtt-toolbox,.vdice.mini .vd-vis,.vdice.mini [data-dmore],.vdice.mini .vd-last{display:none}
 .vfold{border:1px solid var(--line);border-radius:8px;margin:6px 0;background:var(--paper)}
@@ -612,6 +612,7 @@ body.vtt-app .vtt{height:100vh}
 .tool-pane{flex:1;min-height:0;overflow:auto;padding:8px 10px 70px}
 .tool-pane[hidden]{display:none}
 .tool-h{margin:14px 0 6px}
+.tool-hr{align-items:center;margin-top:10px}.tool-hr .tool-h{margin:0}
 .tool-feed .roll{margin-bottom:6px}
 .cdock-sound{margin-top:10px;font-size:14px}
 /* Live pointers and lit characters */

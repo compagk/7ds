@@ -138,6 +138,15 @@ function hookGlobal() {
     }
     renderNav(currentPage);
   });
+  // Messages were erased or the recent rolls cleared: count the unread again, and learn from when on rolls show.
+  on('erased', async () => {
+    const cid = S.camp.id;
+    try {
+      const c = await q(sb.from('campaigns').select('settings').eq('id', cid).single()); if (S.camp?.id !== cid) return;
+      S.camp.settings = { ...S.camp.settings, rolls_cleared: c.settings?.rolls_cleared }; emit('rolls_cleared');
+      await loadUnread(); if (S.camp?.id === cid && $('#nav')) refreshNav();
+    } catch (e) { console.warn('erased', e); }
+  });
   on('win:look', t => { S.camp.settings = { ...S.camp.settings, theme: t }; Looks.campaign(S.camp.id, t); }); // changed in another window of the same person
   on('campaign_members', () => partyNews().catch(e => console.warn('party', e)));
 }
@@ -410,7 +419,7 @@ async function settingsPage(m) {
     e.preventDefault();
     const f = e.target, v = Object.fromEntries(new FormData(f));
     try {
-      const settings = { ...st, starting_level: Math.max(1, Math.min(20, +v.starting_level || 3)), max_level: Math.max(1, Math.min(20, +v.max_level || 20)), allow_import: !!v.allow_import, godshards: !!v.godshards,
+      const settings = { ...st, rolls_cleared: S.camp.settings?.rolls_cleared, starting_level: Math.max(1, Math.min(20, +v.starting_level || 3)), max_level: Math.max(1, Math.min(20, +v.max_level || 20)), allow_import: !!v.allow_import, godshards: !!v.godshards,
         require_approval: !!v.require_approval, house_rules: v.house_rules || '', theme: look(), allowed_peoples: v.game === '7ds' ? $$('[name=pp]:checked', f).map(x => x.value) : [] };
       if (v.game === '7ds') delete settings.game; else settings.game = v.game;
       const patch = { name: v.name.trim(), description: v.description, settings };

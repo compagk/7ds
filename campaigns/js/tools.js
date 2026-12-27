@@ -1,8 +1,8 @@
 // Play tools for the tabletop (chat lives in the docked bar).
 //   dice:  the roller, one-tap rolls from the player's sheet, and the campaign's recent rolls
 //   notes: a GM note to jot in while playing, saved as you type (DM; gm_notes is GM-only on the server)
-import { sb, S, $, $$, esc, q, fail, on, isGM, route, tell } from './core.js';
-import { rollerPanel, wireRoller, rollCard, myCharacter, quickRolls } from './dice.js';
+import { sb, S, $, $$, esc, q, fail, on, isGM, route, tell, rollsFrom, rollShown } from './core.js';
+import { rollerPanel, wireRoller, rollCard, myCharacter, quickRolls, clearBtn, wireClear } from './dice.js';
 
 const NAMES = { dice: '🎲 Dice', notes: '📝 Notes' };
 const DRAW = { dice, notes };
@@ -26,14 +26,16 @@ async function dice(p, { asName } = {}) {
   const c = isGM() ? null : await myCharacter().catch(() => null);
   p.innerHTML = `${rollerPanel({ compact: true })}
     ${c ? `<details class="x"><summary>⚡ One-tap rolls for ${esc(c.name)}</summary>${quickRolls(c)}</details>` : ''}
-    <h4 class="tool-h">Recent rolls</h4><div class="tool-feed"><div class="loading"></div></div>`;
+    <div class="row tool-hr"><h4 class="tool-h">Recent rolls</h4><span class="spacer"></span>${clearBtn()}</div><div class="tool-feed"><div class="loading"></div></div>`;
   const feed = $('.tool-feed', p);
-  const list = await q(sb.from('dice_rolls').select('*').eq('campaign_id', S.camp.id).order('created_at', { ascending: false }).limit(20));
+  wireClear(p);
+  let list = await q(sb.from('dice_rolls').select('*').eq('campaign_id', S.camp.id).gt('created_at', rollsFrom()).order('created_at', { ascending: false }).limit(20));
   const draw = () => { feed.innerHTML = list.length ? list.slice(0, 20).map(rollCard).join('') : '<p class="muted">No rolls yet.</p>'; };
   const add = r => { if (list.some(x => x.id === r.id)) return; list.unshift(r); draw(); };
   draw();
   wireRoller(p, { ...(asName ? { asName } : {}), onRolled: add });
   on('dice_rolls', e => { if (e.eventType === 'INSERT') add(e.new); });
+  on('rolls_cleared', () => { list = list.filter(rollShown); draw(); });
 }
 
 async function notes(p) {

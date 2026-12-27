@@ -1,5 +1,5 @@
 // Campaign chat (channels) and private messages.
-import { sb, S, $, $$, esc, q, toast, fail, act, dialog, closeDialog, fmt, on, isGM, nameOf, route, avatar, uploadFile, hydrateFiles, keptFile, go, timeOnly, confirmBox } from './core.js';
+import { sb, S, $, $$, esc, q, toast, fail, act, dialog, closeDialog, fmt, on, isGM, nameOf, route, avatar, uploadFile, hydrateFiles, keptFile, go, timeOnly, confirmBox, erased } from './core.js';
 import { rollCard } from './dice.js';
 import { readHref, popOut } from './popout.js';
 import { loadUnread, refreshNav } from './campaign.js';
@@ -24,13 +24,14 @@ export async function chatPage(m, channelId, { compact = false, onChannel } = {}
   m.innerHTML = `<div class="chat ${compact ? 'compact' : ''}" data-chview="${ch.id}">
    ${compact ? '' : `<div class="chans" role="navigation" aria-label="Channels"><h4>Channels</h4>${chans.map(c => `<a href="${route('chat', c.id)}" class="${c.id === ch.id ? 'on' : ''}" data-ch="${c.id}"># ${esc(c.name)}${S.unread.channels?.[c.id] && c.id !== ch.id ? `<span class="badge">${S.unread.channels[c.id]}</span>` : ''}</a>`).join('')}
      ${isGM() ? `<button class="small ghost" id="newch" style="margin-top:8px">+ Add channel</button>` : ''}</div>`}
-   <div class="pane"><div class="head">${compact ? `<select id="chsel" aria-label="Channel" style="width:auto">${chans.map(c => `<option value="${c.id}" ${c.id === ch.id ? 'selected' : ''}># ${esc(c.name)}</option>`).join('')}</select>` : `<h3># ${esc(ch.name)}</h3>`}<span class="note">${esc(ch.topic)}</span><span class="spacer"></span>${nickBtn()}<button class="small" id="pins">📌 Pinned</button></div>
+   <div class="pane"><div class="head">${compact ? `<select id="chsel" aria-label="Channel" style="width:auto">${chans.map(c => `<option value="${c.id}" ${c.id === ch.id ? 'selected' : ''}># ${esc(c.name)}</option>`).join('')}</select>` : `<h3># ${esc(ch.name)}</h3>`}<span class="note">${esc(ch.topic)}</span><span class="spacer"></span>${nickBtn()}${isGM() && !compact ? '<button class="small" id="erase" title="Erase messages for everyone">🧹 Erase</button>' : ''}<button class="small" id="pins">📌 Pinned</button></div>
     <div class="msgs" id="msgs" aria-live="polite"><div class="loading"></div></div>
     ${ch.gm_post_only && !isGM() ? `<div class="compose"><p class="note">Only the Dungeon Master posts here.${ch.key === 'dice' ? ' Your public rolls appear here automatically.' : ''}</p></div>` : composer()}
    </div></div>`;
   const view = new MessageView($('#msgs', m), {
     table: 'messages', canPin: isGM(), channel: ch,
     load: before => q(sb.from('messages').select('*').eq('channel_id', ch.id).order('created_at', { ascending: false }).lt('created_at', before || '9999-01-01').limit(50)),
+    left: since => q(sb.from('messages').select('id,created_at').eq('channel_id', ch.id).gte('created_at', since).order('created_at', { ascending: false }).limit(1000)),
     reactions: ids => ids.length ? q(sb.from('message_reactions').select('*').in('message_id', ids)) : []
   });
   wireComposer(m, async (body, extra) => {
@@ -42,7 +43,7 @@ export async function chatPage(m, channelId, { compact = false, onChannel } = {}
   }, view);
   await view.init();
   if (compact) $('#chsel', m).onchange = e => { onChannel?.(e.target.value); chatPage(m, e.target.value, { compact, onChannel }); };
-  act($('#newch', m), newChannel); act($('#nicks', m), () => nickDialog());
+  act($('#newch', m), newChannel); act($('#erase', m), async () => (await import('./erase.js')).eraseChat(ch)); act($('#nicks', m), () => nickDialog());
   $('#pins', m).onclick = async () => {
     const pins = await q(sb.from('messages').select('*').eq('channel_id', ch.id).eq('pinned', true).order('created_at', { ascending: false }));
     dialog(`<h2>Pinned in #${esc(ch.name)}</h2>${pins.length ? pins.map(p => `<div class="msg"><span></span><div><div class="who">${esc(wrote(p))} <small>${esc(new Date(p.created_at).toLocaleString())}</small></div><div class="txt">${fmt(p.body)}</div></div></div>`).join('') : '<p class="muted">Nothing pinned yet.</p>'}<div class="row end"><button onclick="this.closest('dialog').close()">Close</button></div>`, { wide: true });
@@ -55,6 +56,7 @@ export async function chatPage(m, channelId, { compact = false, onChannel } = {}
     else if (p.eventType === 'UPDATE') view.update(p.new);
     else if (p.eventType === 'DELETE') view.remove(p.old.id);
   });
+  on('erased', () => { if (m.isConnected) view.recheck().catch(e => console.warn('erased', e)); });
   on('message_reactions', p => { if (m.isConnected) view.reactionEvent(p); });
   on('dice_rolls', p => { if (p.eventType === 'INSERT') view.rolls.set(p.new.id, p.new); });
   markRead(ch.id);
@@ -200,6 +202,16 @@ class MessageView {
   }
   update(m) { const i = this.msgs.findIndex(x => x.id === m.id); if (i >= 0) { this.msgs[i] = m; this.draw(); } }
   remove(id) { this.msgs = this.msgs.filter(x => x.id !== id); this.draw(); }
+  // Something was erased: ask which of the messages shown here are left, and drop the others.
+  async recheck() {
+    const had = this.msgs; if (!had.length) return;
+    const rows = await this.left(had[0].created_at), left = new Set(rows.map(r => r.id));
+    const from = rows.length < 1000 ? -Infinity : +new Date(rows.at(-1).created_at); // (only as far back as the answer goes)
+    const gone = new Set(had.filter(m => !left.has(m.id) && +new Date(m.created_at) >= from).map(m => m.id));
+    if (!gone.size) return;
+    this.msgs = this.msgs.filter(m => !gone.has(m.id)); this.draw();
+    if (this.msgs.length < 50 && !this.done && !this.busy) await this.older();
+  }
   reactionEvent(p) {
     if (p.eventType === 'INSERT') { if (!this.msgs.some(m => m.id === p.new.message_id)) return; this.reacts.push(p.new); }
     else if (p.eventType === 'DELETE') { this.reacts = this.reacts.filter(r => !(r.message_id === p.old.message_id && r.user_id === p.old.user_id && r.emoji === p.old.emoji)); if (!p.old.message_id) return this.refreshReacts(); }
@@ -229,7 +241,7 @@ class MessageView {
         ${isShare(m) && isGM() ? `<div class="keep"><button class="small ghost" data-keep="${m.id}" title="Keep this on the Handouts & maps page">📜 Save to handouts</button></div>` : ''}
         ${groups ? `<div class="reacts">${groups}</div>` : ''}</div>
         <div class="tools">${this.reactions ? EMOJI.slice(0, 4).map(e => `<button data-react="${e}" data-id="${m.id}" aria-label="React ${e}">${e}</button>`).join('') + `<button data-more="${m.id}" aria-label="More reactions">＋</button>` : ''}<button data-reply="${m.id}" aria-label="Reply">↪</button>
-        ${this.canPin ? `<button data-pin="${m.id}" aria-label="${m.pinned ? 'Unpin' : 'Pin'}">📌</button>` : ''}${m.author === S.user.id && !m.roll_id ? `<button data-edit="${m.id}" aria-label="Edit">✎</button>` : ''}${(m.author === S.user.id && !m.roll_id) || isGM() ? `<button data-del="${m.id}" aria-label="Delete">🗑</button>` : ''}</div></div>`;
+        ${this.canPin ? `<button data-pin="${m.id}" aria-label="${m.pinned ? 'Unpin' : 'Pin'}">📌</button>` : ''}${this.left && m.author === S.user.id && !m.roll_id ? `<button data-edit="${m.id}" aria-label="Edit">✎</button>` : ''}${this.left && ((m.author === S.user.id && !m.roll_id) || isGM()) ? `<button data-del="${m.id}" aria-label="Delete">🗑</button>` : ''}</div></div>`;
       prev = m;
     }
     if (!this.msgs.length) html += '<p class="muted" style="text-align:center">No messages yet. Say ahoy!</p>';
@@ -264,7 +276,7 @@ class MessageView {
         $('#ef', d).onsubmit = async ev => { ev.preventDefault(); try { this.update(await q(sb.from(this.table).update({ body: ev.target.b.value.trim() }).eq('id', m.id).select().single())); closeDialog(); } catch (x) { fail(x); } };
       } else if (t.dataset.del) {
         if (!await confirmBox('Delete this message for everyone?', 'Delete', true)) return;
-        await q(sb.from(this.table).delete().eq('id', t.dataset.del)); this.remove(t.dataset.del);
+        await q(sb.from(this.table).delete().eq('id', t.dataset.del)); this.remove(t.dataset.del); erased();
       }
     } catch (x) { fail(x); }
   }
