@@ -70,7 +70,7 @@ export function spotAt(home, hs, os, bearing, gap, G, turn = home.turn) {
 // Coming close, a ship draws alongside.
 export const closing = (bearing, gap) => { const b = Math.round(norm(bearing) / 45) * 45 % 360; return gap > 60 ? b : b === 0 || b < 180 && b > 0 ? 90 : 270; };
 // Is a token (x, y) on this ship? L and B are the hull; a little beyond it still counts.
-export function onShip(t, p, s, G) { const [a, d] = seen(p, t, G); return Math.abs(a) <= s.L + 0.6 && Math.abs(d) <= s.B + 0.6; }
+export function onShip(t, p, s, G) { if (s.side === 'beast') return false; const [a, d] = seen(p, t, G); return Math.abs(a) <= s.L + 0.6 && Math.abs(d) <= s.B + 0.6; }
 // A token keeps its place on deck when its ship moves from p to n.
 export function carry(t, p, n, G) {
   const [a, d] = seen(p, t, G), [bx, by] = bow(n.turn);
@@ -86,6 +86,24 @@ export const rangeWord = g => g <= 15 ? 'close enough to board' : g <= 100 ? 'ne
 // ------------------------------------------------------------------ ships
 export const newShip = (name, side, kind, dims) => { const h = HULLS[kind]; return { name, side, kind, L: dims.L, B: dims.B, speed: h.speed, hand: h.hand, q: 0, hands: h.hands, gap: null, cond: 'sound', flood: null, mounts: h.mounts.map((k, i) => ({ id: 'm' + (i + 1), k, used: false })) }; };
 export const newHull = kind => { const h = HULLS[kind]; return { ac: h.ac, hull: h.max, max: h.max, thr: h.thr, bundles: 2, shots: 20, patched: false }; };
+// A creature in the sea lies among the ships (side 'beast'), so it is placed, hidden and shown like one, but it
+// has no hull and no guns and takes no turn. deep: 0 up, 1 half out of the water, 2 a dark shape below;
+// swim: 'with' keeps its place beside us, 'round' circles us (since: when it began), 'still' only drifts.
+export const newBeast = (name, dims) => ({ name, side: 'beast', L: dims.L, B: dims.B, deep: 0, swim: 'with', gap: null, cond: 'sound', mounts: [] });
+export const DEPTHS = [['🐉 Up', 'Out of the water'], ['〰️ Half up', 'Half under water'], ['🌑 Below', 'Only a dark shape under the water']], SWIMS = [['with', '🐟 Follows us'], ['round', '🔄 Circles us'], ['still', '⚓ Holds still']];
+const RISE = ['The water bulges and breaks. Something is there!', 'A cry from the masthead: something moves in the water!', 'The water heaves. The ship is not alone.'];
+// Everything as it was when the ship set sail: she is whole, nothing else is in the water, the sky is fair.
+export function calmSea(st, sec) {
+  const h = homeOf(st), n = h.num, y = newHull(h.kind); Object.assign(n, { hull: n.max, bundles: Math.max(n.bundles, y.bundles), shots: Math.max(n.shots, y.shots), patched: false });
+  Object.assign(h, { cond: 'sound', flood: null, stable: false, gap: null }); for (const k of ['grap', 'brace', 'aimed', 'gone']) h[k] = false; for (const m of h.mounts) m.used = false;
+  st.ships = { [st.home]: h }; Object.assign(st, { battle: null, sky: 'day', wx: 'fair', speed: 2, log: [] }); for (const k of ['shot', 'muster', 'crew', 'eye']) delete st[k];
+  for (const k in sec) delete sec[k]; Object.assign(sec, { ships: {}, foes: [], calls: {} });
+}
+// The great eye that opens under the ship. on: it is there now; n: how many times it has come.
+export function theEye(st, on) {
+  if (!!st.eye?.on === on) return false; st.eye = { on, n: (st.eye?.n || 0) + (on ? 1 : 0) };
+  log(st, on ? 'The sails hang slack. The light goes out of the water.' : 'The water clears, and the sea begins to move again.', 'big', on ? [{ f: 'eye' }] : null);
+}
 // Hull numbers: the players' ship keeps them in the open, an enemy's are the DM's.
 export const hullOf = (st, sec, id) => st.ships[id]?.side === 'home' ? st.ships[id].num : sec?.ships?.[id];
 export const condOf = n => !n ? 'sound' : n.hull <= 0 ? 'disabled' : n.hull <= n.max / 4 ? 'crippled' : n.hull <= n.max / 2 ? 'battered' : n.hull <= n.max * 0.75 ? 'weathered' : 'sound';
@@ -117,11 +135,11 @@ export function hideShip(st, sec, id, crew = [], keep = []) {
 export function showShip(st, sec, id, crew = []) {
   const s = st.ships[id], b = st.battle; if (!s?.hid) return false; delete s.hid; delete s.near; delete s.keep;
   if (b) {
-    if (!b.order.some(o => o.k === id)) b.order.push({ k: id, n: s.name, t: 'ship', i: 0 });
+    if (s.side !== 'beast' && !b.order.some(o => o.k === id)) b.order.push({ k: id, n: s.name, t: 'ship', i: 0 });
     for (const f of sec.foes || []) if (crew.includes(f.id) && !b.foes.some(x => x.id === f.id)) b.foes.push({ id: f.id, n: f.n, down: f.hp <= 0, hurt: f.hp < f.max / 2 });
     if (b.foes.length && !b.order.some(o => o.t === 'foes')) b.order.push({ k: 'foes', n: 'The pirates', t: 'foes', i: 0 });
   }
-  log(st, pick(st.sky === 'fog' ? [`A dark shape grows in the fog. It is ${s.name}, ${s.gap} feet off!`] : [`Sail ho! ${s.name} comes into sight, ${s.gap} feet off.`, `A shout from the masthead: a sail! It is ${s.name}, ${s.gap} feet off.`]), 'big'); return true;
+  log(st, pick(s.side === 'beast' ? RISE : st.sky === 'fog' ? [`A dark shape grows in the fog. It is ${s.name}, ${s.gap} feet off!`] : [`Sail ho! ${s.name} comes into sight, ${s.gap} feet off.`, `A shout from the masthead: a sail! It is ${s.name}, ${s.gap} feet off.`]), 'big'); return true;
 }
 export const nearing = st => Object.keys(st.ships).find(id => { const s = st.ships[id]; return s.hid && s.near != null && s.gap != null && s.gap <= s.near; }) || null;
 const dcAgainst = (st, id) => { const s = st.ships[id]; return Math.max(st.wx === 'severe' ? 15 : 10, 10 + (s?.hand || 0) + (s?.q || 0)); };
