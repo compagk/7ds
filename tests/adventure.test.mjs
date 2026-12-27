@@ -56,3 +56,8 @@ test('links, pages and what is here already', () => {
   const nodes = [{ id: 'n1', parent_id: null, kind: 'adventure', title: 't', sort: 0, pack: null }, { id: 'n2', parent_id: 'n1', kind: 'scene', title: 'Two', sort: 0, pack: null }];
   assert.deepEqual([...matchParts(p, nodes)].map(([k, n]) => k + n.id), ['rn1', '2n2']); assert.deepEqual(tidyContent(tidyContent(c)), tidyContent(c));
 });
+test('what a GM adds in the guide comes along, and a part without additions keeps the mark it had', () => {
+  const c = tidyContent({ treasure: [{ qty: 2, item: 'Rope', note: 'In the loft', mine: true }], npcs: [{ name: 'Tam', text: 'x', mine: true }], cards: [{ group: 'relic', name: 'The Spoon', note: 'Hidden', mine: true }, { group: 'evil', name: 'No' }, { group: 'item' }], notes: [{ title: 'Weather', text: 'Rain', mine: true }, {}] });
+  assert.deepEqual(c, { treasure: [{ qty: 2, item: 'Rope', value: '', note: 'In the loft', mine: true }], npcs: [{ name: 'Tam', text: 'x', mine: true }], cards: [{ group: 'relic', name: 'The Spoon', note: 'Hidden', mine: true }], notes: [{ title: 'Weather', text: 'Rain', mine: true }] });
+  assert.deepEqual(tidyContent({ treasure: [{ item: 'Rope' }], checks: [{ dc: 12, skill: 'Luck' }] }), { checks: [{ dc: 12, skill: 'Luck', text: '' }], treasure: [{ qty: 1, item: 'Rope', value: '' }] });
+});

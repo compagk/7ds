@@ -1,5 +1,5 @@
 // Interactive Adventure Guide: Adventure > Chapter > Location > Scene, with progress, decisions and actions.
-import { sb, S, $, $$, esc, q, toast, fail, act, dialog, closeDialog, route, fmt, confirmBox, ago, fileUrl, uploadFile, clean, tell } from './core.js';
+import { sb, S, $, $$, esc, q, toast, fail, act, on, dialog, closeDialog, route, fmt, confirmBox, ago, fileUrl, uploadFile, clean, tell } from './core.js';
 import { chips, entriesFor, namedIn } from './ways.js';
 import { boardsButton, wireBoards } from './questboards.js';
 import { enhanceBook } from './library.js';
@@ -67,6 +67,7 @@ export async function guidePage(m, id) {
   wireNode(m, node); wireBoards(m);
   act($('#addroot', m), () => nodeDialog(null, 'adventure', () => guidePage(m, id)));
   act($('#importb', m), () => importDialog(m));
+  onEdit($('#node', m), () => { const y = scrollY; guidePage(m, id).then(() => scrollTo(0, y), fail); });
   if (node.kind === 'scene' && S.camp.current_node !== id) { S.camp.current_node = id; tell('scene', id); sb.from('campaigns').update({ current_node: id }).eq('id', S.camp.id).then(() => {}); }
 }
 
@@ -129,6 +130,18 @@ export async function spokenPage(id) {
   return r && { title: r.title, passages: spokenIn(r.html || '', true) };
 }
 
+// fn(id) runs when a part of the adventure was changed in an editor (guideedit.js), here or in another window of
+// the DM, for as long as el is on the page. Not while something is being typed in el.
+export function onEdit(el, fn) {
+  const hear = id => { if (!el.isConnected) { off(); removeEventListener('7ds-node', local); return; } if (!(el.contains(document.activeElement) && document.activeElement.matches('textarea,input'))) fn(id); };
+  const local = e => hear(e.detail), off = on('win:node', hear); addEventListener('7ds-node', local);
+}
+// The buttons of the editors, which are loaded when one is pressed for the first time.
+export function wireEdits(el, node, opts) {
+  $$('[data-part],[data-plus],[data-addmenu],[data-editfight],[data-editstep],[data-edithead],[data-editbook],[data-card],[data-move]', el).forEach(b => act(b, async () => (await import('./guideedit.js')).press(b, node, opts)));
+}
+export const CARD_ICON = { creature: '🐙', npc: '🧑', item: '💎', unbound: '🥋' };
+
 const list = (a, f) => (a || []).length ? a.map(f).join('') : '';
 async function nodeHtml(n) {
   const c = n.content || {}; const p = cache.prog.get(n.id) || {};
@@ -137,31 +150,36 @@ async function nodeHtml(n) {
   const prev = i > 0 ? seq[i - 1] : null, next = i >= 0 && i < seq.length - 1 ? seq[i + 1] : null;
   const pageLink = c.page ? `<button class="small" data-pdf="${c.pdf || c.page}" data-doc="${esc(c.source || '')}">📄 Book page ${esc(c.page)}</button>` : '';
   const maps = await Promise.all((c.maps || []).map(async mp => ({ ...mp, url: mp.file_path ? await fileUrl(mp.file_path) : mp.library_path ? await fileUrl('lib:' + mp.library_path) : '' })));
-  const sec = (title, body, icon = '') => body ? `<div class="sec"><h3>${icon} ${title}</h3>${body}</div>` : '';
+  const plus = (k, title) => `<button class="small ghost ge" data-plus="${k}" aria-label="${title}" title="${title}">➕</button>`, pen = (part, what, more = '') => `<button class="small ghost ge" data-part="${part}" aria-label="Edit ${what}" title="Edit">✎</button>${more}`;
+  const sec = (title, body, icon = '', tools = '') => body ? `<div class="sec"><h3>${icon} ${title}${tools ? `<span class="spacer"></span>${tools}` : ''}</h3>${body}</div>` : '';
+  const under = (what, attr) => `<p class="ge-under"><button class="small ghost ge" ${attr}>✎ ${what}</button></p>`, said = spokenOf(c);
   return `<article class="card">
-   <div class="row"><span class="tag">${LABEL[n.kind]}</span>${n.kind === 'scene' ? `<span class="tag ${p.status === 'completed' ? 'ok' : p.status === 'in_progress' ? 'blue' : ''}">${(p.status || 'open').replace('_', ' ')}</span>` : ''}<span class="spacer"></span>${pageLink}<button class="small" id="bm">${p.bookmarked ? '🔖 Bookmarked' : '🔖 Bookmark'}</button><button class="small" id="editn">✎ Edit</button></div>
+   <div class="row"><span class="tag">${LABEL[n.kind]}</span>${n.kind === 'scene' ? `<span class="tag ${p.status === 'completed' ? 'ok' : p.status === 'in_progress' ? 'blue' : ''}">${(p.status || 'open').replace('_', ' ')}</span>` : ''}<span class="spacer"></span>${pageLink}<button class="small" id="bm">${p.bookmarked ? '🔖 Bookmarked' : '🔖 Bookmark'}</button><button class="small" data-move>⇅ Move</button><button class="small" id="editn">✎ Edit it all</button><button class="small primary" data-addmenu>➕ Add to this ${LABEL[n.kind].toLowerCase()}</button></div>
    <h2 style="margin-top:8px">${esc(n.title)}</h2>
    ${c.meta ? `<p class="note">${esc(c.meta)}</p>` : ''}
-   ${c.summary ? `<p class="prose">${fmt(c.summary)}</p>` : ''}
+   ${c.summary ? `<div class="ge-line"><p class="prose">${fmt(c.summary)}</p>${pen('summary', 'the summary')}</div>` : ''}
    ${n.kind === 'scene' ? `<div class="row" style="margin:8px 0">${p.status !== 'in_progress' ? '<button class="small" data-st="in_progress">◐ Mark in progress</button>' : ''}${p.status !== 'completed' ? '<button class="small primary" data-st="completed">● Mark complete</button>' : ''}${p.status !== 'skipped' ? '<button class="small" data-st="skipped">⤼ Skip</button>' : ''}${p.status && p.status !== 'open' ? '<button class="small ghost" data-st="open">Reset</button>' : ''}</div>` : ''}
    <div data-scenecards></div>
-   ${sec('Objectives', c.objectives ? `<div class="prose">${fmt(c.objectives)}</div>` : '', '🎯')}
-   ${sec('Preparation', c.prep ? `<div class="prose">${fmt(c.prep)}</div>` : '', '🧰')}
-   ${list(spokenOf(c), t => `<div class="readaloud">${fmt(t)}</div>`)}
-   ${sec('Maps', maps.length ? `<div class="cards">${maps.map((mp, k) => `<figure style="margin:0">${mp.url ? `<a data-read href="${esc(readHref({ file: mp.file_path || 'lib:' + mp.library_path, title: mp.label }))}"><img src="${esc(mp.url)}" alt="${esc(mp.label)}" style="width:100%;border-radius:8px;border:1px solid var(--line)"></a>` : ''}<figcaption class="note">${esc(mp.label)}${mp.player ? ' · player version' : ' · GM version'}</figcaption>${mp.player || mp.file_path ? `<button class="small" data-reveal="${k}">👁 Reveal to players</button>` : ''}</figure>`).join('')}</div>` : '', '🗺')}
-   ${sec('People here', list(c.npcs, x => `<details class="x"><summary>${esc(x.name)}${x.tag ? ` <span class="note">${esc(x.tag)}</span>` : ''}</summary><div class="prose">${fmt(x.text || '')}${x.stat ? `<div class="statblock prose" style="margin-top:6px">${esc(x.stat)}</div>` : ''}</div></details>`), '🧑')}
-   ${sec('Important dialogue', c.dialogue ? `<div class="prose">${fmt(c.dialogue)}</div>` : '', '💬')}
-   ${sec('Skill checks', list(c.checks, x => `<div style="margin:6px 0"><span class="check">${esc(x.dc ? 'DC ' + x.dc : '')} ${esc(x.skill || '')}</span> ${fmt(x.text || '')}</div>`), '🎲')}
+   ${sec('Objectives', c.objectives ? `<div class="prose">${fmt(c.objectives)}</div>` : '', '🎯', pen('objectives', 'the objectives'))}
+   ${sec('Preparation', c.prep ? `<div class="prose">${fmt(c.prep)}</div>` : '', '🧰', pen('prep', 'the preparation'))}
+   ${list(said, t => `<div class="readaloud">${fmt(t)}</div>`)}${said.length ? under('Edit the read-aloud text', 'data-part="readaloud"') : ''}
+   ${sec('Maps', maps.length ? `<div class="cards">${maps.map((mp, k) => `<figure style="margin:0">${mp.url ? `<a data-read href="${esc(readHref({ file: mp.file_path || 'lib:' + mp.library_path, title: mp.label }))}"><img src="${esc(mp.url)}" alt="${esc(mp.label)}" style="width:100%;border-radius:8px;border:1px solid var(--line)"></a>` : ''}<figcaption class="note">${esc(mp.label)}${mp.player ? ' · player version' : ' · GM version'}</figcaption>${mp.player || mp.file_path || mp.hid ? `<button class="small" data-reveal="${k}">👁 Reveal to players</button>` : ''}</figure>`).join('')}</div>` : '', '🗺', pen('maps', 'the maps', plus('handout', 'Add a handout or map')))}
+   ${sec('People here', list(c.npcs, x => `<details class="x"><summary>${esc(x.name)}${x.tag ? ` <span class="note">${esc(x.tag)}</span>` : ''}</summary><div class="prose">${fmt(x.text || '')}${x.stat ? `<div class="statblock prose" style="margin-top:6px">${esc(x.stat)}</div>` : ''}</div></details>`), '🧑', pen('npcs', 'the people here', plus('npc', 'Add a person')))}
+   ${sec('Creatures, Godshards and abilities here', list(c.cards, (x, i) => `<div class="ge-card"><div><b>${CARD_ICON[x.group] || '✨'} ${esc(x.name)}</b>${x.note ? `<div class="prose">${fmt(x.note)}</div>` : ''}</div><button class="small" data-card="${i}">🃏 Open its card</button></div>`), '', pen('cards', 'the creatures, Godshards and abilities'))}
+   ${list(c.notes, x => sec(esc(x.title || 'Note'), `<div class="prose">${fmt(x.text || '')}</div>`, '📝', pen('notes', 'your sections', plus('notes', 'Add a section'))))}
+   ${sec('Important dialogue', c.dialogue ? `<div class="prose">${fmt(c.dialogue)}</div>` : '', '💬', pen('dialogue', 'the dialogue'))}
+   ${sec('Skill checks', list(c.checks, x => `<div style="margin:6px 0"><span class="check">${esc(x.dc ? 'DC ' + x.dc : '')} ${esc(x.skill || '')}</span> ${fmt(x.text || '')}</div>`), '🎲', pen('checks', 'the skill checks', plus('checks', 'Add a check')))}
    ${sec('Encounters', list(c.encounters, (x, k) => `<details class="x" open><summary>⚔️ ${esc(x.name)}</summary><div>${x.text ? `<div class="prose">${fmt(x.text)}</div>` : ''}${list(foesFor(x), f => `<div class="statblock" style="margin:6px 0"><h4>${esc(f.name)}${f.count > 1 ? ' ×' + f.count : ''}</h4><div class="note">AC ${esc(f.ac ?? '–')} · HP ${esc(f.hp ?? '–')}${f.cr != null ? ' · CR ' + esc(f.cr) : ''}</div>${f.text ? `<div class="prose">${esc(f.text)}</div>` : ''}</div>`)}
-      <button class="primary small" data-launch="${(c.encounters || []).indexOf(x)}">⚔️ Launch encounter</button></div></details>`), '')}
-   ${sec('What might the players do?', list(c.decisions, (x, k) => `<div class="tip"><b>${esc(x.option)}</b>${x.outcome ? `<div class="prose">${fmt(x.outcome)}</div>` : ''}${x.next ? `<a class="btn small" href="${route('adventure', x.next)}">Go to ${esc(cache.nodes.find(z => z.id === x.next)?.title || 'scene')} ›</a>` : ''}<button class="small" data-choose="${(c.decisions || []).indexOf(x)}">✔ They chose this</button></div>`), '🔀')}
-   ${sec('Treasure and rewards', (c.treasure || []).length ? `<ul>${c.treasure.map(t => `<li>${esc(t.qty > 1 ? t.qty + ' × ' : '')}${esc(t.item)}${t.value ? ` <span class="note">(${esc(t.value)})</span>` : ''}</li>`).join('')}</ul><button class="small primary" id="award">🎁 Award to the party</button>` : '', '💰')}
-   ${sec('Rules that come up', c.rules ? `<div class="prose">${fmt(c.rules)}</div>` : '', '📖')}
-   ${c.secrets ? `<div class="secret prose">${fmt(c.secrets)}</div>` : ''}
-   ${sec('If the players do something unexpected', c.improv ? `<div class="tip prose">${fmt(c.improv)}</div>` : '', '🧭')}
-   ${c.html ? `<details class="x" id="booktext"><summary>Full text from the book</summary><div class="book">${clean(c.html)}</div></details>` : c.body ? `<details class="x"><summary>Full text from the book</summary><div class="prose">${fmt(c.body)}</div></details>` : ''}
+      <button class="primary small" data-launch="${(c.encounters || []).indexOf(x)}">⚔️ Launch encounter</button> <button class="small ge" data-editfight="${esc(x.name)}">✎ Edit this fight</button></div></details>`), '', plus('fight', 'Add a fight'))}
+   ${sec('What might the players do?', list(c.decisions, (x, k) => `<div class="tip"><b>${esc(x.option)}</b>${x.outcome ? `<div class="prose">${fmt(x.outcome)}</div>` : ''}${x.next ? `<a class="btn small" href="${route('adventure', x.next)}">Go to ${esc(cache.nodes.find(z => z.id === x.next)?.title || 'scene')} ›</a>` : ''}<button class="small" data-choose="${(c.decisions || []).indexOf(x)}">✔ They chose this</button></div>`), '🔀', pen('decisions', 'the choices', plus('decisions', 'Add a choice')))}
+   ${sec('Treasure and rewards', (c.treasure || []).length ? `<ul>${c.treasure.map(t => `<li>${esc(t.qty > 1 ? t.qty + ' × ' : '')}${esc(t.item)}${t.value ? ` <span class="note">(${esc(t.value)})</span>` : ''}${t.note ? `<div class="note">${esc(t.note)}</div>` : ''}</li>`).join('')}</ul><button class="small primary" id="award">🎁 Award to the party</button>` : '', '💰', pen('treasure', 'the treasure', plus('item', 'Add an item')))}
+   ${sec('Rules that come up', c.rules ? `<div class="prose">${fmt(c.rules)}</div>` : '', '📖', pen('rules', 'the rules'))}
+   ${c.secrets ? `<div class="secret prose">${fmt(c.secrets)}</div>${under('Edit the secrets', 'data-part="secrets"')}` : ''}
+   ${sec('If the players do something unexpected', c.improv ? `<div class="tip prose">${fmt(c.improv)}</div>` : '', '🧭', pen('improv', 'what to do then'))}
+   ${n.kind === 'scene' && c.run?.steps?.length ? `<details class="x ge-steps"><summary>🧭 Pages of the guided run (${c.run.steps.length})</summary><div><ol>${c.run.steps.map((s, i) => `<li><button class="linkish" data-editstep="${i}">${esc(s.title)}</button></li>`).join('')}</ol><button class="small" data-plus="step">➕ Add a page</button></div></details>` : ''}
+   ${c.html ? `<details class="x" id="booktext"><summary>Full text from the book</summary><div class="book">${clean(c.html)}</div>${under('Edit this text', 'data-editbook')}</details>` : c.body ? `<details class="x"><summary>Full text from the book</summary><div class="prose">${fmt(c.body)}</div>${under('Edit this text', 'data-editbook')}</details>` : ''}
    ${ch.length ? `<div class="sec"><h3>In this ${LABEL[n.kind].toLowerCase()}</h3><ul class="list">${ch.map(k => `<li><span class="st">${ICON[rollup(k.id)]}</span><a class="main" href="${route('adventure', k.id)}">${esc(k.title)}</a><span class="tag">${LABEL[k.kind]}</span></li>`).join('')}</ul></div>` : ''}
-   ${KIDS[n.kind] ? `<button class="small" id="addkid">➕ Add ${LABEL[KIDS[n.kind]].toLowerCase()}</button>` : ''}
+   ${KIDS[n.kind] ? `<button class="small" id="addkid">➕ Add ${LABEL[KIDS[n.kind]].toLowerCase()}</button>` : ''} ${n.kind !== 'adventure' ? `<button class="small" id="addnext">➕ New ${LABEL[n.kind].toLowerCase()} after this one</button>` : ''}
   </article>
   ${n.kind === 'scene' ? `<article class="card"><h2>At the table</h2>
    ${(p.decisions || []).length ? `<h3>Decisions made</h3><ul class="act">${p.decisions.map(x => `<li>${esc(x.text)}<time>${esc(ago(x.at))}</time></li>`).join('')}</ul>` : ''}
@@ -191,8 +209,9 @@ function wireNode(m, n, go = id => { location.hash = route('adventure', id); }, 
   import('./cards.js').then(x => x.sceneStrip($('[data-scenecards]', m), n)).catch(e => console.warn('cards', e));
   $$('[data-st]', m).forEach(b => act(b, async () => { await setProgress(n, { status: b.dataset.st }); if (b.dataset.st === 'completed') { const seq = scenesInOrder(); const i = seq.findIndex(s => s.id === n.id); toast('Scene complete.'); if (seq[i + 1]) { go(seq[i + 1].id); return; } } rerender(); }));
   act($('#bm', m), async () => { await setProgress(n, { bookmarked: !(cache.prog.get(n.id)?.bookmarked) }); rerender(); });
-  act($('#editn', m), () => nodeDialog(n, n.kind, rerender));
-  act($('#addkid', m), () => nodeDialog(null, KIDS[n.kind], rerender, n));
+  act($('#editn', m), () => nodeDialog(n, n.kind, rerender)); wireEdits(m, n);
+  act($('#addnext', m), () => nodeDialog(null, n.kind, rerender, cache.nodes.find(x => x.id === n.parent_id), { after: n.id, go }));
+  act($('#addkid', m), () => nodeDialog(null, KIDS[n.kind], rerender, n, { go }));
   $$('[data-pdf]', m).forEach(b => act(b, async () => openBookPage(b.dataset.doc || 'adventure-book', +b.dataset.pdf)));
   $$('[data-launch]', m).forEach(b => act(b, async () => {
     const e = c.encounters[+b.dataset.launch];
@@ -204,13 +223,14 @@ function wireNode(m, n, go = id => { location.hash = route('adventure', id); }, 
     if (x.next) go(x.next); else rerender();
   }));
   $$('[data-reveal]', m).forEach(b => act(b, async () => {
-    const mp = c.maps[+b.dataset.reveal];
+    const mp = c.maps[+b.dataset.reveal], had = mp.hid && await q(sb.from('handouts').select('id').eq('id', mp.hid).maybeSingle());
+    if (!had && !mp.file_path && !mp.library_path) throw new Error('That handout was deleted.');
     let path = mp.file_path;
-    if (!path && mp.library_path) {
+    if (!had && !path && mp.library_path) {
       const blob = await q(sb.storage.from('library').download(mp.library_path));
       path = await uploadFile(new File([blob], mp.library_path.split('/').pop(), { type: blob.type || 'image/jpeg' }), 'gm');
     }
-    const h = await q(sb.from('handouts').insert({ campaign_id: S.camp.id, kind: 'map', title: mp.label, file_path: path }).select().single());
+    const h = had || await q(sb.from('handouts').insert({ campaign_id: S.camp.id, kind: 'map', title: mp.label, file_path: path }).select().single());
     await q(sb.rpc('reveal_handout', { p_handout: h.id, p_audience: 'party', p_users: [], p_announce: true }));
     toast(`${esc(mp.label)} revealed to the party.`);
   }));
@@ -239,7 +259,8 @@ export async function openBookPage(doc, page) {
   popOut({ doc, page });
 }
 
-function nodeDialog(n, kind, done, parent) {
+// after: a new part comes right after this one. go(id) opens it.
+function nodeDialog(n, kind, done, parent, { after, go } = {}) {
   const c = n?.content || {};
   const lines = a => (a || []).join('\n\n');
   const pairs = (a, f) => (a || []).map(f).join('\n');
@@ -249,7 +270,7 @@ function nodeDialog(n, kind, done, parent) {
    ${kind === 'scene' ? `
    <label class="fld"><span>Read-aloud text (separate passages with a blank line)</span><textarea name="readaloud" rows="4">${esc(lines(spokenOf(c)))}</textarea></label>
    <div class="grid2"><label class="fld"><span>Objectives</span><textarea name="objectives" rows="3">${esc(c.objectives || '')}</textarea></label><label class="fld"><span>Preparation</span><textarea name="prep" rows="3">${esc(c.prep || '')}</textarea></label></div>
-   <label class="fld"><span>Skill checks, one per line: "DC 13 Athletics: what happens"</span><textarea name="checks" rows="3">${esc(pairs(c.checks, x => `DC ${x.dc} ${x.skill}: ${x.text || ''}`))}</textarea></label>
+   <label class="fld"><span>Skill checks, one per line: "DC 13 Athletics: what happens"</span><textarea name="checks" rows="3">${esc(pairs(c.checks, x => x.dc ? `DC ${x.dc} ${x.skill || ''}: ${x.text || ''}` : [x.skill, x.text].filter(Boolean).join(': ')))}</textarea></label>
    <label class="fld"><span>People, one per line: "Name: who they are"</span><textarea name="npcs" rows="3">${esc(pairs(c.npcs, x => `${x.name}: ${(x.text || '').replace(/\n/g, ' ')}`))}</textarea></label>
    <label class="fld"><span>Important dialogue</span><textarea name="dialogue" rows="3">${esc(c.dialogue || '')}</textarea></label>
    <label class="fld"><span>Possible decisions, one per line: "What they do => what happens"</span><textarea name="decisions" rows="3">${esc(pairs(c.decisions, x => `${x.option} => ${x.outcome || ''}`))}</textarea></label>
@@ -265,15 +286,19 @@ function nodeDialog(n, kind, done, parent) {
     e.preventDefault(); const f = e.target; const v = Object.fromEntries(new FormData(f));
     try {
       const content = { ...c, summary: v.summary };
+      // A list that was not touched stays exactly as it is: one line can't show all that an entry holds.
+      const kept = k => n && f.elements[k].value === f.elements[k].defaultValue, was = (k, key, name) => (c[k] || []).find(x => x[key] === name) || {};
       if (kind === 'scene') {
         const ln = s => (s || '').split('\n').map(x => x.trim()).filter(Boolean);
         Object.assign(content, {
           readaloud: (v.readaloud || '').split(/\n\s*\n/).map(x => x.trim()).filter(Boolean), spoken: true, objectives: v.objectives, prep: v.prep, dialogue: v.dialogue, rules: v.rules, secrets: v.secrets, improv: v.improv,
-          checks: ln(v.checks).map(l => { const m = l.match(/^DC\s*(\d+)\s*([^:]*):?\s*(.*)$/i); return m ? { dc: +m[1], skill: m[2].trim(), text: m[3] } : { dc: null, skill: '', text: l }; }),
+          checks: ln(v.checks).map(l => { const m = l.match(/^DC\s*(\d+)\s*([^:]*):?\s*(.*)$/i); const x = m ? { dc: +m[1], skill: m[2].trim(), text: m[3] } : { dc: null, skill: '', text: l }; return { ...was('checks', 'text', x.text), ...x }; }),
           npcs: ln(v.npcs).map(l => { const i = l.indexOf(':'); const old = (c.npcs || []).find(x => x.name === (i > 0 ? l.slice(0, i).trim() : l)); return { ...(old || {}), name: i > 0 ? l.slice(0, i).trim() : l, text: i > 0 ? l.slice(i + 1).trim() : '' }; }),
           decisions: ln(v.decisions).map(l => { const [o, r] = l.split('=>'); const old = (c.decisions || []).find(x => x.option === o.trim()); return { ...(old || {}), option: o.trim(), outcome: (r || '').trim() }; }),
-          treasure: ln(v.treasure).map(l => { const m = l.match(/^(?:(\d+)\s*[x×]\s*)?(.*?)(?:\s*\(([^)]*)\))?$/i); return { qty: +m[1] || 1, item: m[2].trim(), value: m[3] || '' }; }),
+          treasure: ln(v.treasure).map(l => { const m = l.match(/^(?:(\d+)\s*[x×]\s*)?(.*?)(?:\s*\(([^)]*)\))?$/i); return { ...was('treasure', 'item', m[2].trim()), qty: +m[1] || 1, item: m[2].trim(), value: m[3] || '' }; }),
         });
+        for (const k of ['checks', 'npcs', 'decisions', 'treasure']) if (kept(k)) content[k] = c[k] || [];
+        if (kept('readaloud')) { if (c.readaloud) content.readaloud = c.readaloud; else delete content.readaloud; if (!c.spoken) delete content.spoken; }
         const foes = ln(v.foes).map(l => { const parts = l.split('/').map(x => x.trim()); const m = parts[0].match(/^(?:(\d+)\s*[x×]\s*)?(.*)$/i); const g = k => parts.find(p => p.toUpperCase().startsWith(k))?.slice(k.length).trim();
           const old = (c.encounters?.[0]?.foes || []).find(x => x.name === m[2].trim()); const foe = { ...(old || {}), count: m[1] ? +m[1] : 1, name: m[2].trim(), ac: g('AC') ? +g('AC') : old?.ac ?? null, hp: g('HP') ? +g('HP') : old?.hp ?? null, cr: g('CR') ?? old?.cr ?? null };
           if (old?.size && (foe.hp !== old.hp || foe.count !== (old.count ?? 1))) delete foe.size; // (the DM's own numbers hold for any party)
@@ -281,14 +306,16 @@ function nodeDialog(n, kind, done, parent) {
         const steps = v.steps.replace(/\r/g, '').trim();
         if (steps !== stepsText(c.run).trim()) { if (steps) content.run = { ...(c.run || {}), steps: stepsFrom(steps, c.run?.steps) }; else delete content.run; }
         const rest = (c.encounters || []).slice(1);
-        content.encounters = foes.length || v.encname ? [{ ...(c.encounters?.[0] || {}), name: v.encname || n?.title || 'Encounter', foes }, ...rest] : rest;
+        if (!(kept('foes') && kept('encname'))) content.encounters = foes.length || v.encname ? [{ ...(c.encounters?.[0] || {}), name: v.encname || n?.title || 'Encounter', foes }, ...rest] : rest;
         const file = f.map?.files?.[0];
         if (file) { const path = await uploadFile(file, 'gm'); content.maps = [...(c.maps || []), { label: file.name.replace(/\.[^.]+$/, ''), file_path: path, player: false }]; }
       }
       const row = { campaign_id: S.camp.id, kind, title: v.title.trim(), content };
       if (n) await q(sb.from('adventure_nodes').update(row).eq('id', n.id));
-      else { const sort = Math.max(0, ...cache.nodes.filter(x => x.parent_id === (parent?.id || null)).map(x => x.sort + 1)); const r = await q(sb.from('adventure_nodes').insert({ ...row, parent_id: parent?.id || null, sort }).select().single()); closeDialog(); location.hash = route('adventure', r.id); return; }
-      closeDialog(); done?.();
+      else { const sort = Math.max(0, ...cache.nodes.filter(x => x.parent_id === (parent?.id || null)).map(x => x.sort + 1)); const r = await q(sb.from('adventure_nodes').insert({ ...row, parent_id: parent?.id || null, sort }).select().single()); closeDialog();
+        if (after) { const row = kids(parent?.id || null); await (await import('./guideedit.js')).place(r.id, parent?.id || null, row.findIndex(x => x.id === after) + 1); }
+        if (go) go(r.id); else location.hash = route('adventure', r.id); return; }
+      closeDialog(); (await import('./guideedit.js')).news(n.id);
     } catch (x) { fail(x); }
   };
   act($('#ndel', d), async () => { if (!await confirmBox(`Delete ${esc(n.title)} and everything inside it?`, 'Delete', true)) return; await q(sb.from('adventure_nodes').delete().eq('id', n.id)); closeDialog(); location.hash = route('adventure', n.parent_id || ''); });
@@ -305,6 +332,7 @@ export async function scenePanel(el, id, { launch } = {}) {
   el.innerHTML = `${seq.length ? '' : `<p class="note">This adventure has no scenes yet. <a href="${route('adventure', id)}" target="_blank" rel="noopener">Add some in the Adventure Guide</a>.</p>`}<div class="row"><select id="scenepick" aria-label="Jump to scene" style="flex:1">${seq.map(s => `<option value="${s.id}" ${s.id === id ? 'selected' : ''}>${ICON[cache.prog.get(s.id)?.status || 'open']} ${esc(pathOf(s.id).slice(1, -1).map(x => x.title).join(' › '))} › ${esc(s.title)}</option>`).join('')}</select><a class="btn small" href="${route('adventure', id)}" target="_blank" rel="noopener">Open full</a></div><div id="node">${await nodeHtml(node)}</div>`;
   const go = nid => { S.camp.current_node = nid; tell('scene', nid); dispatchEvent(new CustomEvent('7ds-scene', { detail: nid })); sb.from('campaigns').update({ current_node: nid }).eq('id', S.camp.id).then(() => {}); return scenePanel(el, nid, { launch }).then(() => el.scrollIntoView({ block: 'nearest' }), fail); };
   wireNode(el, node, go, () => scenePanel(el, id, { launch }).catch(fail), launch);
+  onEdit($('#node', el), () => scenePanel(el, id, { launch }).catch(fail));
   $('#scenepick', el).onchange = e => go(e.target.value);
   $$('a[href*="/adventure/"]', el).forEach(a => { if (a.target === '_blank') return; a.onclick = e => { e.preventDefault(); go(a.getAttribute('href').split('/').pop()); }; });
 }
@@ -331,7 +359,7 @@ export async function sceneView(el, id, pick) {
   if (!node) { el.innerHTML = `<p class="muted">${cache.nodes.length ? 'This scene is no longer in the adventure.' : 'No adventure is loaded yet. Load one in the Adventure guide.'}</p>`; return null; }
   const box = document.createElement('div'); box.innerHTML = await nodeHtml(node);
   const art = box.firstElementChild; art.className = 'gs-scene';
-  $$('button', art).forEach(b => b.remove()); $('h2', art)?.remove();
+  $$('button,.ge-under,.ge-steps', art).forEach(b => b.remove()); $('h2', art)?.remove();
   el.replaceChildren(art);
   $$('a[href*="/adventure/"]', art).forEach(a => { a.onclick = e => { e.preventDefault(); pick(a.getAttribute('href').split('/').pop()); }; });
   const bt = $('#booktext', art);

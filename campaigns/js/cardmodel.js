@@ -151,14 +151,19 @@ export function byRating(cards) {
 export const byRealm = cards => REALMS.map(([realm, label]) => { const here = cards.filter(c => realmOf(c.data) === realm); return { realm, label, cards: here, ranks: byRating(here) }; }).filter(s => s.cards.length);
 
 // ---------------------------------------------------------------- which cards belong to a scene
-// Its foes, its treasure, and everyone and everything its text calls by their full name.
-export function sceneCards(content, cards) {
+// The card of something the DM put into a scene (content.cards: { group, name, id }). The id counts in the campaign
+// it was made in; after an upload somewhere else the name does.
+export const inScene = (cards, x) => (x.id && cards.find(c => c.id === x.id)) || cards.find(c => c.group === x.group && (c.key === keyOf(x.name) || c.also?.some(a => keyOf(a) === keyOf(x.name)))) || null;
+// Its foes, its treasure, what the DM put there, and everyone and everything its text calls by their full name.
+// all: the cards that count only when the DM put them there.
+export function sceneCards(content, cards, all = cards) {
   const c = content || {}, out = [], add = x => { if (x && !out.includes(x)) out.push(x); };
   const find = (n, groups) => { const k = keyOf(n); return cards.find(x => groups.includes(x.group) && (x.key === k || x.also?.some(a => keyOf(a) === k))); };
   for (const e of c.encounters || []) for (const f of e.foes || []) add(find(f.name, ['npc', 'creature']));
   for (const n of c.npcs || []) add(find(n.name, ['npc', 'creature']));
+  for (const x of c.cards || []) add(inScene(all, x));
   const missing = []; for (const t of c.treasure || []) { if (/^[\d,]+\s*(Crown|Sail|Shell|Star|gp|sp|cp)s?$/i.test(t.item || '')) continue; const x = find(t.item, ['item']); if (x) add(x); else if (t.item) missing.push({ group: 'item', key: keyOf(t.item), name: t.item, line: t.value || 'Treasure', gear: true, qty: t.qty || 1, data: { text: '', value: t.value || '' }, from: 'Adventure' }); }
-  const text = [c.html && plainText(c.html), c.summary, c.objectives, c.prep, c.dialogue, c.secrets, c.improv, ...(c.readaloud || []), ...(c.checks || []).map(x => x.text), ...(c.decisions || []).map(x => `${x.option} ${x.outcome}`), ...(c.run?.steps || []).map(s => `${s.title}. ${s.do || ''}`), ...(c.encounters || []).map(e => e.text)].filter(Boolean).join('\n').replace(/[’]/g, "'");
+  const text = [c.html && plainText(c.html), c.summary, c.objectives, c.prep, c.dialogue, c.secrets, c.improv, ...(c.readaloud || []), ...(c.checks || []).map(x => x.text), ...(c.decisions || []).map(x => `${x.option} ${x.outcome}`), ...(c.notes || []).map(x => `${x.title || ''}. ${x.text || ''}`), ...(c.run?.steps || []).map(s => `${s.title}. ${s.do || ''}`), ...(c.encounters || []).map(e => e.text)].filter(Boolean).join('\n').replace(/[’]/g, "'");
   for (const x of cards) if (!x.common && names(text, x.name.replace(/[’]/g, "'"))) add(x);
   return [...out, ...missing];
 }

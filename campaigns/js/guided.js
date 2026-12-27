@@ -8,7 +8,7 @@
 // the book, because ids change when an adventure is loaded into a campaign. A scene without steps of its
 // own gets them from what it does have (runOf), so homebrew adventures can be run this way too.
 import { sb, S, $, $$, esc, q, toast, fail, act, on, tell, route, fmt } from './core.js';
-import { loadTree, scenesInOrder, pathOf, questOf, setProgress, statusOf, spokenOf, openFight } from './adventure.js';
+import { loadTree, scenesInOrder, pathOf, questOf, setProgress, statusOf, spokenOf, openFight, wireEdits, onEdit, CARD_ICON } from './adventure.js';
 import { foesFor, partyLevels } from './fightmodel.js';
 import { difficulty } from './combat.js';
 import { cutDialog, clock } from './intro.js';
@@ -26,7 +26,7 @@ export function runOf(c, title = '') {
   add('People here', lines(c.npcs, x => `${x.name}: ${String(x.text || '').replace(/\s+/g, ' ').slice(0, 220)}`));
   add('What they may try', lines(c.checks, x => x.text && /\bDC\b/.test(x.text) ? x.text : `${x.dc ? `DC ${x.dc} ` : ''}${x.skill || ''}${x.text ? ': ' + x.text : ''}`));
   for (const e of c.encounters || []) add(e.name, 'Start it if it comes to this.', { fight: e.name });
-  add('Treasure and rewards', lines(c.treasure, t => `${t.qty > 1 ? t.qty + ' × ' : ''}${t.item}${t.value ? ` (${t.value})` : ''}`));
+  add('Treasure and rewards', lines(c.treasure, t => `${t.qty > 1 ? t.qty + ' × ' : ''}${t.item}${t.value ? ` (${t.value})` : ''}${t.note ? `. ${t.note}` : ''}`));
   if (!steps.length) steps.push({ title: title || 'This scene', do: c.summary || 'Nothing is written for this scene yet. Play it your way, or add steps with Edit in the adventure guide.' });
   const ways = c.decisions || [];
   return { steps, off: [...(c.improv ? [{ if: 'They do something unexpected', do: c.improv }] : []), ...ways.filter(d => d.outcome).map(d => ({ if: d.option, do: d.outcome, id: d.next }))], next: ways.filter(d => d.next).map(d => ({ label: d.option, id: d.next })) };
@@ -86,6 +86,20 @@ export async function keepPlace() {
   if (!await sitting()) return; // nobody has moved in the guide since it was last kept
   const { id, v } = await loadState(); if (!v) return;
   const next = ending(v); await q(sb.from('gm_notes').update({ body: JSON.stringify(next) }).eq('id', id).eq('campaign_id', S.camp.id)); tell('guide', next);
+}
+
+// What the DM added to a scene (guideedit.js), where the scene's own steps don't mention it.
+function addedHtml(c, hand) {
+  const own = !!c.run?.steps?.length, mine = k => own ? (c[k] || []).filter(x => x.mine) : [], out = [];
+  const li = (part, icon, name, body = '', more = '') => out.push(`<li><div class="main"><b>${icon} ${esc(name)}</b>${body.length > 260 ? `<details><summary>${text(body.slice(0, 160).trimEnd())}…</summary><div>${text(body)}</div></details>` : body ? `<div>${text(body)}</div>` : ''}${more}</div><button type="button" class="small ghost ge" data-part="${part}" aria-label="Edit ${esc(name)}" title="Edit">✎</button></li>`), lines = (...a) => a.filter(Boolean).join('\n');
+  for (const x of c.notes || []) li('notes', '📝', x.title || 'Note', x.text);
+  for (const x of mine('npcs')) li('npcs', '🧑', x.name, lines(x.tag, x.text));
+  (c.cards || []).forEach((x, i) => li('cards', CARD_ICON[x.group] || '✨', x.name, x.note, `<div><button type="button" class="small" data-card="${i}">🃏 Open its card</button></div>`));
+  for (const x of mine('treasure')) li('treasure', '💎', (x.qty > 1 ? x.qty + ' × ' : '') + x.item, lines(x.value, x.note));
+  for (const x of mine('checks')) li('checks', '🎲', [x.dc && 'DC ' + x.dc, x.skill].filter(Boolean).join(' ') || 'Check', x.text);
+  for (const x of mine('decisions')) li('decisions', '🔀', x.option, x.outcome);
+  for (const x of mine('maps')) li('maps', '🖼', x.label, '', hand.has(x.label) ? `<div><button type="button" class="small" data-show="${esc(x.label)}">Show it to the players</button></div>` : '');
+  return out.length ? `<section class="gr-mine" aria-label="What you added"><h3>What you added</h3><ul class="list">${out.join('')}</ul></section>` : '';
 }
 
 const SAID = { fight: '⚔️ ', map: '🗺 ', show: '🖼 ' };
@@ -187,7 +201,7 @@ export async function guidedPanel(el, { launch = openFight, table = null } = {})
   const boardState = e => !e.board?.id ? 'gone' : table ? table.state(e.board.id) : 'shut';
   const openButton = (e, name) => boardState(e) === 'gone' ? '' : boardState(e) === 'shut' ? `<button class="primary small" data-openb="${e.board.id}" title="Only you see it until you put it on the table">🗺 ${name}</button>`
     : boardState(e) === 'open' ? `<button class="primary small" data-showb="${e.board.id}" title="Show it to the players. The party arrives in its starting place.">🎲 Put on the table</button>` : '<span class="tag ok">on the table</span>';
-  const fightBox = e => `<div class="gr-fight">${boardState(e) === 'gone' ? `<button class="primary small" data-fight="${esc(e.name)}">⚔️ ${esc(e.name)}</button>` : `<b>⚔️ ${esc(e.name)}</b><div class="row">${openButton(e, 'Open this encounter')}<button class="small" data-fight="${esc(e.name)}">⚔️ Start the fight</button></div>`}<div>${fightLine(e)}</div>${e.text ? `<details><summary>How it goes, and other ways through</summary><div>${text(e.text)}</div></details>` : ''}</div>`;
+  const fightBox = e => `<div class="gr-fight">${boardState(e) === 'gone' ? `<button class="primary small" data-fight="${esc(e.name)}">⚔️ ${esc(e.name)}</button>` : `<b>⚔️ ${esc(e.name)}</b><div class="row">${openButton(e, 'Open this encounter')}<button class="small" data-fight="${esc(e.name)}">⚔️ Start the fight</button></div>`}<div>${fightLine(e)} <button class="small ghost ge" data-editfight="${esc(e.name)}" aria-label="Edit ${esc(e.name)}" title="Edit this fight">✎</button></div>${e.text ? `<details><summary>How it goes, and other ways through</summary><div>${text(e.text)}</div></details>` : ''}</div>`;
   // The scene's encounters, at the top of every step, so none has to be looked for.
   const encounterBar = list => {
     const own = list.filter(e => boardState(e) !== 'gone'); if (!own.length) return '';
@@ -205,7 +219,7 @@ export async function guidedPanel(el, { launch = openFight, table = null } = {})
   const offHtml = () => `<section class="gr-off" aria-label="Off the path"><h3>↪ They went off track</h3>
     <p class="note">Your place is kept. Wherever you go from here, one button brings you back to this step.</p>
     ${run && st.at.node && run.back ? `<div class="gr-nudge"><b>To bring them back</b><p>${text(run.back)}</p></div>` : ''}
-    ${run && st.at.node && run.off.length ? `<h4>If they…</h4>${run.off.map((o, i) => { const id = idFor(o); return `<details class="x"><summary>${esc(o.if)}</summary><div><p>${text(o.do)}</p><div class="row">${id ? `<button class="small primary" data-offgo="${i}">Go to ${esc(title(id))}</button>` : ''}<button class="small" data-happened="${i}">✔ Note that this happened</button></div></div></details>`; }).join('')}` : ''}
+    ${run && st.at.node && run.off.length ? `<h4>If they… <button class="small ghost ge" data-part="run.off" aria-label="Edit the ways off the path" title="Edit">✎</button></h4>${run.off.map((o, i) => { const id = idFor(o); return `<details class="x"><summary>${esc(o.if)}</summary><div><p>${text(o.do)}</p><div class="row">${id ? `<button class="small primary" data-offgo="${i}">Go to ${esc(title(id))}</button>` : ''}<button class="small" data-happened="${i}">✔ Note that this happened</button></div></div></details>`; }).join('')}` : ''}
     <h4>Somewhere else in the adventure</h4>${scenePick()}
     <h4>Somewhere of your own</h4><form class="row" id="grfree"><input name="t" maxlength="120" required placeholder="The smuggler’s cousin’s boat" aria-label="Name this detour" style="flex:1"><button class="small">Start the detour</button></form>
     <div class="row end"><button class="small" data-mode="">Close</button></div></section>`;
@@ -234,7 +248,7 @@ export async function guidedPanel(el, { launch = openFight, table = null } = {})
     const all = scenesInOrder(), i = all.findIndex(s => s.id === st.at.node), after = all[i + 1];
     if (!ways.length && after && !st.back.length) ways.push({ label: title(after.id), id: after.id });
     const back = st.back.length ? `<button class="primary" data-return>↩ Return to ${esc(place(st.back[st.back.length - 1]))}</button>` : '';
-    return `<section class="gr-next"><h3>${back ? 'When this detour is over' : 'Where next?'}</h3>${back}${ways.length ? `<div class="gr-ways">${ways.map((w, k) => `<button class="${!back && k === 0 ? 'primary' : ''}" data-go="${w.id}"><span>${esc(w.label)}${w.when ? `<small>${esc(w.when)}</small>` : ''}</span><span aria-hidden="true">›</span></button>`).join('')}</div>` : back ? '' : '<p class="muted">This is the end of the adventure as written.</p>'}</section>`;
+    return `<section class="gr-next"><h3>${back ? 'When this detour is over' : 'Where next?'} <button class="small ghost ge" data-part="run.next" aria-label="Edit the ways on" title="Edit">✎</button></h3>${back}${ways.length ? `<div class="gr-ways">${ways.map((w, k) => `<button class="${!back && k === 0 ? 'primary' : ''}" data-go="${w.id}"><span>${esc(w.label)}${w.when ? `<small>${esc(w.when)}</small>` : ''}</span><span aria-hidden="true">›</span></button>`).join('')}</div>` : back ? '' : '<p class="muted">This is the end of the adventure as written.</p>'}</section>`;
   };
 
   function draw() {
@@ -261,7 +275,7 @@ export async function guidedPanel(el, { launch = openFight, table = null } = {})
           <p class="note">Stuck? Give them one person who wants something, one thing in the way, and one reason to go back.</p>
           ${panelHtml}
           <section class="gr-next"><button class="primary" data-return>↩ Return to ${esc(place(from || {}))}</button></section>`
-      : `<header><p class="note">${esc(pathOf(node.id).slice(-2, -1).map(x => x.title).join(''))}${run.time ? ` · ${esc(run.time)}` : ''}</p><h2>${esc(title(node.id))}</h2>${run.goal ? `<p class="gr-goal">🎯 ${esc(run.goal)}</p>` : ''}</header>
+      : `<header><p class="note">${esc(pathOf(node.id).slice(-2, -1).map(x => x.title).join(''))}${run.time ? ` · ${esc(run.time)}` : ''}</p><div class="gr-h"><h2>${esc(title(node.id))}</h2><button class="small ghost ge" data-edithead aria-label="Edit the heading" title="Edit the title, goal and time">✎</button></div>${run.goal ? `<p class="gr-goal">🎯 ${esc(run.goal)}</p>` : ''}</header>
         ${encounterBar(fights.filter(e => e !== fight))}
         <div data-scenecards></div>
         <ol class="gr-steps" aria-label="Steps">${steps.map((x, k) => `<li><button type="button" data-step="${k}" class="${k < i ? 'done' : k === i ? 'on' : ''}" ${k === i ? 'aria-current="step"' : ''} title="${esc(x.title)}" aria-label="Step ${k + 1}: ${esc(x.title)}">${k < i ? '✓' : k + 1}</button></li>`).join('')}</ol>
@@ -272,7 +286,9 @@ export async function guidedPanel(el, { launch = openFight, table = null } = {})
           ${(s.board && !own) || s.show?.length ? `<div class="gr-tools">${s.board && !own ? `<button class="small ${board ? '' : 'primary'}" data-map ${board ? 'disabled' : ''}>${SAID.map}${board ? `${esc(s.board.name)} is on the table` : `Put ${esc(s.board.name)} on the table`}</button>${board && table.partyMissing() ? '<button class="small primary" data-party>👥 Put the party on it</button>' : ''}` : ''}
             ${(s.show || []).map(h => `<button class="small" data-show="${esc(h)}" ${hand.has(h) ? '' : 'disabled title="This handout is not in the campaign. Add the book’s handouts from Handouts & maps."'}>${SAID.show}Show: ${esc(h.replace(/^[A-Z][A-Z0-9 \/-]*·\s*/, ''))}</button>`).join('')}</div>` : ''}
           ${s.challenge ? counter(s.challenge, i) : ''}
-          ${fight ? fightBox(fight) : ''}</article>
+          ${fight ? fightBox(fight) : ''}
+          <div class="gr-edit"><button class="small ghost" data-editstep="${i}">✎ Edit this page</button><button class="small ghost" data-addmenu>➕ Add to this scene</button></div></article>
+        ${addedHtml(c, hand)}
         ${i === steps.length - 1 ? nextHtml() : ''}
         ${panelHtml}
         ${rest.length ? `<details class="x"><summary>Other fights in this scene (${rest.length})</summary><div>${rest.map(fightBox).join('')}</div></details>` : ''}
@@ -285,6 +301,7 @@ export async function guidedPanel(el, { launch = openFight, table = null } = {})
   }
 
   function wire({ i, s, steps, free }) {
+    if (node && !free) wireEdits(el, node, { step: i });
     const c = node?.content || {}, step = k => change({ at: { ...st.at, step: k } });
     const all = (sel, fn) => $$(sel, el).forEach(b => act(b, () => fn(b)));
     all('[data-step]', b => step(+b.dataset.step)); all('[data-prev]', pageBack); all('[data-next]', async () => { await step(i + 1); await begin(node.id); });
@@ -344,6 +361,12 @@ export async function guidedPanel(el, { launch = openFight, table = null } = {})
   if (!going) reopen();
   // Ended from the table's bar before moving on from the page it opened on: the place they had got to stays too.
   panel = { alive, keep: () => left ? null : keep() };
+  // A scene was changed in an editor, here or in another window. A new or moved page is the one they are on now.
+  onEdit(el, async id => { try {
+    const [t, hs] = await Promise.all([loadTree(), q(sb.from('handouts').select('id,title').eq('campaign_id', S.camp.id).order('created_at'))]); if (!alive()) return;
+    nodes = t.nodes; hand = new Map(); for (const h of hs) if (!hand.has(h.title)) hand.set(h.title, h.id); if (id === node?.id) node = null; if (scenesInOrder().length) await show(); loadPages().catch(e => console.warn(e));
+  } catch (x) { fail(x); } });
+  const stepped = e => alive() ? st.at.node === e.detail.node && change({ at: { ...st.at, step: e.detail.step } }).catch(fail) : removeEventListener('7ds-step', stepped); addEventListener('7ds-step', stepped);
   await show(); loadPages().catch(e => console.warn(e)); // (without them the list still opens every scene)
   const moved = id => { if (!alive() || !order.some(n => n.id === id)) return; drift = id && st.at.node && id !== st.at.node ? id : null; draw(); };
   const stop = on('win:guide', v => { if (!alive()) return stop(); if (!good(v)) return; const typing = el.contains(document.activeElement) && document.activeElement.matches('textarea,input'); st = good(v); left = null; drift = null; if (!typing) show().catch(fail); });

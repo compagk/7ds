@@ -27,6 +27,7 @@ const KEEP = 60e3; let deck = null, goods = null;
 const again = d => d && d.cid === S.camp.id && Date.now() - d.at < KEEP;
 const hold = p => { const d = { cid: S.camp.id, at: Date.now(), p }; p.catch(() => { if (deck === d) deck = null; if (goods === d) goods = null; }); return d; };
 const forget = () => { deck = goods = null; };
+export const forgetCards = forget;
 // What the books say doesn't change while the page is open.
 let book = null;
 async function fromBooks() {
@@ -64,7 +65,7 @@ export function loadDeck() {
   return deck.p;
 }
 // Every item, for the Items tab and the loot roll.
-function loadGoods() {
+export function loadGoods() {
   if (!again(goods)) goods = hold((async () => {
     const d = await loadItems({ sb, q, camp: S.camp }); return { ...d, cards: d.list.map(it => itemCardOf(it, d)) };
   })());
@@ -182,10 +183,12 @@ function shelves(el, list, opts, searching) {
   if (!searching) $$('[data-fold]', el).forEach(x => { x.firstElementChild.onclick = () => { if (x.open) folded.add(x.dataset.fold); else folded.delete(x.dataset.fold); }; }); // (the click comes before it opens or closes)
 }
 
+// Abilities have everyday names, so only the ones the DM put there count.
+const cardsHere = (node, cards) => sceneCards(node.content, cards.filter(c => c.group !== 'unbound' && c.group !== 'godshard'), cards);
 // "Cards in this scene" for the adventure guide, the tabletop and the guided run.
 // small: in the narrow guide it starts folded.
 export async function sceneStrip(el, node, small) {
-  if (!el || !node) return; const { cards } = await loadDeck(), list = sceneCards(node.content, cards.filter(c => c.group !== 'unbound' && c.group !== 'godshard')); if (!el.isConnected || !list.length) { el.innerHTML = ''; return; }
+  if (!el || !node) return; const { cards } = await loadDeck(), list = cardsHere(node, cards); if (!el.isConnected || !list.length) { el.innerHTML = ''; return; }
   el.innerHTML = `<details class="x cardstrip" ${small || list.length > 6 ? '' : 'open'}><summary>🃏 Cards in this scene (${list.length})</summary><ul class="cts"></ul></details>`; tiles($('.cts', el), list);
 }
 
@@ -212,7 +215,7 @@ export async function mountCards(el, { tab = 'scene', card = '', page = false } 
 
   if (tab === 'scene') {
     const id = S.camp.current_node, node = id && await q(sb.from('adventure_nodes').select('id,title,content').eq('id', id).maybeSingle()); if (!alive()) return;
-    const here = node ? sceneCards(node.content, cards.filter(c => c.group !== 'unbound' && c.group !== 'godshard')) : [];
+    const here = node ? cardsHere(node, cards) : [];
     body.innerHTML = node ? `<h2>${esc(node.title)}</h2><p class="note">The scene you are playing: its creatures, the people it names, its treasure and its Godshards. <a href="${route('adventure', node.id)}">Open the scene</a></p><ul class="cts" id="cl"></ul>${here.length ? '' : '<div class="empty"><p>Nothing in this scene has a card. The other tabs have all of them.</p></div>'}` : `<div class="empty"><p>Open a scene in the <a href="${route('adventure')}">Adventure guide</a> and its cards appear here.</p></div>`;
     if (here.length) tiles($('#cl', body), here, opts);
   } else if (tab === 'item') {
