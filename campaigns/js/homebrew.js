@@ -27,7 +27,7 @@ async function dropPic(path) {
 }
 const dropLater = path => dropPic(path).catch(e => console.warn('Old picture not removed:', e.message));
 // Saves a picture for an item, a creature or a person. The old one goes only after the new one is in place.
-async function putPic(r, file) {
+export async function putPic(r, file) {
   const path = await uploadFile(await cardPicture(file), 'gm'), old = r.data.pic;
   try { await q(sb.from(table(groupOf(r))).update({ data: { ...r.data, pic: path } }).eq('id', r.id).select('id').single()); } catch (e) { sb.storage.from('files').remove([path]); throw e; }
   r.data = { ...r.data, pic: path }; if (old) await dropLater(old);
@@ -189,7 +189,8 @@ function editDialog(g, r, done) {
 // ---------------------------------------------------------------- many pictures at once
 // Pictures, or a .zip of them, find their item, creature or person by file name: "first-bell-cutlass.jpg" is First Bell Cutlass.
 const plain = t => t.normalize('NFD').replace(/[\u0300-\u036f’']/g, '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
-function manyPics(rows, done, one) {
+// save(row, file) keeps one picture; the Cards page brings its own (cardart.js).
+export function manyPics(rows, done, one, save = putPic) {
   const a = /^[aeiou]/i.test(one) || one === 'NPC' ? 'an' : 'a';
   const d = dialog(`<form id="hbm"><h2>Add many pictures</h2><p>Name each picture after its ${one}, such as “${esc(rows[0].name)}.jpg”. You can choose the pictures themselves or one .zip with all of them.</p>
     <label class="hb-drop"><input type="file" id="hbmf" multiple accept="image/*,.zip"><b>🖼 Choose pictures or a .zip, or drop them here</b></label><div id="hbms" role="status"></div>
@@ -210,7 +211,7 @@ function manyPics(rows, done, one) {
   drop.ondragover = e => { e.preventDefault(); drop.classList.add('over'); }; drop.ondragleave = () => drop.classList.remove('over'); drop.ondrop = e => { e.preventDefault(); drop.classList.remove('over'); take([...e.dataTransfer.files]); };
   form.onsubmit = async e => {
     e.preventDefault(); if (busy) return; const list = hits.filter(h => !h.r.data.pic || $('#hbmo', d)?.checked); if (!list.length) { toast('Those have pictures already. Tick the box to change them.'); return; }
-    busy = true; go.disabled = true; let n = 0; const bad = [], todo = [...list], one = async () => { for (let h; d.open && (h = todo.shift());) { try { await putPic(h.r, new File([await h.f.blob()], h.f.name.split('/').pop())); n++; } catch (x) { console.warn(x); bad.push(h.r.name); } say.innerHTML = `<p>${n} of ${list.length} saved…</p>`; } };
+    busy = true; go.disabled = true; let n = 0; const bad = [], todo = [...list], one = async () => { for (let h; d.open && (h = todo.shift());) { try { await save(h.r, new File([await h.f.blob()], h.f.name.split('/').pop())); n++; } catch (x) { console.warn(x); bad.push(h.r.name); } say.innerHTML = `<p>${n} of ${list.length} saved…</p>`; } };
     await Promise.all([one(), one(), one()]); busy = false; if (d.open) closeDialog();
     toast(`${n} picture${n === 1 ? '' : 's'} added.${bad.length ? ` These did not work: ${esc(bad.slice(0, 6).join(', '))}${bad.length > 6 ? ' and more' : ''}.` : ''}`, { err: !!bad.length }); done();
   };
