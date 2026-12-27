@@ -255,7 +255,7 @@ export function openSea(t) {
       let p = props.find(p => ships.has(p.id) && onShip(tk, p, st.ships[p.id], G2)) || null;
       if (!p) { o.userData.ride = null; continue; }
       const m = ships.get(p.id), dx = o.position.x - m.to.x, dz = o.position.z - m.to.z, c = Math.cos(m.to.r), s = Math.sin(m.to.r);
-      const jump = was && was.ship !== p.id && o.userData.shown ? { from: o.userData.shown.clone(), at: now } : null;
+      const jump = was && was.ship !== p.id && o.userData.shown ? { from: o.userData.shown.clone(), t: 0 } : null;
       o.userData.ride = { key, ship: p.id, x: dx * c - dz * s, z: dx * s + dz * c, y: null, size: Math.max(0.6 * cell, tk.size * cell), jump };
     }
   }
@@ -337,7 +337,7 @@ export function openSea(t) {
       if (!m) { if (r === null) { o.position.y = height(o.position.x, o.position.z); o.rotation.set(0, o.userData.turn || 0, 0); } continue; }
       if (r.y == null) { r.y = deckY(m.o, r.x, r.z, r.size * 0.35); }
       v3.set(r.x, r.y ?? 1.4 * cell, r.z).applyEuler(m.o.rotation).add(m.o.position);
-      if (r.jump) { const k = clamp((now - r.jump.at) / 1.1, 0, 1); if (k < 1) { v4.copy(r.jump.from); v3.lerpVectors(v4, v3, smooth(k)); v3.y += Math.sin(k * Math.PI) * cell * 3.4; } else r.jump = null; }
+      if (r.jump) { const k = clamp((r.jump.t += sailed) / 1.1, 0, 1); if (k < 1) { v4.copy(r.jump.from); v3.lerpVectors(v4, v3, smooth(k)); v3.y += Math.sin(k * Math.PI) * cell * 3.4; } else r.jump = null; }
       o.position.copy(v3); (o.userData.shown ??= new T.Vector3()).copy(v3); o.quaternion.copy(m.o.quaternion); if (o.userData.turn) o.rotateY(o.userData.turn); if (o.userData.fall) { o.userData.fall = Math.min(1, o.userData.fall + dt * 2); o.rotateX(-o.userData.fall * 1.45); }
     }
     if (rough > 0.05 && !calm) spindrift(dt, rough); hooked(); for (let i = guns.length - 1; i >= 0; i--) if (!guns[i].step(sailed)) guns.splice(i, 1); shots(dt); particles(dt); view(dt);
@@ -358,7 +358,7 @@ export function openSea(t) {
     const busy = d > cell * 2.5 ? Math.atan2(dx, dz) : r; g.r += turnTo(g.r, busy) * (1 - Math.exp(-dt * 1.8));
     const vx = dt ? (g.x - (m.ox ?? g.x)) / dt : 0, vz = dt ? (g.z - (m.oz ?? g.z)) / dt : 0; m.ox = g.x; m.oz = g.z; m.pace = mix(m.pace || 0, Math.hypot(vx, vz), Math.min(1, dt * 2));
     if (!m.tall && o.children.some(c => c.userData.body)) { const q = o.rotation.clone(), y = o.position.y; o.rotation.set(0, 0, 0); o.updateMatrixWorld(true); const box = new T.Box3().setFromObject(o); m.tall = Math.max(0.1, box.max.y - box.min.y); m.foot = box.min.y - y; o.rotation.copy(q); }
-    const deep = [0.13, 0.52, 1.15][b.deep] ?? 0.13; if (m.dip == null) m.dip = deep; m.dip += (deep - m.dip) * (1 - Math.exp(-dt * 0.9)); if (m.deep != null && m.deep !== b.deep && !calm && Math.min(b.deep, m.deep) < 2) for (let i = 0; i < 4; i++) splash(new T.Vector3(g.x + rnd(m.L), 0, g.z + rnd(m.L)), 14); m.deep = b.deep;
+    const deep = [0.13, 0.52, 1.15][b.deep] ?? 0.13; if (m.dip == null) m.dip = deep; m.dip += (deep - m.dip) * (1 - Math.exp(-dt * 0.9)); if (m.deep != null && m.deep !== b.deep && !calm && Math.min(b.deep, m.deep) < 2) splash(new T.Vector3(g.x + rnd(m.L * 0.5), 0, g.z + rnd(m.L * 0.5)), 12); m.deep = b.deep;
     const s = Math.sin(g.r), c = Math.cos(g.r), tall = m.tall || cell, lie = (height(g.x + s * m.L * 0.5, g.z + c * m.L * 0.5) + height(g.x - s * m.L * 0.5, g.z - c * m.L * 0.5)) / 2, heave = calm ? 0 : Math.sin(T1 * 0.9 + seed) * 0.035 * tall;
     o.position.set(g.x, lie * 0.8 - (m.foot || 0) - m.dip * tall + heave, g.z); o.rotation.set(calm ? 0 : Math.sin(T1 * 0.7 + seed) * 0.05, g.r, calm ? 0 : Math.sin(T1 * 0.55 + seed) * 0.05); o.visible = !!m.tall && m.dip < 1.04;
     m.run += ((b.deep === 2 ? 0 : b.swim === 'still' && m.pace < cell ? 0 : Math.min(0.9, speed * 0.7 + m.pace / (cell * 14))) - m.run) * Math.min(1, dt * 1.5);
@@ -515,7 +515,7 @@ export function openSea(t) {
     step, placed, shift() { shifted = true; }, queue, whole, deck, height, filming: () => film, film(v) { film = v; localStorage.setItem('7ds-sea-film', v ? '1' : '0'); },
     ready: () => ships.size > 0, shipAt: id => { const m = ships.get(id); return m && { x: m.goal?.x ?? m.x, z: m.goal?.z ?? m.z, r: m.goal?.r ?? m.r, dip: m.dip, seen: m.o?.visible, moving: !!m.way || m.yaw !== 0 || m.sw !== 0 }; }, // (also used by the browser tests)
     eye: () => ({ dark: U.eye.value, open: U.lid.value }),
-    rides: id => tokObjs.get(id)?.userData.ride?.ship || null, busy: () => flying.length > 0,
+    rides: id => { const r = tokObjs.get(id)?.userData.ride; return r && !r.jump ? r.ship : null; }, busy: () => flying.length > 0,
     close() { dead = true; scene.remove(G); scene.fog = null; G.traverse(o => { o.geometry?.dispose?.(); o.material?.dispose?.(); }); },
   };
 }
