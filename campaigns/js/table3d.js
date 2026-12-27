@@ -8,6 +8,9 @@ import { quicken } from './pointfind.js';
 import { graphics, howToDraw } from './gfx3d.js';
 import { modelLoader } from './glb.js';
 import { readFigure, standFigure } from './figure3d.js';
+import { steady } from './steady.js';
+
+let seaSharp = 0; // how sharp the sea could be drawn here last time, so the next one starts there
 export { modelLoader };
 let T = null;
 
@@ -802,10 +805,14 @@ export async function open3d(wrap, ctx) {
   }
 
   // ---------------------------------------------------------------- loop
-  let raf = 0, shades = 0;
+  let raf = 0, shades = 0, odd = false;
   // Water is drawn all the time, so a slow device gets a coarser picture rather than a jerky one.
-  let slowN = 0, slowT = 0, sharp = dense;
-  function easeOff() { const n = performance.now(), d = n - slowT; slowT = n; if (d > 500) return; slowN = d > 38 ? slowN + 1 : Math.max(0, slowN - 0.5); if (slowN > 45 && sharp > 0.6) { slowN = 0; sharp = Math.max(0.6, sharp * 0.72); renderer.setPixelRatio(sharp); resize(); } }
+  let sharp = dense, even = null;
+  const newEven = () => {
+    const most = sharp, draw = v => { sharp = v; renderer.setPixelRatio(v); resize(); };
+    if (gfx.q === 'auto' && seaSharp && seaSharp < most) draw(seaSharp);
+    return even = steady({ most, start: sharp, least: gfx.q === 'full' ? most : undefined, sharpen: v => { if (gfx.q === 'auto') seaSharp = v; draw(v); }, tired: () => { if (gfx.q === 'auto' && !lean) gfx.tooSlow(); } });
+  };
   // On a flat board the same happens only while things move, and more so on a slow device: once they
   // rest it is drawn sharp again. A very fine screen has four times the pixels of an ordinary one, more
   // than anyone sees in a moving picture.
@@ -845,16 +852,17 @@ export async function open3d(wrap, ctx) {
     move.z = Math.max(-lim, Math.min(lim, controls.target.z + move.z)) - controls.target.z;
     camera.position.add(move); controls.target.add(move); controls.update(); look();
   }
-  const loop = (now = performance.now()) => { raf = requestAnimationFrame(loop); if (glideT || want.x || want.y || want.r || want.h) glide(now); if (drag?.next) dragOn(); if (sliding.size) slideOn(performance.now()); if (spinning.size) spinOn(performance.now()); if (pings.length) stepPings(performance.now()); if (sea && !document.hidden && wrap.isConnected) { easeOff(); sea.step(performance.now()); dirty = true; }
+  const loop = (now = performance.now()) => { raf = requestAnimationFrame(loop); if (glideT || want.x || want.y || want.r || want.h) glide(now); if (drag?.next) dragOn(); if (sliding.size) slideOn(performance.now()); if (spinning.size) spinOn(performance.now()); if (pings.length) stepPings(performance.now()); if (sea && !document.hidden && wrap.isConnected) { if (!(even || newEven()).turn(now)) return; sea.step(performance.now()); dirty = true; }
     if (soft && !dirty && !sea && !drag && performance.now() - lastMove > (lean ? 450 : 220)) { soft = false; edges(false); if (renderer.getPixelRatio() !== sharp) { renderer.setPixelRatio(sharp); size(); } look(); }
     if (!dirty) { drew = false; return; }
-    if (!sea) pace(); const going = drew; renderer.shadowMap.autoUpdate = shade || !!sea; if (renderer.shadowMap.autoUpdate) shades++; drew = true; dirty = shade = false; renderer.render(scene, camera); gfx.drawn(performance.now(), going, renderer.info); };
+    if (!sea) pace(); const going = drew; renderer.shadowMap.autoUpdate = sea ? !lean || !(odd = !odd) : shade; // (at sea everything sways all the time; every other picture is enough on modest graphics)
+    if (renderer.shadowMap.autoUpdate) shades++; drew = true; dirty = shade = false; renderer.render(scene, camera); gfx.drawn(performance.now(), going, renderer.info); };
   // The ⚙️ Graphics box: what this person chose for this device.
   // On modest graphics the edge of a shadow is read once for each dot while the picture moves, instead of five times.
   const edges = moving => { sun.shadow.radius = lean && moving ? 0 : 1; };
   function draws(q, moving) { edges(moving && q === 'auto'); sun.castShadow = q !== 'light'; renderer.setPixelRatio(q === 'light' ? Math.min(1, dense) : moving && q === 'auto' ? MOVING : dense); }
   function useGfx() {
-    draws(gfx.q); sharp = renderer.getPixelRatio(); coarse = gfx.q === 'auto' ? MOVING : sharp; soft = false; slowM = slowN = 0;
+    draws(gfx.q); sharp = renderer.getPixelRatio(); coarse = gfx.q === 'auto' ? MOVING : sharp; soft = false; slowM = 0; even = null;
     resize(); redraw();
   }
   // Draws this board a while in one way, turning the view, and says how long one picture takes.

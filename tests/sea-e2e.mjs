@@ -34,7 +34,8 @@ ok(await mara.sb.rpc('join_campaign', { p_code: inv.code }));
 const sheet = { id: 'sea1', setup: true, name: 'Mara', people: 'Human', level: 3, abilities: { STR: 14, DEX: 16, CON: 12, INT: 10, WIS: 12, CHA: 10 }, tools: 'Water vehicles', conditions: [], disciplines: [], weapons: [{ name: 'Cutlass', die: '1d8', ability: 'STR', prof: true, props: '' }], coins: {}, gear: [], godshard: { bound: false }, death: { s: 0, f: 0 } };
 ok(await mara.sb.from('characters').insert({ owner: mara.id, id: 'sea1', name: 'Mara', data: sheet })); ok(await mara.sb.rpc('select_character', { p_campaign: cid, p_char: 'sea1' }));
 const real = process.env.MODELS && fs.readdirSync(process.env.MODELS).filter(f => /\.glb$/.test(f)).map(f => [f.slice(0, -4), fs.readFileSync(`${process.env.MODELS}/${f}`)]);
-for (const [name, data] of real || [['Ship - Test sloop', glb(5.5, 2, 18, [0.6, 0.4, 0.2, 1])], ['Ship - Test pirate cutter', glb(4, 1.6, 13, [0.2, 0.15, 0.15, 1])], ['Sailor - Blade', glb(0.6, 1.8, 0.6, [0.2, 0.4, 0.8, 1])], ['Pirate - Deckhand', glb(0.6, 1.8, 0.6, [0.8, 0.2, 0.2, 1])], ['Creature - Test beast', glb(3, 3, 7, [0.3, 0.6, 0.5, 1])]]) {
+const beastModel = ['Creature - Test beast', glb(3, 3, 7, [0.3, 0.6, 0.5, 1])];
+for (const [name, data] of real ? [...real, beastModel] : [['Ship - Test sloop', glb(5.5, 2, 18, [0.6, 0.4, 0.2, 1])], ['Ship - Test pirate cutter', glb(4, 1.6, 13, [0.2, 0.15, 0.15, 1])], ['Sailor - Blade', glb(0.6, 1.8, 0.6, [0.2, 0.4, 0.8, 1])], ['Pirate - Deckhand', glb(0.6, 1.8, 0.6, [0.8, 0.2, 0.2, 1])], beastModel]) {
   const path = `${cid}/gm/${name.replace(/\W+/g, '-')}-${run}.glb`; ok(await gm.sb.storage.from('files').upload(path, new Blob([data], { type: 'model/gltf-binary' }), { contentType: 'model/gltf-binary' })); ok(await gm.sb.from('vtt_models').insert({ campaign_id: cid, name, path, bytes: data.length }));
 }
 

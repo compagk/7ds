@@ -82,7 +82,7 @@ export function personCard(r) {
   return { group: 'npc', key: keyOf(r.name), name: r.name, data: d, line: cap(role) || 'Person', from: 'NPCs page', page: r.data?.page || null, doc: r.data?.source || null, codex: r.id };
 }
 // Cards of the same name become one: what comes first wins, later ones fill in what it lacks. A person met in
-// a scene by part of their name (a first name) gives that person their numbers.
+// a scene by part of their name gives that person their numbers.
 export function mergeCards(...lists) {
   const by = new Map(), all = lists.flat().filter(Boolean);
   const put = (c, x) => { const gm = [c.data.secret, x.data.secret].filter(Boolean); c.data = { ...x.data, ...c.data, ...(gm.length ? { secret: [...new Set(gm)].join('\n\n') } : {}) }; if (x.data.scores && !c.data.scores) c.data.scores = x.data.scores; c.page ??= x.page; c.doc ??= x.doc; if (/^(Person|Creature)$/.test(c.line)) c.line = x.line; };
