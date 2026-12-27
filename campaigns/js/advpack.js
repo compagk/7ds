@@ -107,8 +107,8 @@ async function understand(sources, name, say = () => {}) {
 // ---------------------------------------------------------------- what is here already
 const GROUP = ['parts', 'codex', 'creatures', 'homebrew', 'handouts', 'boards', 'models'], list = (pack, g) => pack[g];
 async function look(d) {
-  const [nodes, codex, monsters, brew, handouts, boards, models] = await Promise.all([all('adventure_nodes', 'id,parent_id,kind,title,sort,content'), all('codex', 'id,kind,name'), all('monsters', 'id,name,data'), all('homebrew', 'id,kind,name'), all('handouts', 'id,title,file_path'), all('vtt_boards', 'id,name,map_path,grid'), all('vtt_models', 'id,name,bytes,path')]);
-  d.here = { nodes: nodes.map(n => ({ ...n, pack: n.content?.pack || null })).sort((a, b) => a.sort - b.sort), codex, monsters, brew, handouts, boards, models };
+  const [nodes, codex, monsters, brew, handouts, boards, models, lent] = await Promise.all([all('adventure_nodes', 'id,parent_id,kind,title,sort,content'), all('codex', 'id,kind,name'), all('monsters', 'id,name,data'), all('homebrew', 'id,kind,name'), all('handouts', 'id,title,file_path'), all('vtt_boards', 'id,name,map_path,grid'), all('vtt_models', 'id,name,bytes,path'), q(sb.rpc('shared_models', { p_campaign: S.camp.id })).catch(() => [])]);
+  d.here = { nodes: nodes.map(n => ({ ...n, pack: n.content?.pack || null })).sort((a, b) => a.sort - b.sort), codex, monsters, brew, handouts, boards, models, lent }; // (lent: the models every GM may use; the server gives the campaign its own row when a piece uses one)
   d.match = matchParts(d.pack, d.here.nodes);
   d.where ||= d.match.size ? 'update' : 'new';
   return sortOut(d);
@@ -127,7 +127,7 @@ function sortOut(d) {
   for (const x of pack.homebrew) set(x, hb.has(x.kind + '|' + low(x.name)) ? 'have' : 'new');
   for (const x of pack.handouts) set(x, (x.file?.startsWith('lib:') && hp.has(x.file)) || (up && ht.has(low(x.title))) ? 'have' : 'new');
   for (const x of pack.boards) set(x, up && bd.has(low(x.name)) ? 'have' : 'new');
-  for (const x of pack.models) set(x, here.models.some(h => h.name === x.name && (+h.bytes === x.bytes || /\.slim\.glb$/.test(h.path))) ? 'have' : 'new');
+  for (const x of pack.models) set(x, here.models.some(h => h.name === x.name && (+h.bytes === x.bytes || /\.slim\.glb$/.test(h.path))) || here.lent.some(h => h.name === x.name && +h.bytes === x.bytes) ? 'have' : 'new');
   return d;
 }
 const goes = (d, x) => !d.off.has(x) && ['new', 'update', ...(d.mine ? ['mine'] : [])].includes(d.state.get(x));
@@ -149,7 +149,7 @@ async function checkPage(m) {
     const box = (g, icon, title, items, rows) => items.length ? `<details class="card x" data-g="${g}" ${first ? (g === 'parts' ? 'open' : '') : open.has(g) ? 'open' : ''}><summary><b>${icon} ${title}</b> <span class="note">${items.filter(x => goes(d, x)).length} of ${items.length}</span></summary><ul class="list hb-check">${rows()}</ul></details>` : '';
     const edited = pack.parts.filter(p => d.state.get(p) === 'mine').length, kept = d.where === 'update' && root ? (() => { const has = new Set([...d.match.values()].map(n => n.id)), top = d.match.get(root.key)?.id, under = id => d.here.nodes.filter(n => n.parent_id === id).flatMap(n => [n, ...under(n.id)]); return top ? under(top).filter(n => !has.has(n.id)).length : 0; })() : 0;
     const n = GROUP.reduce((a, g) => a + pack[g].filter(x => goes(d, x)).length, 0), scenes = pack.parts.filter(p => p.kind === 'scene').length, fights = pack.parts.reduce((a, p) => a + (p.content.encounters?.length || 0), 0);
-    const missing = pack.wants.filter(w => !d.here.models.some(x => x.name === w));
+    const missing = pack.wants.filter(w => ![...d.here.models, ...d.here.lent].some(x => x.name === w));
     m.innerHTML = `<div class="pagehead"><div><p><a href="${route('adventure')}">← Adventure guide</a></p><h1>Check what was found</h1><p><b>${esc(pack.title)}</b>: ${[scenes && many(scenes, 'scene'), fights && many(fights, 'fight'), pack.codex.length && many(pack.codex.length, 'entry on quests, people and places', 'entries on quests, people and places'), pack.handouts.length && many(pack.handouts.length, 'handout'), pack.boards.length && many(pack.boards.length, 'board')].filter(Boolean).join(', ') || 'files only'}. Nothing has been saved yet.</p></div>
       <div class="row"><button id="apcancel">Start over</button><button class="primary" id="apadd" ${n ? '' : 'disabled'}>${d.where === 'update' ? 'Update the campaign' : 'Add to the campaign'}</button></div></div>
      ${d.notes.length || missing.length ? `<div class="tip"><ul style="margin:0;padding-left:18px">${d.notes.map(x => `<li>${esc(x)}</li>`).join('')}${missing.length ? `<li>These 3D models are not in the file or the campaign, so their pieces are left out: ${esc(missing.slice(0, 8).join(', '))}${missing.length > 8 ? ' …' : ''}.</li>` : ''}</ul></div>` : ''}
@@ -212,7 +212,7 @@ async function install(d, say) {
     say('Adding everything…');
 
     const newModels = pack.models.filter(x => goes(d, x)).map(x => ({ id: id(), campaign_id: cid, name: x.name, path: file(x.file), bytes: x.stored || x.bytes }));
-    await insert('vtt_models', newModels); const model = new Map([...here.models, ...newModels].map(x => [x.name, x.id]));
+    await insert('vtt_models', newModels); const model = new Map([...here.lent, ...here.models, ...newModels].map(x => [x.name, x.id]));
     await insert('codex', pack.codex.filter(x => goes(d, x)).map(x => ({ id: id(), campaign_id: cid, ...x, audience: 'gm', audience_users: [] })));
     await insert('monsters', pack.creatures.filter(x => goes(d, x)).map(x => ({ id: id(), campaign_id: cid, ...x, data: x.data.pic ? { ...x.data, pic: file(x.data.pic) } : x.data })));
     await insert('homebrew', pack.homebrew.filter(x => goes(d, x)).map(x => ({ id: id(), campaign_id: cid, ...x, data: x.data.pic ? { ...x.data, pic: file(x.data.pic) } : x.data })));

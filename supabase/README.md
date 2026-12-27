@@ -35,6 +35,8 @@ and storage policies for files.
    - `migrations/20261226210000_item_pictures.sql` (players may open the picture of an item they were given; until it runs, cards on their sheets show a stand-in)
    - `migrations/20261227050000_creature_pictures.sql` (the same for the pictures of creatures and people given as companions; after item_pictures.sql)
    - `migrations/20261227070000_card_hands.sql` (cards the DM hands to players, who add them to their sheet themselves; after creature_pictures.sql. **Run it before the site's scripts that use it go live**: the site listens to its table, and listening to a missing one stops all live updates)
+   - `migrations/20261227180000_shared_models.sql` (every GM may use the 3D models of the administrator's campaigns;
+     the last word on who may open a file, so run it again after re-running any earlier migration that sets `can_read_file`)
 2. **Authentication → URL configuration**: Site URL `https://compagk.github.io/7ds/`, and add
    `https://compagk.github.io/7ds/**` to the redirect URLs (sign-up confirmation and password reset).
 3. **Make yourself the platform administrator** (SQL Editor, with your own sign-in email):
@@ -74,6 +76,7 @@ SB_KEY=... NODE_PATH=$(npm root -g) node reader-e2e.mjs         # the reading wi
 SB_KEY=... NODE_PATH=$(npm root -g) node characters-e2e.mjs     # characters for other games: uploaded rules, building, playing, the GM's pages
 SB_KEY=... NODE_PATH=$(npm root -g) node update-e2e.mjs         # the site is updated while people have it open
 SB_KEY=... NODE_PATH=$(npm root -g) node figure-e2e.mjs         # players' own figures: picture or model, on the table, who may see them
+SB_KEY=... ADMIN_SQL="psql -q ..." NODE_PATH=$(npm root -g) node lent-e2e.mjs    # the administrator's 3D models in another GM's campaign, and who may open them
 SB_KEY=... NODE_PATH=$(npm root -g) node labels-e2e.mjs         # floating labels: places without a token, the DM's choice per token
 SB_KEY=... NODE_PATH=$(npm root -g) node undo-e2e.mjs           # Ctrl+Z on the tabletop, for the DM and a player (undo.test.mjs checks the list behind it, no server)
 SB_KEY=... NODE_PATH=$(npm root -g) node rightclick-e2e.mjs     # the browser's own right-click menu stays away from the tabletop
