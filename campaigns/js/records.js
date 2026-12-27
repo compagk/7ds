@@ -321,6 +321,7 @@ export async function handoutsPage(m, focus) {
 
 // What the file store accepts (the 'files' bucket).
 const HANDOUT_TYPES = ['image/png', 'image/jpeg', 'image/webp', 'image/gif', 'application/pdf'];
+// preset fills in a new handout; preset.file is a File, as if it had been chosen in the window.
 export function handoutDialog(h, done, preset = {}) {
   const had = h?.file_path || preset.file_path;
   const d = dialog(`<form id="hf"><h2>${h ? 'Edit handout' : 'New handout'}</h2>
@@ -351,6 +352,7 @@ export function handoutDialog(h, done, preset = {}) {
     e.preventDefault(); drop.classList.remove('over'); if (!e.dataTransfer.files.length) return;
     const one = new DataTransfer(); one.items.add(e.dataTransfer.files[0]); form.file.files = one.files; picked();
   };
+  if (preset.file) { const one = new DataTransfer(); one.items.add(preset.file); form.file.files = one.files; picked(); }
   form.onsubmit = async e => {
     e.preventDefault(); const f = e.target; const v = Object.fromEntries(new FormData(f));
     const b = $('button.primary', f); if (b.disabled) return; b.disabled = true;
@@ -363,7 +365,7 @@ export function handoutDialog(h, done, preset = {}) {
       const saved = h ? await q(sb.from('handouts').update(row).eq('id', h.id).select().single()) : await q(sb.from('handouts').insert({ ...row, audience: 'gm' }).select().single());
       if (aud.audience !== (h?.audience || 'gm') || JSON.stringify(aud.audience_users) !== JSON.stringify(h?.audience_users || []))
         await q(sb.rpc('reveal_handout', { p_handout: saved.id, p_audience: aud.audience, p_users: aud.audience_users, p_announce: aud.audience === 'party' }));
-      closeDialog(); toast('Handout saved.'); done?.(saved);
+      closeDialog(); toast(preset.saved?.(saved) || 'Handout saved.'); done?.(saved);
     } catch (x) { fail(x); b.disabled = false; b.textContent = 'Save'; }
   };
   act($('#hdel', d), async () => { if (!await confirmBox('Delete this handout?', 'Delete', true)) return; await q(sb.from('handouts').delete().eq('id', h.id)); if (h.file_path && !h.file_path.startsWith('lib:') && !await inUse(h.file_path)) await sb.storage.from('files').remove([h.file_path]); closeDialog(); done?.(); });
