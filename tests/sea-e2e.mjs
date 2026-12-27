@@ -61,6 +61,18 @@ await step('the DM makes a scene: two ships, the party and pirates, on moving wa
   const { s, out } = await onDecks(); assert.equal(Object.keys(s.ships).length, 2); assert.equal(s.ships[foeId(s)].gap, 140); assert.equal(out.Mara, s.home); assert.equal(out.Captain, foeId(s)); assert.equal(Object.values(out).filter(x => !x).length, 0);
   assert.equal(Object.keys(s.ships[foeId(s)]).includes('num'), false, 'the pirate ship keeps its numbers from the players');
 });
+await step('Ctrl+Z takes back a ship turned by hand, crew and all', async () => {
+  const s = (await sea()).state, id = foeId(s), snapAll = async () => ({ p: await props(), t: await toks() }), a = await snapAll();
+  await G.waitForTimeout(2500);
+  const at = await G.evaluate(id => { const t = document.querySelector('#v3dwrap').__t3, r = document.querySelector('#v3dwrap').getBoundingClientRect(); for (let y = r.top + 40; y < r.bottom - 40; y += 6) for (let x = r.left + 60; x < r.right - 40; x += 6) { const k = t.pick(x, y); if (k?.kind === 'prop' && k.id === id && document.elementFromPoint(x, y)?.tagName === 'CANVAS') return { x, y }; } }, id);
+  assert.ok(at, 'ship in view'); await G.mouse.click(at.x, at.y, { button: 'right' }); await G.click('#vctx button:has-text("Turn 45")');
+  const cap = l => l.t.find(t => t.label === 'Captain');
+  await until('ship and crew turned', async () => { const b = await snapAll(); return b.p.find(p => p.id === id).turn !== a.p.find(p => p.id === id).turn && Math.hypot(cap(b).x - cap(a).x, cap(b).y - cap(a).y) > 1e-4; });
+  await G.waitForTimeout(500); await G.keyboard.press('Control+z'); await G.waitForSelector('#toasts .toast:has-text("Undone: turning")');
+  await until('all back', async () => { const b = await snapAll(); return a.p.every(p => { const q = b.p.find(o => o.id === p.id); return q.turn === p.turn && Math.abs(q.x - p.x) < 1e-3; }) && a.t.every(t => { const q = b.t.find(o => o.id === t.id); return Math.hypot(q.x - t.x, q.y - t.y) < 1e-3; }); });
+  await G.waitForTimeout(1500); assert.equal((await onDecks()).out.Captain, id);
+  await G.keyboard.press('Control+z'); await G.waitForSelector('#toasts .toast:has-text("Nothing to undo")');
+});
 await step('a player sees nothing until it is on the table, then the sea in 3D', async () => {
   await table(M); await M.waitForSelector('text=Waiting for the Dungeon Master'); assert.equal(ok(await mara.sb.from('sea_boards').select('*')).length, 0);
   await G.click('#sealive'); await until('the player to see the sea', () => M.evaluate(() => !!document.querySelector('#v3dwrap').__t3?.sea()?.ready()), 60000);
