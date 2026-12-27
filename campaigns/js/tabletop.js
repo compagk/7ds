@@ -1517,7 +1517,7 @@ async function newDesign(text = '') {
 
 function boardsPanel(el) {
   if (!el.isConnected) return; // closed meanwhile
-  const onTable = st.state.board_id;
+  const onTable = st.state?.board_id; // (the window can open before the table is loaded)
   el.innerHTML = `<button class="primary small" id="nb" style="width:100%">➕ New board</button>
     <button class="small" id="nland" style="width:100%;margin-top:6px">🏔 New board from a landscape</button>
     ${hasAssistant() ? '<button class="small" id="nbdesign" style="width:100%;margin-top:6px" title="Describe a scene to your GM assistant, copy the board it makes and paste it here">🧙 Paste a board from the GM assistant</button>' : ''}
