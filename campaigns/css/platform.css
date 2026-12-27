@@ -154,7 +154,7 @@ dialog h2{margin-bottom:10px}
 #toasts{position:fixed;right:14px;bottom:14px;display:flex;flex-direction:column;gap:8px;z-index:100;max-width:min(420px,92vw)}
 .toast{background:var(--bar);color:var(--onbar);border:2px solid var(--gold);border-radius:12px;padding:10px 14px;box-shadow:0 8px 30px #0007;animation:tin .2s}
 .toast.err{border-color:var(--red);background:#3a1410;color:#f6ecd3}
-.toast b{font-family:Cinzel,serif}
+.toast b{font-family:Cinzel,serif}.toast a{color:inherit}
 @keyframes tin{from{transform:translateY(20px);opacity:0}}
 .loading{padding:40px;text-align:center;color:var(--mute)}
 .loading::before{content:"";display:block;width:34px;height:34px;margin:0 auto 10px;border:3px solid var(--line);border-top-color:var(--brass);border-radius:50%;animation:spin .9s linear infinite}
@@ -942,3 +942,18 @@ body.filming{overflow:hidden}
 
 .shelf { max-width: 78ch; } .shelf h3 { margin-top: 0; } .shelf .list { margin: 0 0 12px; }
 .entrypic { display: block; width: auto; max-width: min(100%, 320px); max-height: 260px; min-height: 40px; border-radius: 8px; margin: 8px 0; background: var(--paper2); }
+
+/* ---- Cards (cards.js, cardhand.js) */
+.cts{list-style:none;margin:10px 0;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,270px),1fr));gap:8px}.cts>li{display:flex;flex-direction:column;gap:4px}
+.ct{display:flex;align-items:center;justify-content:flex-start;gap:10px;width:100%;flex:1;padding:6px 10px 6px 6px;text-align:left;background:var(--paper);border:1px solid var(--line);border-radius:9px;color:var(--ink)}.ct:hover{border-color:var(--brass);background:var(--brassbg)}
+.ct-t{display:flex;flex-direction:column;gap:2px;min-width:0;overflow-wrap:anywhere}.ct-t .note{line-height:1.25}.ct-none{display:flex;align-items:center;justify-content:center;font-size:26px}.ic-thumb.ic-high{object-position:50% 12%}
+.cfind{display:flex;flex-wrap:wrap;gap:8px;align-items:center}.cfind input{flex:1 1 220px}.cfind select{flex:0 1 auto;width:auto;max-width:100%}#cn{margin:8px 0 0}
+#cardsdlg{width:min(1100px,96vw);height:90vh}
+#carddlg{width:min(860px,96vw);padding:18px}#carddlg:has(.one),#handdlg{width:min(440px,96vw)}.cd-x{position:absolute;top:8px;right:8px;z-index:2;min-height:36px;padding:4px 11px}
+.cd{display:grid;grid-template-columns:minmax(0,390px) minmax(0,1fr);gap:24px;align-items:start}.cd.one{grid-template-columns:minmax(0,1fr)}.cd-card{display:flex;justify-content:center}.cd-side{position:sticky;top:0;padding-right:4px}.cd-side h2{margin-top:4px;padding-right:44px}.cd-to{display:flex;flex-direction:column;gap:8px}.cd-to button{display:flex;justify-content:space-between;align-items:center;gap:8px;text-align:left}.cd-to small{font-weight:400;opacity:.85}
+#cdsay{min-height:1.4em;margin:8px 0}.cd-qty input{width:110px}.cd-links{margin-top:14px}.cd-techs{max-height:260px;overflow:auto}
+@media(max-width:700px){.cd{grid-template-columns:minmax(0,1fr)}.cd-side{order:-1;position:static}}
+.cardstrip{margin:10px 0}.lootf{display:flex;flex-wrap:wrap;gap:12px 18px;align-items:end}.lootf .fld{margin:0}.lootc{display:flex;align-items:center;gap:12px}.lootc b{font-size:20px}.chands li{flex-wrap:wrap}.chands button.main{text-align:left}
+#handdlg{padding:14px 18px}#handdlg:focus{outline:none}.hd-top{margin:0 0 10px;text-align:center;font:700 20px/1.3 Cinzel,serif}.hd-foot{position:sticky;bottom:-14px;margin:12px -18px -14px;padding:8px 18px 14px;background:var(--paper);border-top:1px solid var(--line)}.hd-foot .note{margin:0 0 8px;text-align:center}.hd-foot .row{justify-content:center}
+.hands{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,330px),1fr));gap:26px 22px}.hands>div{display:flex;justify-content:center}
+@media(prefers-reduced-motion:no-preference){#handdlg[open]{animation:handin .35s ease-out}@keyframes handin{from{transform:translateY(40px) rotate(-2deg);opacity:0}}}

@@ -1,6 +1,8 @@
 // How things in a campaign lead to each other: where an entry, a scene or a line of activity opens,
 // and which quests, people, places and scenes belong together because one names the other.
 import { S, sb, q, esc, isGM, route } from './core.js';
+import { names } from './named.js';
+export { names };
 
 export const KIND_ICON = { quest: '📜', npc: '🧑', faction: '🏴', location: '🏝', event: '🌊', item: '💎', lore: '📚' };
 
@@ -29,14 +31,6 @@ export function entriesFor(nodeId, nodes, entries) {
 }
 
 // ---------------------------------------------------------------- who names whom
-const letter = c => !!c && /[\p{L}\p{N}]/u.test(c);
-// A name counts only as whole words and with its capitals, so "Puddle" is not found in "a puddle".
-export function names(text, name) {
-  const n = String(name || '').replace(/^(?:\d+\.\d+|DS\d+)\s+/, '').trim();
-  if (n.length < 3) return false;
-  for (let i = text.indexOf(n); i >= 0; i = text.indexOf(n, i + 1)) if (!letter(text[i - 1]) && !letter(text[i + n.length])) return true;
-  return false;
-}
 export const namedIn = (text, entries) => { const t = String(text || ''); return entries.filter(e => names(t, e.name)); };
 // Entries connected to this one, in either direction. text(e) is what is written about an entry.
 export function connected(entry, entries, text) {

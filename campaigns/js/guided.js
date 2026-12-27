@@ -263,6 +263,7 @@ export async function guidedPanel(el, { launch = openFight, table = null } = {})
           <section class="gr-next"><button class="primary" data-return>↩ Return to ${esc(place(from || {}))}</button></section>`
       : `<header><p class="note">${esc(pathOf(node.id).slice(-2, -1).map(x => x.title).join(''))}${run.time ? ` · ${esc(run.time)}` : ''}</p><h2>${esc(title(node.id))}</h2>${run.goal ? `<p class="gr-goal">🎯 ${esc(run.goal)}</p>` : ''}</header>
         ${encounterBar(fights.filter(e => e !== fight))}
+        <div data-scenecards></div>
         <ol class="gr-steps" aria-label="Steps">${steps.map((x, k) => `<li><button type="button" data-step="${k}" class="${k < i ? 'done' : k === i ? 'on' : ''}" ${k === i ? 'aria-current="step"' : ''} title="${esc(x.title)}" aria-label="Step ${k + 1}: ${esc(x.title)}">${k < i ? '✓' : k + 1}</button></li>`).join('')}</ol>
         <article class="gr-step"><h3>${esc(s.title)}</h3>
           ${reads.map(t => `<div class="readaloud">${fmt(t)}</div>`).join('')}
@@ -279,6 +280,7 @@ export async function guidedPanel(el, { launch = openFight, table = null } = {})
       <footer class="gr-foot"><button data-prev ${i || before() ? '' : 'disabled title="This is the first page"'}>‹ Back</button>${!free && i < steps.length - 1 ? `<button class="primary" data-next>Next: ${esc(steps[i + 1].title)} ›</button>` : '<span class="spacer"></span>'}
         <div class="gr-more"><button class="small" data-mode="off" aria-expanded="${mode === 'off'}" title="They went off track">↪ Off track</button>${st.paused ? '' : '<button class="small" data-pause>⏸ Pause</button>'}<button class="small" data-end title="Keep this page as the one the guide opens on next time">⚓ End session</button></div></footer></div>`;
     wire({ i, s, steps, free });
+    if (!free) import('./cards.js').then(x => x.sceneStrip($('[data-scenecards]', el), node, true)).catch(e => console.warn('cards', e));
     if (was !== at) { const top = mode ? $('.gr-off', el) : null, box = el.closest('.vtt-body'); if (top) top.scrollIntoView({ block: 'nearest' }); else if (box) box.scrollTop = 0; }
   }
 

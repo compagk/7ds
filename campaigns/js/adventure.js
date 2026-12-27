@@ -144,6 +144,7 @@ async function nodeHtml(n) {
    ${c.meta ? `<p class="note">${esc(c.meta)}</p>` : ''}
    ${c.summary ? `<p class="prose">${fmt(c.summary)}</p>` : ''}
    ${n.kind === 'scene' ? `<div class="row" style="margin:8px 0">${p.status !== 'in_progress' ? '<button class="small" data-st="in_progress">◐ Mark in progress</button>' : ''}${p.status !== 'completed' ? '<button class="small primary" data-st="completed">● Mark complete</button>' : ''}${p.status !== 'skipped' ? '<button class="small" data-st="skipped">⤼ Skip</button>' : ''}${p.status && p.status !== 'open' ? '<button class="small ghost" data-st="open">Reset</button>' : ''}</div>` : ''}
+   <div data-scenecards></div>
    ${sec('Objectives', c.objectives ? `<div class="prose">${fmt(c.objectives)}</div>` : '', '🎯')}
    ${sec('Preparation', c.prep ? `<div class="prose">${fmt(c.prep)}</div>` : '', '🧰')}
    ${list(spokenOf(c), t => `<div class="readaloud">${fmt(t)}</div>`)}
@@ -187,6 +188,7 @@ function wireNode(m, n, go = id => { location.hash = route('adventure', id); }, 
   const c = n.content || {};
   const bt = $('#booktext', m);
   if (bt) bt.addEventListener('toggle', () => { if (bt.open && !bt.dataset.done) { bt.dataset.done = 1; enhanceBook(bt, c.source || 'adventure-book', S.camp.id).catch(fail); } });
+  import('./cards.js').then(x => x.sceneStrip($('[data-scenecards]', m), n)).catch(e => console.warn('cards', e));
   $$('[data-st]', m).forEach(b => act(b, async () => { await setProgress(n, { status: b.dataset.st }); if (b.dataset.st === 'completed') { const seq = scenesInOrder(); const i = seq.findIndex(s => s.id === n.id); toast('Scene complete.'); if (seq[i + 1]) { go(seq[i + 1].id); return; } } rerender(); }));
   act($('#bm', m), async () => { await setProgress(n, { bookmarked: !(cache.prog.get(n.id)?.bookmarked) }); rerender(); });
   act($('#editn', m), () => nodeDialog(n, n.kind, rerender));

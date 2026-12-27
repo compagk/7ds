@@ -98,7 +98,7 @@ await step('the link without open rewards goes to the homebrew check', async () 
   await tab.goto(`${BASE}/campaigns/#/makebrew/broken-link-here`); await tab.waitForSelector('#main >> text=This link is broken'); await tab.close();
 });
 await step('a fifth edition campaign of a DM without the assistant: its own items, a prompt to copy, the answer pasted', async () => {
-  P = await enter(gm2); await open(cid2); const src = (await P.$$eval('#rwsrc option', l => l.map(o => o.textContent))).join('|'); assert.match(src, /5e \(2024\) gear \(182\)/); assert.doesNotMatch(src, /7 Deadly Seas|GM books/);
+  P = await enter(gm2); await open(cid2); const src = (await P.$$eval('#rwsrc option', l => l.map(o => o.textContent))).join('|'); assert.match(src, /5E \(2024\) gear \(182\)/); assert.doesNotMatch(src, /7 Deadly Seas|GM books/);
   await P.fill('#rwask', 'A warm hat'); await P.click('#rwsend'); await P.waitForSelector('#rwsay:has-text("Copied")'); assert.match(await P.evaluate(() => navigator.clipboard.readText()), /What I want: A warm hat/);
   await P.evaluate(t => navigator.clipboard.writeText(t), '# Items\n## Warm Hat\nType: Wondrous item\nRarity: Common\n\nKeeps your ears warm.'); await P.locator('#rwask').focus(); await P.keyboard.press('Control+v'); await P.waitForSelector('#rwgot >> text=Warm Hat'); await pick('longsword', 'Longsword');
   await P.fill('#rwf [name=c_gp]', '7'); await give(); const d = await sheet(mara, 'r3'); assert.equal(d.homebrew[0].name, 'Warm Hat'); assert.deepEqual(d.gear.map(g => g.item), ['Longsword']); assert.equal(d.coins.gp, 7);
