@@ -161,10 +161,18 @@ export function openSea(t) {
   const E = o => { o.rotation.order = 'YXZ'; };
   const isShip = p => !!ctx.sea()?.ships?.[p.id];
   const eu = new T.Vector3(), v3 = new T.Vector3(), v4 = new T.Vector3(), ray = new T.Raycaster();
+  const base = { x: 0, z: 0 }; let shifted = false; // how far the picture was moved along with the ships (seaplay.js, centre)
   let first = true, follow = 0, round = null; // round: a ship that goes round another, watched from higher up until she is nearly there
   // Called after the table's pieces were put in place: ships glide there instead of jumping.
   function placed() {
     cell = t.cell(); U.cell.value = cell; const st = ctx.sea(); if (!st) return;
+    if (shifted) { // the whole scene was brought back to the middle of the board: water, camera and ships go along at once, so nobody sees it
+      const h = ships.get(st.home), o = propObjs.get(st.home); shifted = false;
+      if (h && o) {
+        const x = o.position.x - h.to.x, z = o.position.z - h.to.z, d = new T.Vector3(x, 0, z); off.x -= x; off.y -= z; base.x += x; base.z += z; camera.position.add(d); controls.target.add(d); if (glide) for (const k of ['p0', 'p1', 't0', 't1']) glide[k].add(d);
+        for (const m of ships.values()) { if (m.way) { m.way = null; m.x = m.to.x; m.z = m.to.z; m.h = m.to.r; } m.x += x; m.z += z; m.to = { x: m.to.x + x, z: m.to.z + z, r: m.to.r }; } round = null;
+      }
+    }
     for (const p of ctx.props()) {
       const o = propObjs.get(p.id); if (!o || !isShip(p)) continue; E(o);
       const x = o.position.x, z = o.position.z, r = -p.turn * Math.PI / 180, s = st.ships[p.id]; let m = ships.get(p.id);
@@ -281,8 +289,8 @@ export function openSea(t) {
     const v = (0.12 + speed * 1.6) * cell * 5 * (calm ? 0.3 : 1); off.x += Math.sin(head) * v * dt; off.y += Math.cos(head) * v * dt;
     water.position.set(controls.target.x, 0, controls.target.z); dome.position.copy(camera.position);
     const fx = Math.sin(head), fz = Math.cos(head);
-    for (const i of isles) { i.userData.along -= v * dt * 0.35; if (i.userData.along < -750) i.userData.along += 1500; i.position.set(fx * i.userData.along - fz * i.userData.side, i.userData.h * 0.42, fz * i.userData.along + fx * i.userData.side); }
-    for (const g of gulls) { const d = g.userData, a = wind * d.w + d.p; g.position.set(Math.cos(a) * d.r, d.h + Math.sin(wind * 0.7 + d.p) * 0.8, Math.sin(a) * d.r); g.rotation.y = -a; g.scale.setScalar(1.3 * cell); const q = g.geometry.attributes.position, f = Math.sin(wind * 7 + d.p) * 0.32; q.setY(2, f); q.setY(4, f); q.needsUpdate = true; }
+    for (const i of isles) { i.userData.along -= v * dt * 0.35; if (i.userData.along < -750) i.userData.along += 1500; i.position.set(base.x + fx * i.userData.along - fz * i.userData.side, i.userData.h * 0.42, base.z + fz * i.userData.along + fx * i.userData.side); }
+    for (const g of gulls) { const d = g.userData, a = wind * d.w + d.p; g.position.set(base.x + Math.cos(a) * d.r, d.h + Math.sin(wind * 0.7 + d.p) * 0.8, base.z + Math.sin(a) * d.r); g.rotation.y = -a; g.scale.setScalar(1.3 * cell); const q = g.geometry.attributes.position, f = Math.sin(wind * 7 + d.p) * 0.32; q.setY(2, f); q.setY(4, f); q.needsUpdate = true; }
     // ships
     let n = 0;
     for (const m of ships.values()) {
@@ -443,7 +451,7 @@ export function openSea(t) {
   function deck() { const p = pair(); if (!p) return; const h = p[0], s = Math.sin(h.r), c = Math.cos(h.r); lookAt(new T.Vector3(h.x + s * h.L * 0.1, deckOf(h) , h.z + c * h.L * 0.1), new T.Vector3(h.x - s * h.L * 1.15 + c * h.L * 0.75, h.L * 1.25, h.z - c * h.L * 1.15 - s * h.L * 0.75), 1.4); }
 
   return {
-    step, placed, queue, whole, deck, height, filming: () => film, film(v) { film = v; localStorage.setItem('7ds-sea-film', v ? '1' : '0'); },
+    step, placed, shift() { shifted = true; }, queue, whole, deck, height, filming: () => film, film(v) { film = v; localStorage.setItem('7ds-sea-film', v ? '1' : '0'); },
     ready: () => ships.size > 0, shipAt: id => { const m = ships.get(id); return m && { x: m.x, z: m.z, r: m.r, moving: !!m.way || m.yaw !== 0 || m.sw !== 0 }; }, // (also used by the browser tests)
     rides: id => tokObjs.get(id)?.userData.ride?.ship || null, busy: () => flying.length > 0,
     close() { dead = true; scene.remove(G); scene.fog = null; G.traverse(o => { o.geometry?.dispose?.(); o.material?.dispose?.(); }); },
