@@ -106,6 +106,8 @@ export async function tablePage(m) {
     const toOpen = sessionStorage.getItem('7ds-open-board'); sessionStorage.removeItem('7ds-open-board'); // or with an encounter's board to look at
     if (toOpen) { if (st.boards.some(b => b.id === toOpen)) openBoard(toOpen).catch(fail); else toast('That board is gone.', { err: true }); }
     const toRun = sessionStorage.getItem('7ds-run-fight'); sessionStorage.removeItem('7ds-run-fight'); // sent here to run a fight on its board
+    const mine = st, refight = () => st === mine ? loadFights().catch(e => console.warn(e)) : removeEventListener('7ds-node', refight); // a fight was changed in the guide
+    addEventListener('7ds-node', refight); on('win:node', refight);
     loadFights().then(() => { const x = toRun && fightOn(toRun); if (x) return runFight(x); if (toRun) toast('That board is gone. Start the fight from the Fight list instead.', { err: true }); }).catch(fail);
     const newFor = sessionStorage.getItem('7ds-new-board'); sessionStorage.removeItem('7ds-new-board'); // or to make a board for a quest
     const design = sessionStorage.getItem('7ds-board-design'); sessionStorage.removeItem('7ds-board-design'); // sent here by a board link from the GM assistant

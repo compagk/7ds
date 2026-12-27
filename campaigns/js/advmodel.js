@@ -36,7 +36,7 @@ const foeOf = f => {
     secret: str(f.secret), hidden: f.hidden === true || null, source: line(f.source, 200), model: line(f.model, 120), squares: num(f.squares, 0.25, 10), at: list(f.at).map(spot).filter(Boolean).slice(0, 40), size: Object.keys(more).length ? more : null,
     abilities: list(f.abilities).filter(obj).slice(0, 40).map(a => ({ ...plain(a), name: line(a.name, 120), max: int(a.max, 0, 99, 0) })) });
 };
-const fightOf = (e, file, board) => slim({ name: line(e.name, 150) || 'Encounter', text: str(e.text), optional: e.optional === true || null, foes: list(e.foes).filter(obj).slice(0, 60).map(foeOf), board: board(e.board),
+const fightOf = (e, file, board) => slim({ name: line(e.name, 150) || 'Encounter', text: str(e.text), optional: e.optional === true || null, mine: e.mine === true || null, foes: list(e.foes).filter(obj).slice(0, 60).map(foeOf), board: board(e.board),
   rewards: obj(e.rewards) && slim({ xp: int(e.rewards.xp, 0, 1e7), crown: int(e.rewards.crown, 0, 1e7), items: str(e.rewards.items, 4000) }) });
 
 function contentOf(raw, file) {
@@ -49,11 +49,13 @@ function contentOf(raw, file) {
     off: list(c.run.off).filter(obj).slice(0, 40).map(o => slim({ if: str(o.if, 500), do: str(o.do), ...ref(o) })), next: list(c.run.next).filter(obj).slice(0, 40).map(o => slim({ label: line(o.label, 200) || 'Next', when: str(o.when, 500), ...ref(o) })) };
   return slim({ summary: T('summary'), meta: line(c.meta, 500), objectives: T('objectives'), prep: T('prep'), dialogue: T('dialogue'), rules: T('rules'), secrets: T('secrets'), improv: T('improv'), body: str(c.body, 200000), html: str(c.html, 400000),
     page: num(c.page, 0, 1e5), pdf: num(c.pdf, 0, 1e5), source: /^[a-z0-9-]{1,60}$/.test(c.source || '') ? c.source : null, spoken: c.spoken === true || null, readaloud: list(c.readaloud).map(x => str(x)).filter(Boolean).slice(0, 60),
-    checks: list(c.checks).filter(obj).slice(0, 80).map(x => ({ dc: int(x.dc, 0, 60), skill: line(x.skill, 120), text: str(x.text, 6000) })),
-    npcs: list(c.npcs).filter(obj).slice(0, 80).map(x => slim({ name: line(x.name, 160) || 'Someone', tag: line(x.tag, 160), text: str(x.text), stat: str(x.stat) })),
-    decisions: list(c.decisions).filter(obj).slice(0, 60).map(x => slim({ option: str(x.option, 1000) || 'They choose', outcome: str(x.outcome), next: key(x.next) })),
-    treasure: list(c.treasure).filter(obj).slice(0, 100).map(x => ({ qty: int(x.qty, 1, 1e6, 1), item: line(x.item, 400) || 'Treasure', value: line(x.value, 200) })),
-    maps: list(c.maps).filter(obj).slice(0, 60).map(x => { const p = file(x.file_path) || (OURS.test('lib:' + x.library_path) ? 'lib:' + x.library_path : null); return p && slim({ label: line(x.label, 160) || 'Map', player: x.player === true, file_path: p, handout: x.handout === true || null, grid: int(x.grid, 0, 200), bytes: int(x.bytes, 0, 1e9) || null }); }).filter(Boolean),
+    checks: list(c.checks).filter(obj).slice(0, 80).map(x => ({ dc: int(x.dc, 0, 60), skill: line(x.skill, 120), text: str(x.text, 6000), ...(x.mine === true ? { mine: true } : {}) })),
+    npcs: list(c.npcs).filter(obj).slice(0, 80).map(x => slim({ name: line(x.name, 160) || 'Someone', tag: line(x.tag, 160), text: str(x.text), stat: str(x.stat), mine: x.mine === true || null })),
+    decisions: list(c.decisions).filter(obj).slice(0, 60).map(x => slim({ option: str(x.option, 1000) || 'They choose', outcome: str(x.outcome), next: key(x.next), mine: x.mine === true || null })),
+    treasure: list(c.treasure).filter(obj).slice(0, 100).map(x => ({ qty: int(x.qty, 1, 1e6, 1), item: line(x.item, 400) || 'Treasure', value: line(x.value, 200), ...(line(x.note, 400) ? { note: line(x.note, 400) } : {}), ...(x.mine === true ? { mine: true } : {}) })),
+    cards: list(c.cards).filter(x => obj(x) && ['creature', 'npc', 'item', 'unbound', 'godshard', 'relic'].includes(x.group) && line(x.name, 160)).slice(0, 80).map(x => slim({ group: x.group, name: line(x.name, 160), id: line(x.id, 40), note: str(x.note, 6000), mine: x.mine === true || null })),
+    notes: list(c.notes).filter(obj).slice(0, 60).map(x => slim({ title: line(x.title, 400), text: str(x.text), mine: x.mine === true || null })).filter(x => x.title || x.text),
+    maps: list(c.maps).filter(obj).slice(0, 60).map(x => { const p = file(x.file_path) || (OURS.test('lib:' + x.library_path) ? 'lib:' + x.library_path : null); return p && slim({ label: line(x.label, 160) || 'Map', player: x.player === true, file_path: p, handout: x.handout === true || null, mine: x.mine === true || null, grid: int(x.grid, 0, 200), bytes: int(x.bytes, 0, 1e9) || null }); }).filter(Boolean),
     encounters: list(c.encounters).filter(obj).slice(0, 40).map(e => fightOf(e, file, board)), run: run && run.steps.length ? slim(run) : null });
 }
 
@@ -152,7 +154,7 @@ export function matchParts(pack, nodes) {
 
 export const partSays = c => {
   const n = (k, one, many = one + 's') => c[k]?.length ? `${c[k].length} ${c[k].length === 1 ? one : many}` : '';
-  return [c.readaloud?.length || /Read (aloud|on arrival)/i.test(c.html || '') ? 'read-aloud' : '', c.run?.steps?.length ? `${c.run.steps.length} guided steps` : '', n('checks', 'check'), n('npcs', 'person', 'people'), n('decisions', 'choice'), n('maps', 'picture'), n('treasure', 'reward'),
+  return [c.readaloud?.length || /Read (aloud|on arrival)/i.test(c.html || '') ? 'read-aloud' : '', c.run?.steps?.length ? `${c.run.steps.length} guided steps` : '', n('checks', 'check'), n('npcs', 'person', 'people'), n('decisions', 'choice'), n('maps', 'picture'), n('treasure', 'reward'), n('cards', 'card'), n('notes', 'section'),
     ...(c.encounters || []).map(e => `⚔️ ${e.name}${e.foes?.length ? ': ' + e.foes.map(f => (f.count > 1 ? f.count + ' × ' : '') + f.name).join(', ') : ''}`)].filter(Boolean).join(' · ');
 };
 export { groupOf };

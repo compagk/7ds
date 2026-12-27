@@ -74,7 +74,8 @@ function sceneText(n, max) {
   const c = n?.content || {}, names = (l, f) => (l || []).map(f).filter(Boolean).join('; ');
   return cut([c.summary, c.objectives && `Objectives: ${c.objectives}`, c.npcs?.length && `People here: ${names(c.npcs, x => `${x.name}${x.text ? ` (${cut(line(x.text), 200)})` : ''}`)}`, c.secrets && `Secrets: ${c.secrets}`,
     c.checks?.length && `Checks: ${names(c.checks, x => line(`${x.dc ? 'DC ' + x.dc : ''} ${x.skill || ''} ${cut(x.text || '', 120)}`))}`, c.encounters?.length && `Encounters: ${names(c.encounters, x => x.name)}`,
-    c.decisions?.length && `Choices: ${names(c.decisions, x => `${x.option}${x.outcome ? ` (${cut(line(x.outcome), 150)})` : ''}`)}`].filter(Boolean).join('\n'), max);
+    c.decisions?.length && `Choices: ${names(c.decisions, x => `${x.option}${x.outcome ? ` (${cut(line(x.outcome), 150)})` : ''}`)}`,
+    c.cards?.length && `Also here: ${names(c.cards, x => `${x.name}${x.note ? ` (${cut(line(x.note), 200)})` : ''}`)}`, ...(c.notes || []).map(x => `${x.title || 'Note'}: ${cut(line(x.text || ''), 400)}`)].filter(Boolean).join('\n'), max);
 }
 async function background({ name, text = '', ref, note }) {
   const [codex, notes, nodes, progress, sessions, journal, [fight], sheets] = await campaign();

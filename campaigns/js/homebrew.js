@@ -157,6 +157,8 @@ function readForm(g, form, old) {
   }
   return { name, data: tidy(g, v) };
 }
+// The form for a new piece, opened from somewhere else. Resolves with its row, or with null when it was left.
+export const newPiece = (g, name = '') => new Promise(res => { let made = null; const d = editDialog(g, { name, data: {} }, async (nm, data) => { made = await save(g, nm, data); }); d.onclose = () => { d.onclose = null; res(made); }; });
 // r = null for a new one. `done(name, data)` saves it.
 function editDialog(g, r, done) {
   const withPic = (g === 'item' || isStat(g)) && !r?.raw; // (an entry still being checked has no place to keep one)
@@ -184,6 +186,7 @@ function editDialog(g, r, done) {
       if (was && was !== x.data.pic) dropLater(was); closeDialog();
     } catch (x) { fail(x); } finally { b.disabled = false; }
   };
+  return d;
 }
 
 // ---------------------------------------------------------------- many pictures at once

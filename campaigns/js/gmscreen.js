@@ -459,6 +459,7 @@ async function sceneCard(el, ctx) {
     ctx.fit();
   };
   if (!pinned) ctx.on('win:scene', () => { look = null; show(null).then(() => { ctx.body.scrollTop = 0; }, fail); });
+  ctx.on('win:node', () => { const y = ctx.body.scrollTop; show(look).then(() => { ctx.body.scrollTop = y; }, fail); });
   await show(look);
 }
 
