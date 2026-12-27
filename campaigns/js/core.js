@@ -241,10 +241,18 @@ export function connectRealtime(cid, live) {
   for (const t of CAMP_TABLES) ch = ch.on('postgres_changes', { event: '*', schema: 'public', table: t, filter: `campaign_id=eq.${cid}` }, p => emit(t, p));
   ch = ch.on('postgres_changes', { event: '*', schema: 'public', table: 'characters' }, p => emit('characters', p));
   ch = ch.on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'dm_threads', filter: `campaign_id=eq.${cid}` }, p => emit('dm_threads', p));
+  ch = ch.on('broadcast', { event: 'erased' }, () => emit('erased'));
   if (live) ch = ch.on('system', {}, p => { if (p.extension === 'postgres_changes' && p.status === 'ok') live(); }); // (news before this moment did not come through)
   ch.subscribe(st => { if (st === 'CHANNEL_ERROR' || st === 'TIMED_OUT') console.warn('realtime', st); });
   S.rt = ch;
 }
+
+// Deleted rows send no news of their own, so whoever erases messages or clears rolls tells the other
+// windows to look again. The word carries nothing: each window asks the server what is left.
+export function erased() { emit('erased'); S.rt?.send({ type: 'broadcast', event: 'erased', payload: {} }); }
+// Recent rolls start after the moment the DM last cleared them (see erase.js).
+export const rollsFrom = () => S.camp?.settings?.rolls_cleared || '-infinity';
+export const rollShown = r => !S.camp?.settings?.rolls_cleared || new Date(r.created_at) > new Date(S.camp.settings.rolls_cleared);
 
 // Browser notifications for mentions and private messages while the tab is in the background.
 export function notify(title, body) {

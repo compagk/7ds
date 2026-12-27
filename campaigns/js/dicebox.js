@@ -1,6 +1,6 @@
 // The DM's dice over the map: one line to type a roll in, with who sees it and the last result.
 // ▾ opens the die pad, advantage, the options and recent rolls; 🎲 folds it to a button.
-import { sb, S, $, $$, esc, q, on } from './core.js';
+import { sb, S, $, $$, esc, q, on, rollShown } from './core.js';
 import { toolsPanel } from './tools.js';
 import { ask, tumble, landed } from './throw.js';
 
@@ -25,7 +25,9 @@ export function diceBox(el) {
   $('[data-dvis]', el).onclick = () => { set('open'); const o = $('.dopts', box); if (o) o.open = true; $('#dvis', box)?.focus(); };
   box.addEventListener('change', e => { if (e.target.id === 'dvis') draw(); });
   on('dice_rolls', p => { const r = p.new; if (p.eventType === 'INSERT' && r?.roller === S.user.id && !/^Initiative: /.test(r.label || '')) landed(r).then(() => last(r)); });
-  const last = r => { $('.vd-last', el).innerHTML = `<b>${r.total}</b> ${esc(r.label || r.expression)}`; };
+  let shown = null;
+  on('rolls_cleared', () => { if (shown && !rollShown(shown)) $('.vd-last', el).textContent = ''; });
+  const last = r => { shown = r; $('.vd-last', el).innerHTML = `<b>${r.total}</b> ${esc(r.label || r.expression)}`; };
   draw();
   return {
     // A roll from a stat block: same audience and advantage as the box. What it is for is only written
