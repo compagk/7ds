@@ -27,6 +27,7 @@ ${SWELL.map(w => `a = dot(p, vec2(${f1(w[0])}, ${f1(w[1])})) * ${f1(w[2])} + t *
 const swellAt = (px, pz, t) => { let h = 0; for (const w of SWELL) h += w[3] * (2 * (0.5 + 0.5 * Math.sin((px * w[0] + pz * w[1]) * w[2] + t * w[4])) ** 2.4 - 0.75); return h; };
 const NOISE_GL = `float hash(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
 float noise(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f); return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x), mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x), f.y); }
+vec3 noiseD(vec2 p) { vec2 i = floor(p), f = fract(p), u = f * f * (3.0 - 2.0 * f), du = 6.0 * f * (1.0 - f); float a = hash(i), b = hash(i + vec2(1.0, 0.0)) - a, c = hash(i + vec2(0.0, 1.0)) - a, d = hash(i + vec2(1.0, 1.0)) - a - b - c; return vec3(a + b * u.x + c * u.y + d * u.x * u.y, du * (vec2(b, c) + d * u.yx)); } // the height, and how steep it is
 float fbm(vec2 p) { return noise(p) * 0.5 + noise(p * 2.03 + 7.1) * 0.27 + noise(p * 4.1 + 3.7) * 0.15 + noise(p * 8.3) * 0.08; }
 `;
 const smooth = k => k * k * (3 - 2 * k), clamp = (v, a, b) => Math.max(a, Math.min(b, v)), mix = (a, b, k) => a + (b - a) * k;
@@ -77,6 +78,9 @@ export function openSea(t) {
     shipP: { value: Array.from({ length: MAX }, () => new T.Vector4()) }, shipD: { value: Array.from({ length: MAX }, () => new T.Vector4()) } }; // shipD: half length, half width, how hard she runs; shipP: place and heading
   Object.assign(U, { eye: { value: 0 }, lid: { value: 0 }, eyeP: { value: new T.Vector4(0, 0, 1, 0) }, eyeR: { value: 26 }, eyeL: { value: new T.Vector3(0, 0, 1) } }); // eye: how dark the water is, lid: how far it is open, eyeP: its place and long axis, eyeR: half its length, eyeL: where it looks, and its pupil
   U.bend = { value: Array.from({ length: MAX }, () => new T.Vector2()) }; // how the wake curves after a turn
+  // The water fills the screen and is drawn anew all the time, so its costly parts (noise) are worked out
+  // only for the dots that show them: grain is the lace of the foam, asked for where there is foam.
+  const GRAIN = 'if (grain < 0.0) grain = fbm(p * 5.5 + vec2(t * 0.12, 0.0));';
   const water = new T.Mesh(new T.PlaneGeometry(1, 1, 150, 150), new T.ShaderMaterial({ uniforms: U,
     // The sheet follows the camera, with its fine middle where people look and its edge at the horizon.
     vertexShader: `uniform float t, amp, cell, rough; uniform vec2 off; varying vec3 vW; varying float vH, vS; ${WAVE_GL}${SWELL_GL}
@@ -85,10 +89,11 @@ export function openSea(t) {
     fragmentShader: `uniform float t, amp, cell, glint, haze, flash, rough, eye, lid, eyeR; uniform vec4 eyeP; uniform vec3 eyeL; uniform vec2 off; uniform vec3 zen, hor, deep, mid, sunC, sunD; uniform vec4 shipP[${MAX}], shipD[${MAX}]; uniform vec2 bend[${MAX}]; varying vec3 vW; varying float vH, vS; ${WAVE_GL}${SWELL_GL}${NOISE_GL}
       void main() {
         vec2 p = (vW.xz + off) * 0.5 / cell; vec3 V = normalize(cameraPosition - vW); float dist = length(cameraPosition - vW), near = 1.0 - smoothstep(30.0, 240.0, dist);
-        vec2 g = slope(p, t, 0.55) * 0.9; float e = 0.12;
+        if (dist > 900.0) { gl_FragColor = vec4(hor + flash * 0.35, 1.0); return; } // (nothing but haze)
+        vec2 g = slope(p, t, 0.55) * 0.9;
         vec2 a = p * 2.1 + vec2(t * 0.35, t * 0.22), b = p * 4.7 - vec2(t * 0.3, -t * 0.4);
-        float n0 = noise(a) + 0.5 * noise(b), nx = noise(a + vec2(e, 0.0)) + 0.5 * noise(b + vec2(e, 0.0)), ny = noise(a + vec2(0.0, e)) + 0.5 * noise(b + vec2(0.0, e));
-        g += (vec2(nx, ny) - n0) / e * (0.2 + 0.12 * rough) * mix(0.35, 1.0, near);
+        vec3 nd = noiseD(a) + 0.5 * noiseD(b); float n0 = nd.x;
+        g += nd.yz * (0.2 + 0.12 * rough) * mix(0.35, 1.0, near);
         vec3 sw = vec3(0.0); if (rough > 0.001) { sw = swell(p, t); g += sw.yz * rough * ${f1(TALL * 0.5)} * (1.0 - smoothstep(120.0, 420.0, dist)); }
         vec3 N = normalize(vec3(-g.x, 1.0, -g.y)); float nv = max(dot(N, V), 0.0), fres = 0.04 + 0.96 * pow(1.0 - nv, 4.0);
         vec3 R = reflect(-V, N); R.y = abs(R.y); vec3 skyC = mix(hor, zen, pow(clamp(R.y, 0.0, 1.0), 0.55));
@@ -110,16 +115,19 @@ export function openSea(t) {
             col = mix(col, e, in1 * 0.96); } }
         col = mix(col, skyC, clamp(fres * (0.72 - 0.17 * rough) * (1.0 - 0.6 * eye), 0.0, 0.8));
         float sp = max(dot(R, sunD), 0.0); col += sunC * glint * (pow(sp, 260.0) * 1.1 + pow(sp, 40.0) * 0.16);
-        float grain = fbm(p * 5.5 + vec2(t * 0.12, 0.0)), foam = smoothstep(0.52, 0.95, vH) * smoothstep(0.45, 0.72, grain) * 0.75;
+        float grain = -1.0, foam = 0.0; if (vH > 0.52) { ${GRAIN} foam = smoothstep(0.52, 0.95, vH) * smoothstep(0.45, 0.72, grain) * 0.75; }
         if (rough > 0.001) { // breaking crests, the lace they leave on their backs, and streaks torn along the wind
           vec2 wd = vec2(0.83, 0.56); float lee = dot(sw.yz, wd), al = dot(p, wd), ac = dot(p, vec2(-wd.y, wd.x)), patchy = noise(p * 0.55 + 3.1), lace = 0.0;
-          float torn = noise(p * vec2(4.1, 5.2) - wd * t * 0.4) * 0.6 + grain * 0.4, top2 = vS + (patchy - 0.5) * 0.9 + vH * 0.15, crest = smoothstep(0.62, 1.05, top2), front = smoothstep(-0.12, 0.3, lee);
+          float top2 = vS + (patchy - 0.5) * 0.9 + vH * 0.15, crest = smoothstep(0.62, 1.05, top2), front = smoothstep(-0.12, 0.3, lee);
+          if (top2 > 0.0) { ${GRAIN} float torn = noise(p * vec2(4.1, 5.2) - wd * t * 0.4) * 0.6 + grain * 0.4;
           foam += rough * crest * smoothstep(0.62 - 0.3 * crest * front, 0.78 - 0.2 * front, torn * 0.55 + grain * 0.6) * mix(0.6, 1.05, front);
-          if (top2 > 0.0 && near > 0.0) { lace = noise(p * 1.7 + vec2(t * 0.1, 0.0)) * 0.6 + grain * 0.4; foam += rough * smoothstep(0.0, 0.75, top2) * (1.0 - front * 0.6) * (1.0 - smoothstep(0.0, 0.07, abs(lace - 0.5))) * smoothstep(0.3, 0.6, torn) * 0.5 * near; }
-          foam += rough * smoothstep(0.6, 0.86, noise(vec2(al * 0.28 + t * 0.12, ac * 2.6))) * smoothstep(0.38, 0.72, grain) * smoothstep(0.42, 0.68, noise(p * 0.16 + 7.3)) * 0.3; }
+          if (near > 0.0) { lace = noise(p * 1.7 + vec2(t * 0.1, 0.0)) * 0.6 + grain * 0.4; foam += rough * smoothstep(0.0, 0.75, top2) * (1.0 - front * 0.6) * (1.0 - smoothstep(0.0, 0.07, abs(lace - 0.5))) * smoothstep(0.3, 0.6, torn) * 0.5 * near; } }
+          float streak = smoothstep(0.42, 0.68, noise(p * 0.16 + 7.3)); if (streak > 0.0) streak *= smoothstep(0.6, 0.86, noise(vec2(al * 0.28 + t * 0.12, ac * 2.6)));
+          if (streak > 0.0) { ${GRAIN} foam += rough * streak * smoothstep(0.38, 0.72, grain) * 0.3; } }
         foam *= 1.0 - 0.9 * eye;
         for (int i = 0; i < ${MAX}; i++) { vec4 P = shipP[i], S = shipD[i]; if (S.x <= 0.0) continue;
-          vec2 d = vW.xz - P.xy; float al = dot(d, P.zw), u = clamp((-al - S.x * 0.4) / (S.x * 3.0), 0.0, 2.2), sd = dot(d, vec2(P.w, -P.z)) - u * u * (bend[i].x + bend[i].y * u), as = abs(sd), run = S.z, bst = step(1.5, S.w), sh = bst * (S.w - 2.0), up = 1.0 - bst; // S.w: 0 a ship, 2 to 3 a creature, 3 being only a shadow
+          vec2 d = vW.xz - P.xy; float al = dot(d, P.zw); if (al > S.x * 1.4 || al < -S.x * 24.0) continue; float u = clamp((-al - S.x * 0.4) / (S.x * 3.0), 0.0, 2.2), sd = dot(d, vec2(P.w, -P.z)) - u * u * (bend[i].x + bend[i].y * u), as = abs(sd), run = S.z, bst = step(1.5, S.w); if (as > S.y * 2.0 + cell * 3.0 + max(0.0, S.x - al) * 0.4) continue; ${GRAIN} // (from here on only the dots beside her and in her wake)
+          float sh = bst * (S.w - 2.0), up = 1.0 - bst; // S.w: 0 a ship, 2 to 3 a creature, 3 being only a shadow
           if (bst > 0.5) { float tail = 1.0 - 0.55 * smoothstep(0.1, -1.0, al / S.x); vec2 b2 = vec2(al / S.x, (sd + sin(t * 1.6 + al / S.x * 3.0) * S.y * 0.16) / (S.y * tail)) + g * 0.12; float rr = length(b2); col = mix(col, deep * 0.16, (0.3 + 0.56 * sh) * (1.0 - smoothstep(0.45, 1.12, rr)));
             foam += (1.0 - sh) * (0.35 + 0.4 * run) * (1.0 - smoothstep(0.1, 0.42, abs(rr - 0.5 + (grain - 0.5) * 0.7))) * smoothstep(0.38, 0.62, grain); }
           float taper = S.y * sqrt(max(0.02, 1.0 - pow(clamp(al / S.x, -0.75, 1.0), 2.0))), hull = as - taper, inl = step(abs(al), S.x);
@@ -131,16 +139,16 @@ export function openSea(t) {
           foam += run * step(0.0, aft) * exp(-aft / (S.x * 4.0)) * (1.0 - smoothstep(wide * 0.5, wide, as)) * smoothstep(0.34, 0.66, grain + 0.12 * run); }
         col = mix(col, mix(vec3(0.93, 0.97, 0.97), hor, 0.25) * (0.55 + 0.45 * clamp(sunD.y * 3.0 + glint * 0.4, 0.0, 1.0)), clamp(foam, 0.0, 0.92));
         float f = 1.0 - exp(-dist * dist * haze * haze); f = max(f, smoothstep(280.0, 900.0, dist)); col = mix(col, hor, f); gl_FragColor = vec4(col + flash * 0.35, 1.0); }` }));
-  water.rotation.x = 0; water.frustumCulled = false; G.add(water);
+  water.rotation.x = 0; water.frustumCulled = false; water.renderOrder = 1; G.add(water); // the ships first, then the water, then the sky: what is hidden is never coloured in
   const dome = new T.Mesh(new T.SphereGeometry(1100, 40, 24), new T.ShaderMaterial({ uniforms: U, side: T.BackSide, depthWrite: false,
-    vertexShader: 'varying vec3 vD; void main() { vD = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+    vertexShader: 'varying vec3 vD; void main() { vD = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); gl_Position.z = gl_Position.w; }', // (behind everything)
     fragmentShader: `uniform float t, cloud, stars, flash, glint; uniform vec2 off; uniform vec3 zen, hor, sunC, sunD, cloudC; varying vec3 vD; ${NOISE_GL}
       void main() { vec3 d = normalize(vD); float h = max(d.y, 0.0); vec3 col = mix(hor, zen, pow(h, 0.55)); float s = max(dot(d, sunD), 0.0);
         col += sunC * (smoothstep(0.9988, 0.9994, s) * 0.9 + pow(s, 90.0) * 0.35 + pow(s, 7.0) * 0.13) * min(1.0, 0.4 + glint);
         if (stars > 0.0) { vec2 q = d.xz / (0.35 + h) * 90.0; float st = hash(floor(q)); col += stars * step(0.988, st) * smoothstep(0.45, 0.05, length(fract(q) - 0.5)) * (0.5 + 0.5 * sin(t * 2.0 + st * 900.0)) * smoothstep(0.03, 0.25, h); }
-        vec2 c = d.xz / (h + 0.13) * 1.15 + off * 0.0016 + t * 0.006; float m = smoothstep(1.0 - cloud, 1.28 - cloud, fbm(c) + 0.12) * smoothstep(0.0, 0.16, h);
-        col = mix(col, mix(cloudC, cloudC * 0.72 + zen * 0.12, fbm(c * 1.7 + 4.0)), m * 0.85); gl_FragColor = vec4(col + flash * (0.25 + m * 0.6), 1.0); }` }));
-  dome.frustumCulled = false; dome.renderOrder = -5; G.add(dome);
+        vec2 c = d.xz / (h + 0.13) * 1.15 + off * 0.0016 + t * 0.006; float m = h > 0.0 ? smoothstep(1.0 - cloud, 1.28 - cloud, fbm(c) + 0.12) * smoothstep(0.0, 0.16, h) : 0.0;
+        if (m > 0.0) col = mix(col, mix(cloudC, cloudC * 0.72 + zen * 0.12, fbm(c * 1.7 + 4.0)), m * 0.85); gl_FragColor = vec4(col + flash * (0.25 + m * 0.6), 1.0); }` }));
+  dome.frustumCulled = false; dome.renderOrder = 2; G.add(dome);
   // How high the water stands at a spot (the same sum the water is drawn with).
   const height = (x, z) => { const k = 0.5 / cell, px = (x + off.x) * k, pz = (z + off.y) * k; let h = 0; for (const w of WAVES) h += w[3] * Math.sin((px * w[0] + pz * w[1]) * w[2] + U.t.value * w[4]); return h * U.amp.value + (U.rough.value > 0.001 ? swellAt(px, pz, U.t.value) * U.rough.value * TALL * cell : 0); };
 
