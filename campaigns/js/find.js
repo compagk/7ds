@@ -5,6 +5,7 @@ import { entryRoute, memberRoute, loadNodes, KIND_ICON } from './ways.js';
 
 const KEEP_MS = 60e3, SHOWN = 30;
 const KIND_NAME = { quest: 'Quest', npc: 'NPC', faction: 'Faction', location: 'Location', event: 'World event', item: 'Item', lore: 'Lore' };
+const CARD = { creature: 'Creature', npc: 'Person', unbound: 'Unbound technique', relic: 'Godshard', godshard: 'Godshard technique' };
 let kept = { key: '', at: 0, list: null };
 
 function things() {
@@ -24,6 +25,7 @@ async function load() {
     ...(gm ? [loadNodes(), rows('encounters', 'id,name,status'), q(sb.from('gm_notes').select('id,title').eq('campaign_id', cid).eq('subject_type', 'campaign')),
       rows('homebrew', 'id,name,kind'), rows('monsters', 'id,name,kind:data->>kind')] : [[], [], [], [], []])
   ]);
+  const cards = gm ? (await import('./cards.js').then(x => x.loadDeck()).catch(e => (console.warn('cards', e), { cards: [] }))).cards : [];
   const byId = new Map(nodes.map(n => [n.id, n]));
   return [
     ...S.party.filter(p => p.status === 'active').map(p => ({ t: p.char_name || p.display_name, note: p.char_name ? p.display_name : p.role === 'gm' ? 'Dungeon Master' : 'Crew', icon: '👥', href: memberRoute(p) })),
@@ -35,7 +37,8 @@ async function load() {
     ...fights.map(e => ({ t: e.name, note: 'Encounter · ' + e.status, icon: '⚔️', href: route('encounters', e.id) })),
     ...notes.map(n => ({ t: n.title || 'Untitled', note: 'GM note', icon: '🔒', href: route('notes', n.id) })),
     ...brew.map(b => ({ t: b.name, note: 'Homebrew', icon: '🧪', href: route('homebrew', b.kind, b.id) })),
-    ...foes.map(b => ({ t: b.name, note: 'Bestiary', icon: '🧪', href: route('homebrew', b.kind === 'npc' ? 'npc' : 'creature', b.id) }))
+    ...foes.map(b => ({ t: b.name, note: 'Bestiary', icon: '🧪', href: route('homebrew', b.kind === 'npc' ? 'npc' : 'creature', b.id) })),
+    ...cards.filter(c => !c.id).map(c => ({ t: c.name, note: 'Card · ' + CARD[c.group], icon: '🃏', href: route('cards', c.group === 'relic' ? 'godshard' : c.group, encodeURIComponent(c.key)) }))
   ];
 }
 

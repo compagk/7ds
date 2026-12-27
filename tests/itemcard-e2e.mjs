@@ -98,4 +98,26 @@ await step('an adventure file carries items with their pictures', async () => {
   await go(G, 'adventure/upload'); await G.setInputFiles('#apfile', { name: 'box.zip', mimeType: 'application/zip', buffer: zip }); await G.waitForSelector('#apadd'); await G.click('#apadd'); await G.waitForSelector('#apundo');
   assert.ok(await opens(gm, (await rowOf('Boxed Lamp')).data.pic)); assert.equal((await rowOf('Lost Lamp')).data.pic, undefined); await go(G, 'homebrew/item'); await shown(card('Boxed Lamp'));
 });
+let beast;
+await step('a creature is a card of its own: numbers, scores, where it lives, how to befriend it', async () => {
+  await go(G, 'homebrew/creature'); await G.click('#hbnew'); const f = { name: 'Tide Hound', ac: '13', hp: '32', cr: '1', speed: '0 ft., swim 50 ft.', type: 'Medium beast', s_STR: '16', tale: 'It howls between the waves.', home: 'Cold sandbars.', trust: 'Share a catch.', body: 'Pack Hunter. It has advantage near its pack.\nBite. +5 to hit. Hit: 2d6+3 piercing damage.', secret: 'It fears bells.' };
+  for (const [k, v] of Object.entries(f)) await G.fill(`#hbf [name=${k}]`, v); await G.setInputFiles('#hbpf', { name: 'x.jpg', mimeType: 'image/jpeg', buffer: blue }); await G.waitForSelector('#hbpb img'); await G.click('#hbf button.primary'); await card('Tide Hound').waitFor(); await shown(card('Tide Hound'));
+  assert.match((await card('Tide Hound').textContent()).replace(/\s+/g, ' '), /Medium beast.*13armor class.*32hit points.*1challenge.*50feet, swimming.*STR16 \+3.*howls between.*Where it livesCold.*Pack Hunter\..*Making a friend of itShare.*Only you see this.*bells/); await G.screenshot({ path: `${SHOTS}/creature-gm.png`, fullPage: true });
+  beast = ok(await gm.sb.from('monsters').select('*').eq('campaign_id', cid).eq('name', 'Tide Hound').single()); assert.match(beast.data.text, /Medium beast/); assert.ok(await opens(gm, beast.data.pic)); assert.ok(!await opens(mara, beast.data.pic));
+});
+await step('many creature pictures at once', async () => {
+  ok(await gm.sb.from('monsters').insert({ campaign_id: cid, name: 'Old Rat', data: { ac: 11, hp: 4, cr: '0', text: 'Bite +2.' } })); await go(G, 'homebrew/item'); await go(G, 'homebrew/creature'); await card('Old Rat').waitFor(); await G.click('#hbpics'); await G.setInputFiles('#hbmf', { name: 'old-rat.jpg', mimeType: 'image/jpeg', buffer: gold }); await G.waitForSelector('#hbms:has-text("1 of 1 picture matches a creature")'); await G.click('#hbm button.primary'); await G.waitForSelector('.toast:has-text("1 picture added")'); await shown(card('Old Rat')); assert.match(await card('Old Rat').textContent(), /Bite \+2/);
+});
+await step('given to a player, its picture opens for them, and closes when it is taken back', async () => {
+  const me = ok(await mara.sb.from('characters').select('id,data').single()); me.data.homebrew = []; ok(await mara.sb.from('characters').update({ data: me.data }).eq('id', me.id)); // (the made-up entry from above)
+  ok(await gm.sb.rpc('homebrew_give', { p_id: beast.id, p_users: [mara.id] })); assert.ok(await opens(mara, beast.data.pic)); assert.ok(!await opens(finn, beast.data.pic));
+  await M.reload(); F = M.frameLocator('iframe.sheetframe'); await F.locator('#dlg[open] .ic-beast').waitFor(); await shown(F.locator('#dlg')); await M.screenshot({ path: `${SHOTS}/creature-sheet.png` }); assert.doesNotMatch(await F.locator('#dlg').textContent(), /bells/); await F.locator('#dlg button[value=see]').click(); await F.locator('.brew:has-text("Tide Hound") .icard').waitFor();
+  ok(await gm.sb.rpc('homebrew_give', { p_id: beast.id, p_users: [] })); assert.ok(!await opens(mara, beast.data.pic));
+});
+await step('an adventure file carries a creature with its picture', async () => {
+  const pack = { format: 'adventure-pack-1', id: 'y', title: 'Box two', parts: [], creatures: [{ name: 'Boxed Crab', data: { type: 'Small beast', ac: 12, body: 'Pinch. +2 to hit.', pic: 'files/crab.jpg' } }, { name: 'Lost Crab', data: { type: 'Small beast', body: 'x', pic: `${cid}/gm/steal.webp` } }] };
+  const zip = Buffer.from(await (await writeZip([{ name: 'adventure.json', data: JSON.stringify(pack) }, { name: 'files/crab.jpg', data: new Blob([gold]) }])).arrayBuffer());
+  await go(G, 'adventure/upload'); if (await G.locator('#apfile').count() === 0) await G.reload(); await G.setInputFiles('#apfile', { name: 'box2.zip', mimeType: 'application/zip', buffer: zip }); await G.waitForSelector('#apadd'); await G.click('#apadd'); await G.waitForSelector('#apundo');
+  const row = async n => ok(await gm.sb.from('monsters').select('data').eq('campaign_id', cid).eq('name', n).single()).data; assert.ok(await opens(gm, (await row('Boxed Crab')).pic)); assert.equal((await row('Lost Crab')).pic, undefined);
+});
 assert.deepEqual(errors, []); await browser.close(); console.log('all good'); process.exit(0);

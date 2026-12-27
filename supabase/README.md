@@ -33,6 +33,8 @@ and storage policies for files.
    - `migrations/20261226100000_figures.sql` (players' own figures for the 3D table, made on the character sheet, and their private file space)
    - `migrations/20261226200000_token_label.sql` (a token may show as a floating label only, chosen per token)
    - `migrations/20261226210000_item_pictures.sql` (players may open the picture of an item they were given; until it runs, cards on their sheets show a stand-in)
+   - `migrations/20261227050000_creature_pictures.sql` (the same for the pictures of creatures and people given as companions; after item_pictures.sql)
+   - `migrations/20261227070000_card_hands.sql` (cards the DM hands to players, who add them to their sheet themselves; after creature_pictures.sql. **Run it before the site's scripts that use it go live**: the site listens to its table, and listening to a missing one stops all live updates)
 2. **Authentication → URL configuration**: Site URL `https://compagk.github.io/7ds/`, and add
    `https://compagk.github.io/7ds/**` to the redirect URLs (sign-up confirmation and password reset).
 3. **Make yourself the platform administrator** (SQL Editor, with your own sign-in email):
@@ -54,6 +56,7 @@ SB_KEY=... NODE_PATH=$(npm root -g) node screen-e2e.mjs         # the GM screen 
 SB_KEY=... NODE_PATH=$(npm root -g) node homebrew-e2e.mjs       # homebrew, from the DM's page to a player's sheet
 SB_KEY=... NODE_PATH=$(npm root -g) node delete-e2e.mjs         # deleting characters and campaigns, bringing characters back, who may
 SB_KEY=... NODE_PATH=$(npm root -g) node itemcard-e2e.mjs       # item cards and their pictures, and who may open them
+SB_KEY=... ADMIN_SQL="psql -q ..." NODE_PATH=$(npm root -g) node cards-e2e.mjs   # cards handed to players, a scene's cards, random loot
 SB_KEY=... NODE_PATH=$(npm root -g) node invites-e2e.mjs        # inviting players to a session
 SB_KEY=... NODE_PATH=$(npm root -g) node refs-e2e.mjs           # links on page numbers and handout names
 SB_KEY=... NODE_PATH=$(npm root -g) node handouts-e2e.mjs       # uploading handouts while pictures load, sharing them with players
@@ -78,6 +81,7 @@ node --test characters.test.mjs                                # every class of 
 node --test dice.test.mjs                                      # how dice are thrown, and that they land on the wanted number (needs nothing else)
 node --test refscan.test.mjs                                   # what counts as a page number (needs nothing else)
 node --test brewsort.test.mjs                                  # sorting a document into homebrew (needs nothing else)
+node cardmodel.test.mjs                                        # what cards are made of, and the odds of random loot (needs nothing else)
 node --test look.test.mjs                                      # campaign colors: whatever is picked can be read (needs nothing else)
 node --test screengrid.test.mjs                                # where its cards go (needs nothing else)
 SB_KEY=... LIB=<library-out> NODE_PATH=$(npm root -g) node library-e2e.mjs

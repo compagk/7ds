@@ -223,7 +223,7 @@ export function on(table, fn) { if (!handlers.has(table)) handlers.set(table, ne
 export function clearHandlers() { handlers.clear(); }
 export function emit(table, payload) { if (!S.camp) return; /* a late event after leaving the campaign */ handlers.get(table)?.forEach(f => { try { f(payload); } catch (e) { console.warn(e); } }); handlers.get('*')?.forEach(f => f(table, payload)); }
 const CAMP_TABLES = ['messages', 'message_reactions', 'dm_messages', 'dice_rolls', 'encounter_public', 'combatant_public', 'campaign_members', 'campaign_sessions',
-  'session_rsvps', 'handouts', 'codex', 'journal_entries', 'campaign_activity', 'encounters', 'combatants'];
+  'session_rsvps', 'handouts', 'codex', 'journal_entries', 'campaign_activity', 'encounters', 'combatants', 'card_hands'];
 // The same person's other windows on this campaign in this browser (the table and the GM screen).
 // tell('note', x) there arrives here as on('win:note', …); a window never hears itself.
 let windows = null;

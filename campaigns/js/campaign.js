@@ -8,6 +8,7 @@ import * as dock from './dock.js';
 import { loadNicks, readNicks, hookNicks } from './nicks.js';
 import { entryRoute, memberRoute, activityRoute, loadNodes, nodeFor } from './ways.js';
 import { reportDialog } from './bugs.js';
+import { hookCards, handPage } from './cardhand.js';
 import { lookPicker } from './lookpick.js';
 import { sheetUrl, campGame, charGame, gameById } from '../../characters/js/games.js';
 import { gamePick, wireGamePick } from './gamepick.js';
@@ -19,12 +20,12 @@ let loadedFor = null;
 
 const NAV_PLAYER = [
   ['Campaign', [['home', '🧭', 'Overview'], ['quests', '📜', 'Quest log'], ['journal', '📓', 'Campaign journal'], ['handouts', '🗺', 'Shared handouts'], ['party', '👥', 'Party members'], ['calendar', '📅', 'Session calendar']]],
-  ['My character', [['character', '🧑', 'Character sheet'], ['progression', '📈', 'Progression'], ['powers', '✨', 'Godshards & Unbound'], ['inventory', '🎒', 'Inventory & equipment']]],
+  ['My character', [['character', '🧑', 'Character sheet'], ['progression', '📈', 'Progression'], ['powers', '✨', 'Godshards & Unbound'], ['inventory', '🎒', 'Inventory & equipment'], ['cards', '🃏', 'My cards']]],
   ['At the table', [['table', '🗺', 'Virtual tabletop'], ['dice', '🎲', 'Dice roller'], ['chat', '💬', 'Campaign chat'], ['messages', '✉️', 'Private messages']]],
   ['Reference', [['library', '📖', 'Reference library']]]
 ];
 const NAV_GM = [
-  ['Command deck', [['home', '🧭', 'Overview'], ['table', '⚓', 'Run the game'], ['party', '👥', 'Party overview'], ['guided', '🧭', 'Guided run'], ['adventure', '🗺', 'Adventure guide'], ['encounters', '⚔️', 'Encounters'], ['screen', '🖥', 'GM screen ↗']]],
+  ['Command deck', [['home', '🧭', 'Overview'], ['table', '⚓', 'Run the game'], ['party', '👥', 'Party overview'], ['guided', '🧭', 'Guided run'], ['adventure', '🗺', 'Adventure guide'], ['cards', '🃏', 'Cards'], ['encounters', '⚔️', 'Encounters'], ['screen', '🖥', 'GM screen ↗']]],
   ['The world', [['quests', '📜', 'Quests'], ['codex', '🏝', 'NPCs, factions & places'], ['homebrew', '🧪', 'Homebrew'], ['notes', '🔒', 'GM notes'], ['journal', '📓', 'Campaign journal'], ['handouts', '🖼', 'Handouts & maps']]],
   ['Sessions', [['sessions', '📅', 'Sessions & recaps']]],
   ['At the table', [['dice', '🎲', 'Dice roller'], ['chat', '💬', 'Campaign chat'], ['messages', '✉️', 'Private messages']]],
@@ -154,14 +155,14 @@ let currentPage = 'home';
 
 // The script of each page, fetched while the campaign's data is on its way.
 const CODE = { chat: () => import('./chat.js'), messages: () => import('./chat.js'), dice: () => import('./dice.js'), quests: () => import('./records.js'), codex: () => import('./records.js'), notes: () => import('./records.js'),
-  journal: () => import('./records.js'), handouts: () => import('./records.js'), calendar: () => import('./records.js'), sessions: () => import('./records.js'), homebrew: () => import('./homebrew.js'), encounters: () => import('./combat.js'),
+  journal: () => import('./records.js'), handouts: () => import('./records.js'), calendar: () => import('./records.js'), sessions: () => import('./records.js'), homebrew: () => import('./homebrew.js'), cards: () => import('./cards.js'), encounters: () => import('./combat.js'),
   adventure: () => import('./adventure.js'), guided: () => import('./guided.js'), live: () => import('./live.js'), screen: () => import('./gmscreen.js'), table: () => import('./tabletop.js'), library: () => import('./library.js') };
 const code = page => CODE[page]?.().catch(() => {}); // (if it fails, the page itself says so)
 export async function open(cid, parts, view) {
   const page = parts[0] || 'home';
   if (S.camp?.id !== cid) leaveSound(); // (while it is still known who we were there)
   code(page); await load(cid);
-  clearHandlers(); hookGlobal(); hookNicks(); hookSound(); soundButton();
+  clearHandlers(); hookGlobal(); hookNicks(); hookCards(); hookSound(); soundButton();
   currentPage = page;
   fillSwitcher(cid);
   const screen = page === 'screen' && isGM();
@@ -187,6 +188,7 @@ export async function open(cid, parts, view) {
     case 'quests': { const r = await import('./records.js'); return !isGM() && r.KINDS[sub[0]] ? r.codexPage(m, sub[0], sub[1]) : r.codexPage(m, 'quest', sub[0]); }
     case 'codex': return (await import('./records.js')).codexPage(m, sub[0] || 'npc', sub[1]);
     case 'homebrew': return (await import('./homebrew.js')).homebrewPage(m, sub[0], sub[1]);
+    case 'cards': return isGM() ? (await import('./cards.js')).cardsPage(m, sub[0], sub[1]) : handPage(m);
     case 'notes': return (await import('./records.js')).notesPage(m, sub[0]);
     case 'journal': return (await import('./records.js')).journalPage(m, sub[0]);
     case 'handouts': return (await import('./records.js')).handoutsPage(m, sub[0]);
