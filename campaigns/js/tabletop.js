@@ -22,6 +22,7 @@ import { GROUNDS, GROUND_KINDS } from './grounds.js';
 import { boardFolder, boardShort, playerTitle, questBoard } from './boardnames.js';
 import { readHref, readLink } from './popout.js';
 import { tumble } from './throw.js';
+import { changeList, difference, same, wordFor } from './undo.js';
 import { lighter, modelLoader } from './glb.js';
 export { lighter };
 
@@ -119,7 +120,7 @@ export async function tablePage(m) {
   if (!gm) turnBar($('#vturn', m)).catch(fail);
   if (localStorage.getItem('7ds-vtt-3d') === '1' && !st.view3d) toggle3d(true);
   addEventListener('resize', layout);
-  addEventListener('keydown', panKey); addEventListener('keyup', panKey); addEventListener('blur', panStop); addEventListener('keydown', turnKey);
+  addEventListener('keydown', panKey); addEventListener('keyup', panKey); addEventListener('blur', panStop); addEventListener('keydown', turnKey); addEventListener('keydown', undoKey);
   // The map fits the space it has; buttons wrapping onto another row (or full screen) change that space.
   let raf = 0; st.ro = new ResizeObserver(() => { cancelAnimationFrame(raf); raf = requestAnimationFrame(() => layout()); }); st.ro.observe($('#vscroll', m));
   addEventListener('resize', () => st?.fitView?.());
@@ -131,8 +132,10 @@ export async function tablePage(m) {
 // fetch every board and model again.
 //   rev      counts changes per list, so an answer that a newer change has overtaken is asked for again
 //   applied  the newest answer used per list, so an older one arriving late is dropped
+//   saved    each row as the server last had it (the lists themselves change while a piece is dragged)
+//   changes  what this person changed, for Ctrl+Z (undo.js)
 //   wrote    when this person last changed a row here: the server's echo waits until they are done with it
-const liveState = () => ({ rev: {}, applied: {}, asks: 0, wrote: new Map(), held: new Map(), heldT: 0, want: new Set(), wantT: 0, wantBoards: new Set(), boardSaves: 0, modelsLoaded: false, askedModels: new Set(), hiddenAt: 0 });
+const liveState = () => ({ rev: {}, applied: {}, asks: 0, wrote: new Map(), held: new Map(), heldT: 0, want: new Set(), wantT: 0, wantBoards: new Set(), boardSaves: 0, modelsLoaded: false, askedModels: new Set(), hiddenAt: 0, saved: { tokens: new Map(), props: new Map(), boards: new Map() }, changes: changeList(), undoing: Promise.resolve() });
 const LISTS = ['state', 'boards', 'tokens', 'props', 'sea'];
 const bump = (part, my = st) => { my.rev[part] = (my.rev[part] || 0) + 1; };
 const tableSig = () => JSON.stringify([st.state, st.boards, st.board?.id, st.tokens, st.props, !!st.sea?.state()]);
@@ -157,7 +160,7 @@ async function reload(parts = LISTS, { quiet = false } = {}) {
     const rows = st.gm ? bookSort(await allBoards)
       : table ? await q(sb.from('vtt_boards').select('*').eq('id', table)) : [];
     if (st !== my) return false;
-    use('boards', rows, x => { st.boards = x; });
+    use('boards', rows, x => { st.boards = x; keepRows('boards', x); });
   }
   if (st.gm) { if (!st.editId || !st.boards.some(b => b.id === st.editId)) st.editId = st.state.board_id || st.boards[0]?.id || null; }
   else st.editId = st.boards[0]?.id || null;
@@ -175,8 +178,8 @@ async function reload(parts = LISTS, { quiet = false } = {}) {
   if (st !== my) return false;
   if (models) { st.models = models; my.modelsLoaded = true; }
   if (st.board?.id !== board?.id) return false; // moved to another board meanwhile: a newer reload has it
-  if (tokens) use('tokens', tokens, x => { st.tokens = x; });
-  if (props) use('props', props, x => { st.props = x; });
+  if (tokens) use('tokens', tokens, x => { st.tokens = x; keepRows('tokens', x); });
+  if (props) use('props', props, x => { st.props = x; keepRows('props', x); });
   if (st.selProp && !st.props.some(p => p.id === st.selProp)) st.selProp = null;
   await missingModels();
   if (need.has('sea')) { await my.sea?.load(); if (st !== my || st.board?.id !== board?.id) return false; } // open water with ships on it?
@@ -248,6 +251,7 @@ async function freshBoard(id) {
   const row = await q(sb.from('vtt_boards').select('*').eq('id', id).maybeSingle());
   if (st !== my) return false;
   if ((my.rev.boards || 0) !== rev) { later('', id); return false; }
+  if (row) keepRow('boards', row);
   const old = st.boards.find(b => b.id === id);
   if (!row || (!old && !st.board)) return reload();
   if (!old) { if (st.gm) st.boards = bookSort([...st.boards, row]); return st.gm; }
@@ -265,17 +269,101 @@ async function freshBoard(id) {
   return diff.some(k => k !== 'reveals');
 }
 // Saves a change to a board; the server's echo of it waits until the save is done.
-async function saveBoard(id, row) {
-  const my = st; my.boardSaves++; bump('boards', my);
-  try { return await q(sb.from('vtt_boards').update(row).eq('id', id)); } finally { my.boardSaves--; bump('boards', my); }
+async function saveBoard(id, row, into) {
+  const my = st, save = noted('boards', id, row, into); my.boardSaves++; bump('boards', my);
+  try { return await save(q(sb.from('vtt_boards').update(row).eq('id', id))); } finally { my.boardSaves--; bump('boards', my); }
 }
-// Saves a change to a token or scenery piece.
+// Saves a change to a token or scenery piece. Players go through the server's own checks, which let them
+// move or turn their token. into: see noted().
 const HOLD = 600;
-async function savePiece(part, id, row) {
-  const my = st, mark = () => { my.wrote.set(id, Date.now()); bump(part, my); };
+async function savePiece(part, id, row, into) {
+  const my = st, save = noted(part, id, row, into), mark = () => { my.wrote.set(id, Date.now()); bump(part, my); };
   mark();
-  try { return await q(sb.from('vtt_' + part).update(row).eq('id', id)); }
+  try { return await save(q(my.gm ? sb.from('vtt_' + part).update(row).eq('id', id) : 'turn' in row ? sb.rpc('vtt_turn', { p_token: id, p_turn: row.turn }) : sb.rpc('vtt_move', { p_token: id, p_x: row.x, p_y: row.y }))); }
   finally { mark(); if (part === 'props' && ('x' in row || 'turn' in row) && my.sea?.isShip(id)) my.sea.dropped(id).catch(fail); if (part === 'props' && 'hidden' in row && my.sea?.isShip(id)) my.sea.vis(id, row.hidden).catch(fail); } // whoever is aboard comes along
+}
+
+// ------------------------------------------------------------------ undo
+// Ctrl+Z (Cmd+Z on a Mac) takes back this person's newest change on the board they are looking at. What
+// someone else has changed again since is left alone. Not in the list: battles at sea and fights (they keep
+// their own turn order), putting boards on the table, and making or deleting whole boards.
+function keepRow(part, row) { st.saved[part].set(row.id, { ...row }); }
+function keepRows(part, rows) { st.saved[part] = new Map(rows.map(r => [r.id, { ...r }])); }
+const newChange = (name, steps = []) => st.changes.add({ board: st.board?.id, name, steps, saves: [] });
+const pieceName = (part, id) => { const x = st[part].find(o => o.id === id); return part === 'tokens' ? x?.label || 'a token' : modelShort(st.models.find(m => m.id === x?.model_id)?.name || 'a model'); };
+const boardWord = row => 'reveals' in row || 'fog' in row ? 'the fog' : 'grid' in row ? 'the grid' : 'crop' in row && !('map_path' in row) ? 'the crop' : 'changing the board';
+// Notes a change that is about to be saved. into: the change it is part of, when one action touches several
+// pieces; false when Ctrl+Z should not take it back. Resolves to what goes round the saving.
+function noted(part, id, row, into) {
+  const my = st, was = my.saved[part].get(id), d = was && difference(was, row); if (was) Object.assign(was, row);
+  if (!d || into === false) return p => p;
+  const step = { part, id, ...d }, c = into || newChange(part === 'boards' ? boardWord(d.after) : `${wordFor(d.after)} ${pieceName(part, id)}`);
+  if (part === 'boards') c.board = id;
+  c.steps.push(step);
+  return async p => { c.saves.push(p); try { return await p; } catch (x) { c.steps = c.steps.filter(y => y !== step); throw x; } };
+}
+// Puts pieces on the board and takes them off, so that both can be undone.
+async function addPieces(part, rows, name) {
+  const my = st, got = await q(sb.from('vtt_' + part).insert(rows, { defaultToNull: false }).select());
+  if (st === my) newChange(name || `adding ${got[0].label || modelShort(st.models.find(m => m.id === got[0].model_id)?.name || 'a model')}`, [{ part, added: got.map(x => x.id) }]).board = got[0].board_id;
+  return got;
+}
+async function removePiece(part, id) {
+  const my = st, row = my.saved[part].get(id), name = `removing ${pieceName(part, id)}`;
+  await q(sb.from('vtt_' + part).delete().eq('id', id)); if (st !== my) return;
+  if (row) newChange(name, [{ part, removed: [{ ...row }] }]).board = row.board_id;
+  sync(part); if (st.selProp === id) st.selProp = null; await reload([part]);
+}
+function undoKey(e) {
+  if (e.key?.toLowerCase() !== 'z' || !(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey || !st?.board || st.preview || $('#dlg[open]')) return;
+  const t = e.target;
+  if (t?.isContentEditable || t?.matches?.('textarea, input:not([type=range], [type=checkbox], [type=radio], [type=color], [type=file])')) return; // there it undoes typing
+  e.preventDefault(); if (e.repeat || st.drag || st.stroke) return;
+  const my = st; closeMenu(); my.undoing = my.undoing.then(() => { if (st === my) return undo(); }).catch(fail);
+}
+async function undo() {
+  const my = st; for (const x of [...my.turning?.values() || []]) x.save(); // a turn that was about to be saved
+  const c = my.changes.take(my.board?.id); if (!c) { toast('Nothing to undo on this board.'); return; }
+  await Promise.allSettled(c.saves); if (st !== my || my.board?.id !== c.board) { my.changes.add(c); return; }
+  const again = new Set(); let did = false; // again: the lists to load afresh
+  try { for (const s of [...c.steps].reverse()) did = await stepBack(s, again) || did; }
+  catch (x) { if (!c.tried) { c.tried = true; my.changes.add(c); } if (st === my) await reload(); throw x; } // (once more if they like: the connection may have dropped)
+  if (st !== my) return;
+  if (again.size) await reload([...again]); if (st !== my) return;
+  refreshPanel();
+  toast(did ? `↩ Undone: ${esc(c.name)}` : `Not undone: ${esc(c.name)}. It has been changed or removed since.`);
+}
+// Takes one step back. Resolves to whether it could.
+async function stepBack(s, again) {
+  const b = st.board;
+  if (s.dial) { if (!st.props.some(p => p.id === s.dial[0])) return false; await turnDial(s.dial[0], s.dial[1], -s.dial[2], false); return true; }
+  if (s.turned) {
+    const w = s.turned; if (b.rotation !== (w.rotation + 90) % 360) return false;
+    for (let i = 0; i < 3; i++) await q(sb.rpc('vtt_rotate_board', { p_board: b.id, p_grid: null }));
+    await saveBoard(b.id, { grid: w.grid, crop: w.crop, reveals: w.reveals }, false);
+    sync(); ['boards', 'tokens', 'props'].forEach(x => again.add(x)); return true;
+  }
+  if (s.added) {
+    const ids = s.added.filter(id => st[s.part].some(x => x.id === id)); if (!ids.length) return false;
+    await q(sb.from('vtt_' + s.part).delete().in('id', ids)); sync(s.part); again.add(s.part); return true;
+  }
+  if (s.removed) {
+    // What a piece pointed to may be gone by now.
+    const model = id => st.models.some(m => m.id === id), rows = s.removed.filter(x => s.part === 'tokens' || model(x.model_id)).map(x => ({ ...x,
+      ...(x.link_board && !st.boards.some(y => y.id === x.link_board) ? { link_board: null } : {}), ...(x.model_id && !model(x.model_id) ? { model_id: null } : {}) }));
+    if (!rows.length) return false;
+    await q(sb.from('vtt_' + s.part).insert(rows)); sync(s.part); again.add(s.part); return true;
+  }
+  const now = st.saved[s.part].get(s.id), x = st[s.part].find(o => o.id === s.id);
+  if (!now || !x || !Object.keys(s.after).every(k => same(now[k], s.after[k]))) return false;
+  Object.assign(x, s.before);
+  if (s.part === 'boards') {
+    await saveBoard(s.id, s.before, false);
+    if (Object.keys(s.before).every(k => k === 'reveals' || k === 'fog')) drawFog(); else again.add('boards');
+    return true;
+  }
+  showPieces(s.part); await savePiece(s.part, s.id, s.before, false); if ('hidden' in s.before) sync(s.part);
+  return true;
 }
 
 // Someone added or changed a token or a scenery piece: the change brings the whole row.
@@ -291,6 +379,7 @@ function pieceIn(part, n) {
   }
   st.held.delete(n.id);
   const list = st[part], old = list.find(x => x.id === n.id), here = !!st.board && n.board_id === st.board.id;
+  if (here) keepRow(part, n);
   if (!here) { if (!old) return; st[part] = list.filter(x => x !== old); if (st.selProp === n.id) st.selProp = null; }
   else if (old) {
     const drag = st.drag?.id === n.id && { x: old.x, y: old.y };
@@ -361,7 +450,7 @@ async function connect() {
   // A phone or laptop that slept may have missed changes.
   const woke = () => { if (document.hidden) my.hiddenAt = Date.now(); else if (st === my && my.hiddenAt && Date.now() - my.hiddenAt > 20000) later('all'); };
   document.addEventListener('visibilitychange', woke);
-  const stop = () => { document.removeEventListener('visibilitychange', woke); filmOff(); clearTimeout(t); my.sea?.close(); my.fight?.close(); my.room?.stop(); fullScreen(false); panStop(); removeEventListener('keydown', turnKey); removeEventListener('keydown', panKey); removeEventListener('keyup', panKey); removeEventListener('blur', panStop); st?.ro?.disconnect(); st?.t3?.close(); if (st) st.t3 = null; if (st?.rt) { sb.removeChannel(st.rt); st.rt = null; } removeEventListener('hashchange', stop); removeEventListener('resize', layout); };
+  const stop = () => { document.removeEventListener('visibilitychange', woke); filmOff(); clearTimeout(t); my.sea?.close(); my.fight?.close(); my.room?.stop(); fullScreen(false); panStop(); removeEventListener('keydown', turnKey); removeEventListener('keydown', undoKey); removeEventListener('keydown', panKey); removeEventListener('keyup', panKey); removeEventListener('blur', panStop); st?.ro?.disconnect(); st?.t3?.close(); if (st) st.t3 = null; if (st?.rt) { sb.removeChannel(st.rt); st.rt = null; } removeEventListener('hashchange', stop); removeEventListener('resize', layout); };
   addEventListener('hashchange', stop);
 }
 // Deleted rows, and rows a player can no longer see, send no change event, so the DM's browser tells
@@ -425,9 +514,10 @@ async function rotateBoard() {
   const [nw, nh] = turned(img?.naturalWidth || 1600, img?.naturalHeight || 1000, b.rotation);
   const grid = b.grid ? Math.max(1, Math.min(200, Math.round(b.grid * nh / nw))) : 0;
   // The server turns boxes; brush strokes are turned here and saved right after.
-  const strokes = (b.reveals || []).some(r => r.p) && (b.reveals || []).map(turnShape);
+  const strokes = (b.reveals || []).some(r => r.p) && (b.reveals || []).map(turnShape), was = { ...st.saved.boards.get(b.id) };
   await q(sb.rpc('vtt_rotate_board', { p_board: b.id, p_grid: grid }));
-  if (strokes) await saveBoard(b.id, { reveals: strokes });
+  newChange('turning the map', [{ turned: was }]);
+  if (strokes) await saveBoard(b.id, { reveals: strokes }, false);
   sync(); await reload(['boards', 'tokens', 'props']); panel('boards');
 }
 
@@ -766,19 +856,17 @@ async function saveFog(shape) {
 
 // Turns one part of a piece of scenery (a ring in a frame) by one place. The server adds the step, so two
 // people turning at the same moment both count.
-async function turnDial(id, n, step) {
+async function turnDial(id, n, step, undoable = true) {
   const p = st.props.find(x => x.id === id); if (!p || st.preview) return;
   const my = st, d = [...(p.dials || [])]; while (d.length < n) d.push(0); d[n - 1] += step; p.dials = d; st.t3?.update('pieces');
+  const was = my.saved.props.get(id), c = undoable && newChange('turning a ring', [{ dial: [id, n, step] }]); if (was) was.dials = d;
   const mark = () => { my.wrote.set(id, Date.now()); bump('props', my); };
-  mark(); try { await q(sb.rpc('vtt_turn_dial', { p_prop: id, p_dial: n, p_step: step })); } catch (x) { fail(x); reload(['props']); } finally { mark(); }
+  mark(); try { const p = q(sb.rpc('vtt_turn_dial', { p_prop: id, p_dial: n, p_step: step })); if (c) c.saves.push(p); await p; } catch (x) { if (c) my.changes.drop(c); fail(x); reload(['props']); } finally { mark(); }
 }
 // Saves a token's new spot (snapped to the grid). Players move only their own token, through the server.
 async function saveMove(t) {
   const sn = t.onDeck ? t : snap(t); delete t.onDeck; t.x = sn.x; t.y = sn.y; drawTokens();
-  try {
-    if (st.gm) await savePiece('tokens', t.id, { x: t.x, y: t.y });
-    else { const my = st, mark = () => { my.wrote.set(t.id, Date.now()); bump('tokens', my); }; mark(); try { await q(sb.rpc('vtt_move', { p_token: t.id, p_x: t.x, p_y: t.y })); } finally { mark(); } }
-  } catch (x) { fail(x); reload(); }
+  try { await savePiece('tokens', t.id, { x: t.x, y: t.y }); } catch (x) { fail(x); reload(); }
 }
 
 // ------------------------------------------------------------------ 3D view
@@ -904,11 +992,11 @@ function mapMenu(cx, cy, target) {
         '-', { label: '✏️ Edit token…', run: () => tokenDialog(t) },
         ...(t.kind === 'pc' && S.party.some(p => p.user_id === t.member_user && p.char_id) ? [{ label: '🧍 Player’s figure…', run: async () => (await import('./party.js')).figureOf(t.member_user) }] : []),
         { label: labelOnly(t) ? '♟ Show it as a token' : '🏷 Show only its label', run: () => { t.label_only = !labelOnly(t); drawTokens(); return savePiece('tokens', t.id, { label_only: t.label_only }).then(refreshPanel, x => { fail(x); reload(); }); } },
-        { label: t.hidden ? '👁 Show to players' : '🙈 Hide from players', run: async () => { await q(sb.from('vtt_tokens').update({ hidden: !t.hidden }).eq('id', t.id)); sync('tokens'); await reload(['tokens']); refreshPanel(); } },
+        { label: t.hidden ? '👁 Show to players' : '🙈 Hide from players', run: async () => { await savePiece('tokens', t.id, { hidden: !t.hidden }); sync('tokens'); await reload(['tokens']); refreshPanel(); } },
         { label: '⧉ Copy token', run: async () => {
           const row = { board_id: t.board_id, campaign_id: t.campaign_id, label: t.label, kind: t.kind === 'pc' ? 'npc' : t.kind, color: t.color, size: t.size, ...('turn' in t ? { turn: t.turn } : {}), hidden: t.hidden, label_only: t.label_only ?? null, model_id: t.model_id ?? null, member_user: null, x: Math.min(1, t.x + 0.03), y: Math.min(1, t.y + 0.03) };
-          await q(sb.from('vtt_tokens').insert(row, { defaultToNull: false })); await reload(['tokens']); refreshPanel(); } },
-        '-', { label: '🗑 Remove token', danger: true, run: async () => { if (!await confirmBox(`Remove the token "${esc(t.label)}"?`, 'Remove', true)) return; await q(sb.from('vtt_tokens').delete().eq('id', t.id)); sync('tokens'); await reload(['tokens']); refreshPanel(); } });
+          await addPieces('tokens', [row]); await reload(['tokens']); refreshPanel(); } },
+        '-', { label: '🗑 Remove token', danger: true, run: async () => { if (!await confirmBox(`Remove the token "${esc(t.label)}"?`, 'Remove', true)) return; await removePiece('tokens', t.id); refreshPanel(); } });
     } else if (!st.preview && t.member_user === S.user.id) items.push({ label: '🧑 Open my sheet', run: () => rtab('sheet') });
     if (gm && hasAssistant()) items.push('-', askItem({ name: t.label, note: `A ${t.kind === 'pc' ? 'player character' : 'token'} on the tabletop map "${st.board.name}"${t.hidden ? ', hidden from the players' : ''}.` }));
     return showMenu(cx, cy, t.label, items);
@@ -938,8 +1026,8 @@ function mapMenu(cx, cy, target) {
         { label: p.hidden ? '👁 Show to players' : '🙈 Hide from players', run: () => save({ hidden: !p.hidden }) },
         { label: '⧉ Copy', run: async () => {
           const row = { board_id: p.board_id, campaign_id: p.campaign_id, model_id: p.model_id, size: p.size, turn: p.turn, lift: p.lift, hidden: p.hidden, grid: p.grid !== false, link_board: p.link_board ?? null, solid: !!p.solid, snap: !!p.snap, ...('fog_mode' in p ? { fog_mode: p.fog_mode } : {}), x: Math.min(1, p.x + 0.03), y: Math.min(1, p.y + 0.03) };
-          const c = await q(sb.from('vtt_props').insert(row).select().single()); await reload(['props']); st.selProp = c.id; st.t3?.update('pieces'); refreshPanel(); } },
-        ...(p.locked ? [] : ['-']), ...(p.locked ? [] : [{ label: '🗑 Remove from the board', danger: true, run: async () => { await q(sb.from('vtt_props').delete().eq('id', p.id)); sync('props'); if (st.selProp === p.id) st.selProp = null; await reload(['props']); refreshPanel(); } }]));
+          const [c] = await addPieces('props', [row]); await reload(['props']); st.selProp = c.id; st.t3?.update('pieces'); refreshPanel(); } },
+        ...(p.locked ? [] : ['-']), ...(p.locked ? [] : [{ label: '🗑 Remove from the board', danger: true, run: async () => { await removePiece('props', p.id); refreshPanel(); } }]));
     }
     if (gm && hasAssistant()) items.push('-', askItem({ name: modelShort(name), note: `Scenery on the tabletop map "${st.board.name}"${p.hidden ? ', hidden from the players' : ''}.` }));
     return showMenu(cx, cy, (p.locked ? '🔒 ' : '') + modelShort(name), items);
@@ -1082,7 +1170,7 @@ function modelPicker(cx, cy, at) {
     closeMenu();
     try {
       const x = await ownModel(b.dataset.pm), size = await naturalSize(x);
-      const p = await q(sb.from('vtt_props').insert({ board_id: st.board.id, campaign_id: S.camp.id, model_id: x.id, x: at.x, y: at.y, size }).select().single());
+      const [p] = await addPieces('props', [{ board_id: st.board.id, campaign_id: S.camp.id, model_id: x.id, x: at.x, y: at.y, size }]);
       await reload(['props']); st.selProp = p.id; st.t3?.update('pieces'); refreshPanel();
       toast(st.view3d ? `Placed ${modelShort(x.name)}.` : `Placed ${modelShort(x.name)}. Turn on 🧊 3D to see it.`);
     } catch (x) { fail(x); }
@@ -1150,16 +1238,17 @@ function turnPiece(part, id, by) {
   const my = st, x = my[part].find(o => o.id === id); if (!x || x.locked) return;
   const turn = x.turn = ((Math.round(x.turn) + by) % 360 + 360) % 360, saves = my.turning ||= new Map();
   my.wrote.set(id, Date.now()); bump(part, my); showPieces(part);
-  clearTimeout(saves.get(id));
-  saves.set(id, setTimeout(async () => {
-    saves.delete(id);
+  clearTimeout(saves.get(id)?.t);
+  const save = async () => {
+    clearTimeout(saves.get(id)?.t); saves.delete(id);
     const mark = () => { my.wrote.set(id, Date.now()); bump(part, my); };
     try {
-      if (my.gm && st === my) await savePiece(part, id, { turn });
+      if (st === my) await savePiece(part, id, { turn });
       else { mark(); try { await q(my.gm ? sb.from('vtt_' + part).update({ turn }).eq('id', id) : sb.rpc('vtt_turn', { p_token: id, p_turn: turn })); } finally { mark(); } }
       if (st === my && part === 'props') livePanel('models');
     } catch (e) { fail(e); if (st === my) reload(); }
-  }, 250));
+  };
+  saves.set(id, { save, t: setTimeout(save, 250) });
 }
 // Token sizes, in squares. A token that stood on the squares stays lined up with them.
 const SIZES = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 2.5, 3, 4, 5, 6, 7, 8, 9, 10];
@@ -1460,11 +1549,11 @@ function boardsPanel(el) {
   $('#bgrid', el).onchange = async e => {
     const g = Math.max(0, Math.min(200, Math.floor(+e.target.value || 0))), k = (g || 25) / (b.grid || 25);
     try {
-      await saveBoard(b.id, { grid: g }); b.grid = g;
+      const c = newChange('the grid'); await saveBoard(b.id, { grid: g }, c); b.grid = g;
       if (k !== 1) {
         const mine = st.props.filter(p => p.board_id === b.id), r1 = v => Math.round(v * 100) / 100;
         for (const p of mine) { p.size = Math.max(0.1, Math.min(200, r1(p.size * k))); p.lift = Math.max(-50, Math.min(200, r1(p.lift * k))); }
-        await Promise.all(mine.map(p => savePiece('props', p.id, { size: p.size, lift: p.lift })));
+        await Promise.all(mine.map(p => savePiece('props', p.id, { size: p.size, lift: p.lift }, c)));
       }
     } catch (x) { fail(x); await reload(); }
     layout();
@@ -1576,21 +1665,22 @@ function tokensPanel(el) {
   const players = S.party.filter(p => p.role === 'player' && p.status === 'active');
   el.innerHTML = `<div class="row"><button class="small primary" id="tparty">👥 Add the party</button><button class="small" id="tnew">➕ Token</button><button class="small" id="tlabel" title="A name that floats above a spot, with no token">🏷 Label</button></div>
     ${folderList('tokens', [...st.tokens].sort((a, b) => Object.keys(TOKEN_FOLDERS).indexOf(a.kind) - Object.keys(TOKEN_FOLDERS).indexOf(b.kind)), t => TOKEN_FOLDERS[t.kind] || 'Other', t => `<li>${labelOnly(t) ? '<span title="Shows as a floating label">🏷</span>' : `<span class="vdot" style="background:${esc(t.color)}"></span>`}<a href="#" class="main" data-t="${t.id}">${esc(t.label)}</a>${t.hidden ? '<span class="tag gm">hidden</span>' : ''}<button class="small" data-vis="${t.id}" title="${t.hidden ? 'Show to players' : 'Hide from players'}">${t.hidden ? '👁 Show' : '🙈 Hide'}</button></li>`, { empty: 'No tokens on this board.' })}
-    <p class="note">Drag tokens and labels on the map. Click one to edit it. Right-click a token to show only its label, floating above the spot. Players can move only their own.</p>`;
+    <p class="note">Drag tokens and labels on the map. Click one to edit it. Right-click a token to show only its label, floating above the spot. Players can move only their own. Ctrl+Z (Cmd+Z on a Mac) takes back your last change.</p>`;
   act($('#tparty', el), async () => {
     const have = new Set(st.tokens.map(t => t.member_user).filter(Boolean));
     if (players.every(p => have.has(p.user_id))) { toast('The whole party already has tokens here.'); return; }
-    await addParty(); tokensPanel(el);
+    await addParty(null, null, true); tokensPanel(el);
   });
   wireFolders(el);
   act($('#tnew', el), () => tokenDialog(null)); act($('#tlabel', el), () => tokenDialog(null, LABEL));
   $$('[data-t]', el).forEach(a => a.onclick = e => { e.preventDefault(); tokenDialog(st.tokens.find(t => t.id === a.dataset.t)); });
-  $$('[data-vis]', el).forEach(b => act(b, async () => { const t = st.tokens.find(x => x.id === b.dataset.vis); await q(sb.from('vtt_tokens').update({ hidden: !t.hidden }).eq('id', t.id)); sync('tokens'); await reload(['tokens']); tokensPanel(el); }));
+  $$('[data-vis]', el).forEach(b => act(b, async () => { const t = st.tokens.find(x => x.id === b.dataset.vis); await savePiece('tokens', t.id, { hidden: !t.hidden }); sync('tokens'); await reload(['tokens']); tokensPanel(el); }));
 }
 
 // Puts the players who have no token here on the board: side by side around a spot, or along the
 // bottom of the part of the map that players see. A token someone has on the board they come from moves over.
-async function addParty(spot = null, from = null) {
+// byHand: the DM asked for just this, so Ctrl+Z takes them off again.
+async function addParty(spot = null, from = null, byHand = false) {
   const c = st.board.crop || { x: 0, y: 0, w: 1, h: 1 }, have = new Set(st.tokens.map(t => t.member_user).filter(Boolean)), [dx, dy] = square();
   const who = S.party.filter(p => p.role === 'player' && p.status === 'active' && !have.has(p.user_id)), wide = Math.min(3, who.length);
   const old = from && from !== st.board.id && who.length ? await q(sb.from('vtt_tokens').select('id,member_user').eq('board_id', from).eq('kind', 'pc').in('member_user', who.map(p => p.user_id))) : [];
@@ -1601,7 +1691,7 @@ async function addParty(spot = null, from = null) {
     if (mine) await q(sb.from('vtt_tokens').update(place).eq('id', mine.id));
     else rows.push({ ...place, campaign_id: S.camp.id, label: (p.char_name || p.display_name || 'Sailor').slice(0, 60), kind: 'pc', member_user: p.user_id, color: COLORS.pc, size: 1, hidden: false });
   }
-  if (rows.length) await q(sb.from('vtt_tokens').insert(rows, { defaultToNull: false })); if (who.length) sync('tokens'); await reload(['tokens']);
+  if (rows.length) await (byHand ? addPieces('tokens', rows, 'adding the party') : q(sb.from('vtt_tokens').insert(rows, { defaultToNull: false }))); if (who.length) sync('tokens'); await reload(['tokens']);
 }
 // One square of the grid as a share of the map's width and height.
 function square() {
@@ -1613,7 +1703,7 @@ const turnSpot = ([x, y], rot) => { for (let r = rot || 0; r > 0; r -= 90) [x, y
 
 // ------------------------------------------------------------------ ships at sea (seaplay.js)
 const seaTable = my => ({
-  gm: my.gm, m: my.m, dmView, savePiece, reload, sync, boards: () => my.boards, board: () => my.board, state: () => my.state, tokens: () => my.tokens, props: () => my.props, models: () => my.models, figureFor, t3: () => my.t3,
+  gm: my.gm, m: my.m, dmView, savePiece: (part, id, row) => savePiece(part, id, row, false), reload, sync, boards: () => my.boards, board: () => my.board, state: () => my.state, tokens: () => my.tokens, props: () => my.props, models: () => my.models, figureFor, t3: () => my.t3,
   party: () => S.party.filter(p => p.role === 'player' && p.status === 'active'),
   draw: (pieces = false) => { if (st !== my) return; if (pieces) drawTokens(); else draw(); },
   panel: () => { if (st === my) panel('sea'); },
@@ -1672,7 +1762,7 @@ const guideTable = {
   isOn: b => { const x = boardFor(b); return !!x && x.id === st.state.board_id; },
   partyMissing: () => { const have = new Set(st.tokens.map(t => t.member_user)); return st.board?.id === st.state.board_id && S.party.some(p => p.role === 'player' && p.status === 'active' && !have.has(p.user_id)); },
   putBoard,
-  putParty: b => addParty(b.start ? turnSpot(b.start, st.board.rotation) : null),
+  putParty: b => addParty(b.start ? turnSpot(b.start, st.board.rotation) : null, null, true),
   openScene: () => openTab('scene'),
   // An encounter's own board: 'gone', 'shut', 'open' (only the DM sees it) or 'live' (on the table).
   state: id => !st.boards.some(b => b.id === id) ? 'gone' : id === st.state.board_id ? 'live' : id === st.board?.id ? 'open' : 'shut',
@@ -1709,12 +1799,12 @@ function tokenDialog(t, preset = {}) {
     if (f.model) { const own = f.model.value === 'own'; row.model_id = own ? null : f.model.value || null; if ($('option[value=own]', f.model)) row.own_figure = own || !!row.model_id; }
     if (f.turn) row.turn = +f.turn.value;
     try {
-      if (t) { await q(sb.from('vtt_tokens').update(row).eq('id', t.id)); sync('tokens'); }
-      else await q(sb.from('vtt_tokens').insert({ ...row, board_id: st.board.id, campaign_id: S.camp.id, x: preset.x ?? 0.5, y: preset.y ?? 0.5 }));
+      if (t) { await savePiece('tokens', t.id, row); sync('tokens'); }
+      else await addPieces('tokens', [{ ...row, board_id: st.board.id, campaign_id: S.camp.id, x: preset.x ?? 0.5, y: preset.y ?? 0.5 }]);
       closeDialog(); await reload(['tokens']); refreshPanel();
     } catch (x) { fail(x); }
   };
-  act($('#tdel', d), async () => { await q(sb.from('vtt_tokens').delete().eq('id', t.id)); sync('tokens'); closeDialog(); await reload(['tokens']); refreshPanel(); });
+  act($('#tdel', d), async () => { await removePiece('tokens', t.id); closeDialog(); refreshPanel(); });
 }
 
 // ------------------------------------------------------------------ 3D models and scenery (DM)
@@ -1851,7 +1941,7 @@ function modelsPanel(el) {
   const ok = $('#mskipsx', el); if (ok) ok.onclick = () => { st.uploadSkips = null; modelsPanel(el); };
   $$('[data-place]', el).forEach(b => act(b, async () => {
     const x = await ownModel(b.dataset.place), size = await naturalSize(x);
-    const p = await q(sb.from('vtt_props').insert({ board_id: st.board.id, campaign_id: S.camp.id, model_id: x.id, x: 0.5, y: 0.5, size }).select().single());
+    const [p] = await addPieces('props', [{ board_id: st.board.id, campaign_id: S.camp.id, model_id: x.id, x: 0.5, y: 0.5, size }]);
     await reload(['props']); st.selProp = p.id; st.t3?.update('pieces'); modelsPanel(el);
     if (!st.view3d) toast('Placed. Turn on 🧊 3D to see it.');
   }));
@@ -1885,7 +1975,7 @@ function modelsPanel(el) {
   const pf = $('#pfog', el); if (pf) pf.onchange = e => save({ fog_mode: e.target.checked ? 'shape' : 'hide' });
   $('#plink', el).onchange = e => save({ link_board: e.target.value || null }, true);
   act($('#pgo', el), () => openBoard(sel.link_board));
-  act($('#pdel', el), async () => { await q(sb.from('vtt_props').delete().eq('id', sel.id)); sync('props'); st.selProp = null; await reload(['props']); modelsPanel(el); });
+  act($('#pdel', el), async () => { await removePiece('props', sel.id); modelsPanel(el); });
 }
 
 async function handoutsPanel(el) {
@@ -1930,6 +2020,7 @@ async function startFight() {
     panel: () => { if (st === my) livePanel('enc'); },
     roll: (...a) => my.dice.roll(...a),
     async setHidden(tokens, hidden) {
+      const c = newChange(hidden ? 'hiding creatures' : 'showing creatures'); tokens.forEach(t => noted('tokens', t.id, { hidden }, c));
       await q(sb.from('vtt_tokens').update({ hidden }).in('id', tokens.map(t => t.id))); if (st !== my) return;
       sync('tokens'); await reload(['tokens']); livePanel('tokens');
     },

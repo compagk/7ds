@@ -71,6 +71,7 @@ SB_KEY=... NODE_PATH=$(npm root -g) node characters-e2e.mjs     # characters for
 SB_KEY=... NODE_PATH=$(npm root -g) node update-e2e.mjs         # the site is updated while people have it open
 SB_KEY=... NODE_PATH=$(npm root -g) node figure-e2e.mjs         # players' own figures: picture or model, on the table, who may see them
 SB_KEY=... NODE_PATH=$(npm root -g) node labels-e2e.mjs         # floating labels: places without a token, the DM's choice per token
+SB_KEY=... NODE_PATH=$(npm root -g) node undo-e2e.mjs           # Ctrl+Z on the tabletop, for the DM and a player (undo.test.mjs checks the list behind it, no server)
 node --test characters.test.mjs                                # every class of every built-in game, sums, documents (needs nothing else)
 node --test dice.test.mjs                                      # how dice are thrown, and that they land on the wanted number (needs nothing else)
 node --test refscan.test.mjs                                   # what counts as a page number (needs nothing else)
