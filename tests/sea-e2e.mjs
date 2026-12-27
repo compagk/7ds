@@ -64,7 +64,7 @@ await step('the DM makes a scene: two ships, the party and pirates, on moving wa
 await step('Ctrl+Z takes back a ship turned by hand, crew and all', async () => {
   const s = (await sea()).state, id = foeId(s), snapAll = async () => ({ p: await props(), t: await toks() }), a = await snapAll();
   await G.waitForTimeout(2500);
-  const at = await G.evaluate(id => { const t = document.querySelector('#v3dwrap').__t3, r = document.querySelector('#v3dwrap').getBoundingClientRect(); for (let y = r.top + 40; y < r.bottom - 40; y += 6) for (let x = r.left + 60; x < r.right - 40; x += 6) { const k = t.pick(x, y); if (k?.kind === 'prop' && k.id === id && document.elementFromPoint(x, y)?.tagName === 'CANVAS') return { x, y }; } }, id);
+  const at = await G.evaluate(id => { const t = document.querySelector('#v3dwrap').__t3, r = document.querySelector('#v3dwrap').getBoundingClientRect(); for (let y = r.top + 40; y < r.bottom - 40; y += 6) for (let x = r.left + 60; x < r.right - 40; x += 6) { const k = t.pick(x, y); if (k?.kind === 'prop' && k.id === id && document.elementFromPoint(x, y)?.tagName === 'CANVAS' && [[-5, 0], [5, 0], [0, -5], [0, 5]].every(([a, b]) => t.pick(x + a, y + b)?.id === id)) return { x, y }; } }, id); // well inside her, because she rocks
   assert.ok(at, 'ship in view'); await G.mouse.click(at.x, at.y, { button: 'right' }); await G.click('#vctx button:has-text("Turn 45")');
   const cap = l => l.t.find(t => t.label === 'Captain');
   await until('ship and crew turned', async () => { const b = await snapAll(); return b.p.find(p => p.id === id).turn !== a.p.find(p => p.id === id).turn && Math.hypot(cap(b).x - cap(a).x, cap(b).y - cap(a).y) > 1e-4; });
@@ -99,6 +99,14 @@ await step('right-clicking the water sends a ship there', async () => {
   await G.locator('.vctx [role=menuitem]', { hasText: /^⛵/ }).last().click(); await until('a move', async () => (await props()).some(p => Math.hypot(p.x - before.get(p.id).x, p.y - before.get(p.id).y) > 0.001)); await G.waitForTimeout(600);
   const { out } = await onDecks(); assert.equal(Object.values(out).filter(x => !x).length, 0);
   await G.click('[data-lay="225"]'); await G.waitForTimeout(500); await G.$eval('#seagap', e => { e.value = 110; e.dispatchEvent(new Event('change')); }); await G.waitForTimeout(700);
+});
+await step('ships at the very edge of the board come back to the middle by themselves, unseen, before the next move', async () => {
+  const s = (await sea()).state, id = foeId(s), ps = await props(), ts = await toks(), h = ps.find(p => p.id === s.home), f = ps.find(p => p.id === id), put = (p, y) => ({ x: 0.4, y, turn: p.turn });
+  for (const [p, sh, to] of [[h, s.ships[s.home], put(h, 0)], [f, s.ships[id], put(f, 0.03)]]) { for (const t of ts.filter(t => X.onShip(t, p, sh, 200))) ok(await gm.sb.from('vtt_tokens').update(X.carry(t, p, to, 200)).eq('id', t.id)); ok(await gm.sb.from('vtt_props').update(to).eq('id', p.id)); }
+  for (const p of [G, M]) { await p.reload(); await until('the sea again', () => p.evaluate(i => document.querySelector('#v3dwrap')?.__t3?.sea()?.shipAt(i) && !document.querySelector('#v3dwrap').__t3.sea().shipAt(i).moving, s.home).catch(() => false), 40000); }
+  if (!await G.$('#seagap')) await G.click('[data-tab=sea]'); await G.click('[data-lay="225"]'); await until('the middle', async () => { const p = (await props()).find(p => p.id === s.home); return Math.abs(p.x - 0.5) < 0.01 && Math.abs(p.y - 0.5) < 0.01; });
+  for (const p of [G, M]) assert.equal(await p.evaluate(i => document.querySelector('#v3dwrap').__t3.sea().shipAt(i).moving, s.home), false, 'our ship must not be seen sailing back'); await G.waitForTimeout(600); await G.$eval('#seagap', e => { e.value = 110; e.dispatchEvent(new Event('change')); });
+  await until('110 feet', async () => Math.abs((await sea()).state.ships[id].gap - 110) <= 5); const { out } = await onDecks(); assert.equal(out.Mara, s.home); assert.equal(out.Captain, id); assert.equal(Object.values(out).filter(x => !x).length, 0);
 });
 await step('another sky reaches the player', async () => { await G.click('[data-sky=dusk]'); await until('dusk', async () => (await sea()).state.sky === 'dusk'); await shot(G, 'sea-01-dm'); await shot(M, 'sea-02-player'); await G.click('[data-sky=day]'); });
 const peek = async () => { const g = async (t, c = '*') => ok(await mara.sb.from(t).select(c)); return { state: (await g('sea_boards'))[0].state, props: (await g('vtt_props')).map(p => p.id), tokens: (await g('vtt_tokens')).map(t => t.label), models: (await g('vtt_models')).length, all: JSON.stringify([await g('sea_boards'), await g('sea_secrets'), await g('vtt_boards'), await g('vtt_props'), await g('vtt_tokens')]) }; }; // all that a player may read
@@ -148,7 +156,7 @@ await step('the DM fires on the players\' ship: everyone sees the roll, the hit 
 });
 await step('the DM asks the players to fire: Mara rolls, the rest happens by itself', async () => {
   const s = (await sea()).state, id = foeId(s), was = (await secret()).ships[id].hull, n = await shotNo(); await G.click('.seadir [data-askfire]'); await M.waitForSelector('[data-shotroll]'); await shot(M, 'sea-11-asked'); await M.click('[data-shotroll]'); const x = await fired(n);
-  assert.equal(x.by, 'Mara'); assert.equal(x.ac, undefined, 'the pirates\' armor stays with the DM'); assert.equal((await secret()).ships[id].hull, x.hit ? was - x.got : was); assert.equal(Object.keys((await sea()).orders).length, 0);
+  assert.equal(x.by, 'Mara'); assert.equal(x.ac, undefined, 'the pirates\' armor stays with the DM'); assert.equal((await secret()).ships[id].hull, x.hit ? Math.max(0, was - x.got) : was); assert.equal(Object.keys((await sea()).orders).length, 0);
   await G.click('.seadir [data-askfire]'); await G.fill('[data-shottyped] input', '20'); await G.click('[data-shottyped] button'); const y = await fired(x.n); assert.ok(y.hit); assert.match(y.dice, /^(6|8|4)d10$/);
   await G.click('.seadir [data-askfire]'); await M.waitForSelector('[data-shotroll]'); await G.click('[data-shotoff]'); await until('it to be called off', async () => !(await sea()).state.shot); await M.waitForSelector('.sd-shot', { state: 'detached' });
 });
@@ -158,7 +166,7 @@ await step('weapons are chosen one by one, with where each fires from', async ()
   const r = await sea(), s = r.state, c = await secret(); c.ships[id].hull = 60; Object.assign(s.ships[id], { cond: 'sound', flood: null }); ok(await gm.sb.rpc('sea_save', { p_board: r.board_id, p_rev: r.rev, p_state: s, p_secret: c, p_done: 'all' }));
 });
 await step('the DM sails the players\' ship: helm, sails and crew orders, everyone stays aboard', async () => {
-  const s = (await sea()).state, at = async () => (await props()).find(p => p.id === s.home), a = await at(); await G.click('[data-helm]'); const tell = k => G.click(`.seadir [data-steer="${k}"]`);
+  const s = (await sea()).state, at = async () => (await props()).find(p => p.id === s.home), a = await at(); await G.click('[data-helm]'); const waits = () => G.locator('.toast:has-text("One moment")').count(), tell = async k => { for (let i = 0; i < 40; i++) { if (await waits()) { await G.waitForTimeout(500); continue; } await G.click(`.seadir [data-steer="${k}"]`); await G.waitForTimeout(150); if (!await waits()) return; } }; // an order given while the last one plays out is refused with a word
   await tell('star'); await until('the turn', async () => (await at()).turn === (a.turn + 45) % 360); await G.waitForTimeout(400); await tell('port'); await until('the turn back', async () => (await at()).turn === a.turn);
   await G.waitForTimeout(400); const gap = async () => (await sea()).state.ships[foeId(s)].gap, g = await gap(); await tell('off'); await until('more water', async () => Math.abs(await gap() - g - 30) <= 2); await G.waitForTimeout(400); await tell('side'); await until('alongside', async () => await gap() <= 12); await G.waitForTimeout(400); await tell('tail'); await until('astern', async () => await gap() > 12);
   await G.click('.seadir .sd-steer [data-speed="3"]'); await until('full sail', async () => (await sea()).state.speed === 3); await G.waitForTimeout(300); await G.click('.seadir [data-order=brace]'); await until('braced', async () => (await sea()).state.ships[s.home].brace); await shot(G, 'sea-12-helm');
