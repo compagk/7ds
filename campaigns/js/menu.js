@@ -28,3 +28,15 @@ export function place(m, cx, cy) {
   const r = m.getBoundingClientRect();
   m.style.left = Math.max(4, Math.min(cx, innerWidth - r.width - 4)) + 'px'; m.style.top = Math.max(4, Math.min(cy, innerHeight - r.height - 4)) + 'px';
 }
+
+// ---------------------------------------------------------------- the browser's own menu
+// On the table and on our menu a right-click never brings up the browser's menu. It stays where it is
+// of use: in boxes to type in, on links, and with Shift.
+const OWN = 'input,textarea,select,[contenteditable],a[href]';
+let dragged = false; // a right-drag that turns or moves the 3D view may end on a list or the chat, where Windows then asks for a menu
+addEventListener('pointerdown', e => { dragged = (e.button === 2 || (e.button === 0 && e.ctrlKey)) && !!e.target.closest?.('.v3d-canvas'); }, true);
+addEventListener('contextmenu', e => {
+  const stray = dragged && !e.target.closest?.('.v3d-canvas'); dragged = false;
+  if (stray) { e.preventDefault(); e.stopPropagation(); }
+}, true);
+addEventListener('contextmenu', e => { if (!e.shiftKey && e.target.closest?.('.vtt,#vctx') && !e.target.closest(OWN)) e.preventDefault(); });
