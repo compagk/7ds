@@ -82,6 +82,9 @@ export async function codexPage(m, kind = 'quest', focus, quiet) {
   const [every, nodes, notes] = await Promise.all([q(sb.from('codex').select('*').eq('campaign_id', S.camp.id).order('sort').order('created_at')), gm ? loadNodes() : [],
     gm ? q(sb.from('gm_notes').select('subject_id,body').eq('campaign_id', S.camp.id).eq('subject_type', 'codex')) : []]);
   const rows = every.filter(r => r.kind === kind);
+  // A picture is a handout of its own (made by keep.js); players get only those that were shared with them.
+  const drawn = rows.map(r => r.data?.picture).filter(Boolean), pics = new Map(drawn.length ? (await q(sb.from('handouts').select('id,title,file_path').in('id', drawn))).map(h => [h.id, h]) : []);
+  const picOf = r => { const h = pics.get(r.data?.picture); return h?.file_path ? `<a data-read href="${esc(readHref({ handout: h.id }))}" title="Open in a window of its own" style="display:inline-block"><img class="entrypic" data-file="${esc(h.file_path)}" alt="${esc(r.name)}" loading="lazy"></a>` : ''; };
   const noted = new Map(notes.map(n => [n.subject_id, n.body])), noteOf = id => noted.get(id);
   // Who and what an entry leads to: the scenes it is played in, and entries that name it or that it names.
   const about = new Map(every.map(r => [r.id, [r.summary, ...(r.data?.updates || []).map(u => u.text), noteOf(r.id)].filter(Boolean).join('\n')]));
@@ -89,23 +92,27 @@ export async function codexPage(m, kind = 'quest', focus, quiet) {
   const tabs = kind === 'quest' && !gm ? '' : `<nav class="tabs">${Object.entries(KINDS).filter(([k]) => gm ? k !== 'quest' : true).map(([k, [l, , ic]]) => `<a href="${route(gm ? 'codex' : 'quests', k)}" class="${k === kind ? 'on' : ''}">${ic} ${l}</a>`).join('')}</nav>`;
   const groups = kind === 'quest' ? [['Active', r => !r.status || r.status === 'active'], ['Rumors and leads', r => r.status === 'rumor'], ['Completed', r => r.status === 'completed'], ['Failed', r => r.status === 'failed']] : [['', () => true]];
   const item = r => `<li id="x-${r.id}" class="${r.id === focus ? 'here' : ''}"><div class="main"><div class="t">${esc(r.name)} ${r.status && kind !== 'quest' ? `<span class="tag">${esc(r.status)}</span>` : ''}${r.value != null && (kind === 'faction' || kind === 'npc') ? ` <span class="tag ${r.value > 0 ? 'ok' : r.value < 0 ? 'warn' : ''}">${kind === 'faction' ? 'Reputation' : 'Attitude'} ${r.value > 0 ? '+' : ''}${r.value}</span>` : ''} ${gm ? audTag(r) : ''}</div>
-     ${r.summary ? `<div class="prose">${fmt(r.summary)}</div>` : ''}${gm && noteOf(r.id) ? `<div class="secret prose">${fmt(noteOf(r.id))}</div>` : ''}${r.data?.updates?.length ? `<ul class="act">${r.data.updates.map(u => `<li>${esc(u.text)}<time>${esc(ago(u.at))}</time></li>`).join('')}</ul>` : ''}${leads(r)}</div>
+     ${picOf(r)}${r.summary ? `<div class="prose">${fmt(r.summary)}</div>` : ''}${gm && noteOf(r.id) ? `<div class="secret prose">${fmt(noteOf(r.id))}</div>` : ''}${r.data?.updates?.length ? `<ul class="act">${r.data.updates.map(u => `<li>${esc(u.text)}<time>${esc(ago(u.at))}</time></li>`).join('')}</ul>` : ''}${leads(r)}</div>
      ${gm ? `<div class="row"><button class="small" data-pin="${r.id}" title="Add to your GM screen" aria-label="Add ${esc(r.name)} to your GM screen">🖥</button><button class="small" data-edit="${r.id}">Edit</button>${r.audience === 'gm' ? `<button class="small primary" data-share="${r.id}">Share with party</button>` : ''}</div>` : ''}</li>`;
   const label = gm ? KINDS[kind][0] : kind === 'quest' ? 'Quest log' : KINDS[kind][0];
   m.innerHTML = `<div class="pagehead"><div><h1>${gm && kind !== 'quest' ? 'NPCs, factions & places' : label}</h1><p>${gm ? 'Everything starts hidden. Share an entry with the whole party or with chosen players when they learn of it.' : 'What your crew knows so far.'}</p></div>${gm ? `<div class="row"><button id="frombook">📚 Load from the book</button><button class="primary" id="add">➕ New ${KINDS[kind][1].toLowerCase()}</button></div>` : ''}</div>
    ${!gm ? `<nav class="tabs">${Object.entries(KINDS).map(([k, [l, , ic]]) => `<a href="${route('quests', k)}" class="${k === kind ? 'on' : ''}">${ic} ${l}</a>`).join('')}</nav>` : tabs}
    ${rows.length ? groups.map(([g, f]) => { const list = rows.filter(f); return list.length ? `<section class="card">${g ? `<h2>${g}</h2>` : ''}<ul class="list">${list.map(item).join('')}</ul></section>` : ''; }).join('') : `<div class="empty">${gm ? 'Nothing here yet.' : 'Nothing has been shared with you yet.'}</div>`}`;
+  hydrateFiles(m).catch(fail);
   if (gm) {
     act($('#add', m), () => codexDialog(kind, null, () => codexPage(m, kind)));
     act($('#frombook', m), () => bookCodexDialog(() => codexPage(m, kind)));
     wireBoards(m);
     $$('[data-pin]', m).forEach(b => pinButton(b, () => { const r = rows.find(x => x.id === b.dataset.pin); return { k: 'codex', ref: r.id, t: r.name }; }));
     $$('[data-edit]', m).forEach(b => act(b, () => codexDialog(kind, rows.find(r => r.id === b.dataset.edit), () => codexPage(m, kind))));
-    $$('[data-share]', m).forEach(b => act(b, async () => { const r = rows.find(x => x.id === b.dataset.share); await q(sb.from('codex').update({ audience: 'party' }).eq('id', r.id)); toast(`${esc(r.name)} is now visible to the party.`); codexPage(m, kind); }));
+    $$('[data-share]', m).forEach(b => act(b, async () => { const r = rows.find(x => x.id === b.dataset.share); await q(sb.from('codex').update({ audience: 'party' }).eq('id', r.id)); await sharePicture(r, { audience: 'party', audience_users: [] }); toast(`${esc(r.name)} is now visible to the party.`); codexPage(m, kind); }));
   }
   if (focus && !quiet) $('#x-' + focus, m)?.scrollIntoView({ block: 'center' });
   codexLive?.(); codexLive = on('codex', () => { if (m.isConnected && !$('#dlg').open) codexPage(m, kind, focus, true).catch(fail); });
 }
+
+// The picture of an entry is seen by whoever sees the entry.
+const sharePicture = async (r, aud) => { if (r.data?.picture) await q(sb.rpc('reveal_handout', { p_handout: r.data.picture, p_audience: aud.audience, p_users: aud.audience_users, p_announce: false })); };
 
 export async function codexDialog(kind, r, done) {
   const note = r ? (await gmNote('codex', r.id))?.body || '' : '';
@@ -128,6 +135,7 @@ export async function codexDialog(kind, r, done) {
       const row = { campaign_id: S.camp.id, kind, name: v.name.trim(), summary: v.summary, status: v.status || '', value: v.value === undefined || v.value === '' ? null : +v.value, data, ...aud };
       const saved = r ? await q(sb.from('codex').update(row).eq('id', r.id).select().single()) : await q(sb.from('codex').insert(row).select().single());
       await saveGmNote('codex', saved.id, v.note || '', saved.name);
+      if (r && (r.audience !== aud.audience || JSON.stringify(r.audience_users || []) !== JSON.stringify(aud.audience_users))) await sharePicture(saved, aud);
       closeDialog(); toast('Saved.'); done?.(saved);
     } catch (x) { fail(x); }
   };
@@ -321,6 +329,7 @@ export async function handoutsPage(m, focus) {
 
 // What the file store accepts (the 'files' bucket).
 const HANDOUT_TYPES = ['image/png', 'image/jpeg', 'image/webp', 'image/gif', 'application/pdf'];
+// preset fills in a new handout; preset.file is a File, as if it had been chosen in the window.
 export function handoutDialog(h, done, preset = {}) {
   const had = h?.file_path || preset.file_path;
   const d = dialog(`<form id="hf"><h2>${h ? 'Edit handout' : 'New handout'}</h2>
@@ -351,6 +360,7 @@ export function handoutDialog(h, done, preset = {}) {
     e.preventDefault(); drop.classList.remove('over'); if (!e.dataTransfer.files.length) return;
     const one = new DataTransfer(); one.items.add(e.dataTransfer.files[0]); form.file.files = one.files; picked();
   };
+  if (preset.file) { const one = new DataTransfer(); one.items.add(preset.file); form.file.files = one.files; picked(); }
   form.onsubmit = async e => {
     e.preventDefault(); const f = e.target; const v = Object.fromEntries(new FormData(f));
     const b = $('button.primary', f); if (b.disabled) return; b.disabled = true;
@@ -363,7 +373,7 @@ export function handoutDialog(h, done, preset = {}) {
       const saved = h ? await q(sb.from('handouts').update(row).eq('id', h.id).select().single()) : await q(sb.from('handouts').insert({ ...row, audience: 'gm' }).select().single());
       if (aud.audience !== (h?.audience || 'gm') || JSON.stringify(aud.audience_users) !== JSON.stringify(h?.audience_users || []))
         await q(sb.rpc('reveal_handout', { p_handout: saved.id, p_audience: aud.audience, p_users: aud.audience_users, p_announce: aud.audience === 'party' }));
-      closeDialog(); toast('Handout saved.'); done?.(saved);
+      closeDialog(); toast(preset.saved?.(saved) || 'Handout saved.'); done?.(saved);
     } catch (x) { fail(x); b.disabled = false; b.textContent = 'Save'; }
   };
   act($('#hdel', d), async () => { if (!await confirmBox('Delete this handout?', 'Delete', true)) return; await q(sb.from('handouts').delete().eq('id', h.id)); if (h.file_path && !h.file_path.startsWith('lib:') && !await inUse(h.file_path)) await sb.storage.from('files').remove([h.file_path]); closeDialog(); done?.(); });

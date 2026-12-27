@@ -1,8 +1,9 @@
 // Campaign chat (channels) and private messages.
-import { sb, S, $, $$, esc, q, toast, fail, act, dialog, closeDialog, fmt, on, isGM, nameOf, route, avatar, uploadFile, hydrateFiles, timeOnly, confirmBox } from './core.js';
+import { sb, S, $, $$, esc, q, toast, fail, act, dialog, closeDialog, fmt, on, isGM, nameOf, route, avatar, uploadFile, hydrateFiles, keptFile, go, timeOnly, confirmBox } from './core.js';
 import { rollCard } from './dice.js';
 import { readHref, popOut } from './popout.js';
 import { loadUnread, refreshNav } from './campaign.js';
+import { showMenu } from './menu.js';
 import { nick, chatName, subName, nickDialog, onNicks } from './nicks.js';
 
 const EMOJI = ['👍', '😂', '⚓', '🎲', '⚔️', '❤️', '😮', '👀'];
@@ -117,6 +118,27 @@ function whoName(m, p) {
   return `<button type="button" class="who-n" data-nick="${p.user_id}" title="${esc(n ? `${p.display_name}. Click to change the nickname (only you see it)` : 'Click to give a nickname (only you see it)')}">${esc(name)}${sub ? ` <small class="${n ? 'nick' : ''}">${esc(sub)}</small>` : ''}</button>`;
 }
 
+// A picture or PDF someone shared here, not a GIF from GIPHY search (those stay on GIPHY).
+const isShare = m => !!m?.attachment_path && !/^(giphy|site):/.test(m.attachment_path);
+const openShare = m => popOut({ file: m.attachment_path, title: 'Shared in chat' });
+// The DM keeps a shared picture or PDF as a handout. The handout gets its own copy of the file, so it
+// stays when the message is deleted and players see it on the Handouts page only once it is revealed.
+async function saveToHandouts(m) {
+  const url = await keptFile(m.attachment_path), r = url && await fetch(url).catch(() => null);
+  if (!r?.ok) throw new Error('This file could not be opened. Please try again.');
+  const blob = await r.blob(), pdf = /\.pdf$/i.test(m.attachment_path);
+  const said = (m.body || '').trim(), short = said && said.length <= 80 && !said.includes('\n');
+  // (never the DM's private nickname: players may come to see the title)
+  const title = short ? said : `${pdf ? 'PDF' : 'Picture'} from ${m.as_name || chatName(person(m.author))}`;
+  const { handoutDialog } = await import('./records.js');
+  handoutDialog(null, () => { if (location.hash.split('/')[3] === 'handouts') go(location.hash); }, {
+    title, body: short ? '' : said, kind: pdf ? 'text' : 'image',
+    file: new File([blob], m.attachment_path.split('/').pop(), { type: blob.type }),
+    saved: h => `Saved to handouts. <a href="${route('handouts', h.id)}">Open it</a>`
+  });
+  $('#hf [name=title]')?.select();
+}
+
 // Renders a scrolling list of messages with replies, reactions, pins, edits and older-message loading.
 class MessageView {
   // The list follows the conversation (stays at the newest message) until the reader scrolls up; then a
@@ -136,6 +158,13 @@ class MessageView {
     }, { passive: true });
     // Pictures and GIFs grow the list as they load; keep the newest message in view while following.
     this.el.addEventListener('load', () => { if (this.follow) this.bottom(); }, true);
+    // Right-click (or press and hold) on something shared. With Shift the browser's own menu opens.
+    this.el.addEventListener('contextmenu', e => {
+      const on = e.target.closest('[data-share]'), m = on && this.msgs.find(x => x.id === on.dataset.share);
+      if (!m || !isGM() || e.shiftKey) return;
+      e.preventDefault();
+      showMenu(e.clientX, e.clientY, 'Shared in chat', [{ label: '📜 Save to handouts', run: () => saveToHandouts(m) }, { label: '🗗 Open in its own window', run: () => openShare(m) }]);
+    });
     this.el.addEventListener('click', e => { if (e.target.closest('.jumpnow')) { this.follow = true; this.unseen = 0; this.bottom(true); this.jump(); return; } this.click(e); });
   }
   async fetchExtras(list) {
@@ -196,7 +225,8 @@ class MessageView {
         ${m.pinned ? '<div class="pin">📌 Pinned</div>' : ''}
         ${roll ? rollCard(roll) : `<div class="txt">${fmt(m.body, names)}${m.edited_at ? ' <small class="note">(edited)</small>' : ''}</div>`}
         ${m.handout_id ? `<a class="btn small" href="${route('handouts', m.handout_id)}">Open handout</a>` : ''}
-        ${m.attachment_path ? (/\.pdf$/i.test(m.attachment_path) ? `<a class="btn small" data-read href="${esc(readHref({ file: m.attachment_path, title: 'Shared in chat' }))}">📄 Open PDF</a>` : `<img class="att" data-file="${esc(m.attachment_path)}" alt="Shared picture">`) : ''}
+        ${m.attachment_path ? (/\.pdf$/i.test(m.attachment_path) ? `<a class="btn small" data-share="${m.id}" data-read href="${esc(readHref({ file: m.attachment_path, title: 'Shared in chat' }))}">📄 Open PDF</a>` : `<img class="att" ${isShare(m) ? `data-share="${m.id}"` : ''} data-file="${esc(m.attachment_path)}" alt="Shared picture">`) : ''}
+        ${isShare(m) && isGM() ? `<div class="keep"><button class="small ghost" data-keep="${m.id}" title="Keep this on the Handouts & maps page">📜 Save to handouts</button></div>` : ''}
         ${groups ? `<div class="reacts">${groups}</div>` : ''}</div>
         <div class="tools">${this.reactions ? EMOJI.slice(0, 4).map(e => `<button data-react="${e}" data-id="${m.id}" aria-label="React ${e}">${e}</button>`).join('') + `<button data-more="${m.id}" aria-label="More reactions">＋</button>` : ''}<button data-reply="${m.id}" aria-label="Reply">↪</button>
         ${this.canPin ? `<button data-pin="${m.id}" aria-label="${m.pinned ? 'Unpin' : 'Pin'}">📌</button>` : ''}${m.author === S.user.id && !m.roll_id ? `<button data-edit="${m.id}" aria-label="Edit">✎</button>` : ''}${(m.author === S.user.id && !m.roll_id) || isGM() ? `<button data-del="${m.id}" aria-label="Delete">🗑</button>` : ''}</div></div>`;
@@ -216,6 +246,7 @@ class MessageView {
     const find = id => this.msgs.find(m => m.id === id);
     try {
       if (t.dataset.nick) await nickDialog(t.dataset.nick);
+      else if (t.dataset.keep) { t.disabled = true; try { await saveToHandouts(find(t.dataset.keep)); } finally { t.disabled = false; } }
       else if (t.dataset.react) {
         const id = t.dataset.id, em = t.dataset.react;
         const mine = this.reacts.find(r => r.message_id === id && r.user_id === S.user.id && r.emoji === em);
