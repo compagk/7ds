@@ -101,7 +101,7 @@ await step('a Word document is sorted, checked and added', async () => {
   assert.match(await G.textContent('#hbadd'), /Add 2 /);
   await G.locator('.hb-check li:has-text("Strange Happenings") [data-kind]').selectOption('npc'); await G.waitForSelector('#hbadd:has-text("Add 3 ")'); await G.locator('.hb-check li:has-text("Strange Happenings") input').uncheck();
   await G.locator('.hb-check li:has-text("Kelp Cloak") [data-edit]').click(); assert.equal(await G.inputValue('#hbf [name=ac]'), '1'); assert.match(await G.inputValue('#hbf [name=secret]'), /murder/); await G.fill('#hbf [name=value]', '80 Crowns'); await G.click('#hbf button.primary');
-  await G.click('#hbadd'); await card('Kelp Cloak').waitFor(); await go(G, 'homebrew/creature'); await card('Kelp Horror').waitFor(); assert.match(await card('Kelp Horror').textContent(), /STR 18 \(\+4\)[\s\S]*Slam/);
+  await G.click('#hbadd'); await card('Kelp Cloak').waitFor(); await go(G, 'homebrew/creature'); await card('Kelp Horror').waitFor(); assert.match(await card('Kelp Horror').textContent(), /STR18 \+4[\s\S]*Slam/);
 });
 await step('a PDF keeps short lines that repeat, and loses its page headers and numbers', async () => {
   const p = await browser.newPage(); await p.setContent(`<style>body{font:11pt serif;margin:0}h2{font-size:15pt;margin:0 0 12pt}</style>${[1, 2, 3, 4, 5, 6].map(n => `<section style="break-after:page"><h2>Talent ${n}</h2><p>You can attack twice instead of once.</p><p>${'Words that differ. '.repeat(n)}</p></section>`).join('')}`);

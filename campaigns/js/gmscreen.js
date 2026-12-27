@@ -363,7 +363,7 @@ const KINDS = {
   char: { icon: '🧑', title: 'Character', max: 16, draw: charCard },
   book: { icon: '📚', title: 'Book page', max: 14, draw: bookCard },
   foe: { icon: '🐙', title: 'Creature', max: 14, draw: async (el, { card }) => {
-    const r = await q(sb.from('monsters').select('name,data').eq('id', card.ref).maybeSingle()); if (!r) return gone(el, 'creature'); el.innerHTML = statText(r.data || {}); } },
+    const r = await q(sb.from('monsters').select('name,data').eq('id', card.ref).maybeSingle()); if (!r) return gone(el, 'creature'); const { creatureCard, fillPics } = await import('./itemcard.js'); el.innerHTML = creatureCard(r.name, r.data || {}, { seas: isSeas(), secret: true }); fillPics(el, keptFile); } },
   scenefoe: { icon: '🐙', title: 'Creature', max: 14, draw: async (el, { card }) => {
     const r = await q(sb.from('adventure_nodes').select('encounters:content->encounters').eq('id', card.ref).maybeSingle());
     const f = (r?.encounters || []).flatMap(x => x.foes || []).find(x => x.name === card.part); if (!f) return gone(el, 'creature'); el.innerHTML = statText(f); } },

@@ -1,5 +1,5 @@
-// The card of a homebrew item: parchment in a gold frame, a picture, a wax seal for its rarity and its
-// numbers as medals. Used by Homebrew, Award rewards, the GM screen and both character sheets, so it uses
+// The card of a homebrew item, creature or person: parchment in a gold frame, a picture, a wax seal for an
+// item's rarity and the numbers as medals. Used by Homebrew, Award rewards, the GM screen and both character sheets, so it uses
 // nothing of any of them. Everything here is escaped; `foot` is the caller's own HTML.
 //   data.pic  the picture's path in the private bucket 'files' (<campaign>/gm/...), put there by savePicture
 const HERE = new URL('../../assets/itemcard/', import.meta.url).href;
@@ -41,6 +41,28 @@ export function itemCard(name, d, o = {}) {
       ${st.length ? `<ul class="ic-medals">${st.map(([a, b]) => `<li><b class="${a.length > 5 ? 'xs' : a.length > 3 ? 's' : ''}">${esc(a)}</b><span>${esc(b)}</span></li>`).join('')}</ul>` : ''}
       <div class="ic-text">${tale ? `<p class="ic-tale">${esc(tale)}</p>` : ''}${body.map(p => p.rank ? `<div class="ic-grow ic-${SEALS[p.rank]}"><b>${sealImg(p.rank, 26)}${esc(p.head)}</b><p>${esc(p.text)}</p></div>` : `<p>${esc(p.text)}</p>`).join('')}${d.props ? `<p class="ic-props">${esc(d.props)}</p>` : ''}</div>
       ${end ? `<p class="ic-end">${esc(end)}</p>` : ''}<div class="ic-rope" aria-hidden="true"></div></div>
+    ${o.secret && d.secret ? `<div class="ic-secret"><b>Only you see this</b>${esc(d.secret)}</div>` : ''}${o.foot ? `<div class="ic-foot">${o.foot}</div>` : ''}
+    <i class="ic-c tl"></i><i class="ic-c tr"></i><i class="ic-c bl"></i><i class="ic-c br"></i></div></article>`;
+}
+
+// The card of a creature or a person: how it looks, its numbers, where it lives, how it fights and how to make
+// a friend of it. d is a row of the bestiary (brewmodel.js); one saved from a fight may have only d.text.
+const SCORES = ['STR', 'DEX', 'CON', 'INT', 'WIS', 'CHA'], modOf = s => sg(Math.floor((+s - 10) / 2));
+// "Bite. +5 to hit" and "Pack Hunter: ..." start with the name of what it does
+const deeds = t => String(t || '').split('\n').map(l => l.trim()).filter(Boolean).map(l => { const m = /^([A-Z][^.:!?]{1,60}(?:\([^)]{1,60}\))?)[.:]\s+(.+)$/.exec(l); return m && m[1].split(' ').length < 12 ? { name: m[1], text: m[2] } : { text: l }; });
+export function creatureCard(name, d, o = {}) {
+  wearCard(); const h = o.h || 3, pic = isPic(d.pic), has = SCORES.some(a => +d.scores?.[a]), pace = /\d+/.exec(String(d.speed || '')), swims = /swim (\d+)|fly (\d+)/i.exec(d.speed || '');
+  const fast = pace && +pace[0] ? [pace[0], 'feet a turn'] : swims ? [swims[1] || swims[2], swims[1] ? 'feet, swimming' : 'feet, flying'] : null;
+  const st = [d.ac && [String(d.ac), 'armor class'], d.hp && [String(d.hp), 'hit points'], d.cr != null && d.cr !== '' && [String(d.cr), 'challenge'], fast].filter(Boolean);
+  const line = d.type || (d.kind === 'npc' ? 'Person' : 'Creature'), part = (title, text, cls = '') => text ? `<section class="ic-part ${cls}"><b>${title}</b>${String(text).split('\n').filter(l => l.trim()).map(l => `<p>${esc(l)}</p>`).join('')}</section>` : '';
+  return `<article class="icard ic-beast ${o.seas ? 'ic-sea' : ''}"><div class="ic-sheet">
+    <div class="ic-pic"><div class="ic-torn">${pic ? `<img data-itempic="${esc(d.pic)}" alt="Picture of ${esc(name)}">` : `<div class="ic-none"><span class="ic-wheel" aria-hidden="true"></span>${o.empty || ''}</div>`}</div><i class="ic-lip"></i></div>
+    <div class="ic-in"><h${h} class="ic-name">${esc(name)}</h${h}><p class="ic-kind">${esc(line)}</p><div class="ic-rule" aria-hidden="true"></div>
+      ${st.length ? `<ul class="ic-medals">${st.map(([a, b]) => `<li><b class="${a.length > 5 ? 'xs' : a.length > 3 ? 's' : ''}">${esc(a)}</b><span>${esc(b)}</span></li>`).join('')}</ul>` : ''}
+      ${has ? `<dl class="ic-scores">${SCORES.map(a => `<div><dt>${a}</dt><dd>${+d.scores[a] || 10} <span>${modOf(+d.scores[a] || 10)}</span></dd></div>`).join('')}</dl>` : ''}
+      <div class="ic-text">${d.tale ? `<p class="ic-tale">${esc(d.tale)}</p>` : ''}${d.speed ? `<p><b>Speed</b> ${esc(d.speed)}</p>` : ''}${d.extras ? `<p>${esc(d.extras)}</p>` : ''}${part('Where it lives', d.home)}
+        ${deeds(d.body ?? d.text).map(x => x.name ? `<p><b class="ic-deed">${esc(x.name)}.</b> ${esc(x.text)}</p>` : `<p>${esc(x.text)}</p>`).join('')}${part('Making a friend of it', d.trust, 'ic-trust')}</div>
+      <div class="ic-rope" aria-hidden="true"></div></div>
     ${o.secret && d.secret ? `<div class="ic-secret"><b>Only you see this</b>${esc(d.secret)}</div>` : ''}${o.foot ? `<div class="ic-foot">${o.foot}</div>` : ''}
     <i class="ic-c tl"></i><i class="ic-c tr"></i><i class="ic-c bl"></i><i class="ic-c br"></i></div></article>`;
 }

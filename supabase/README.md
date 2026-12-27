@@ -33,6 +33,7 @@ and storage policies for files.
    - `migrations/20261226100000_figures.sql` (players' own figures for the 3D table, made on the character sheet, and their private file space)
    - `migrations/20261226200000_token_label.sql` (a token may show as a floating label only, chosen per token)
    - `migrations/20261226210000_item_pictures.sql` (players may open the picture of an item they were given; until it runs, cards on their sheets show a stand-in)
+   - `migrations/20261227050000_creature_pictures.sql` (the same for the pictures of creatures and people given as companions; after item_pictures.sql)
 2. **Authentication → URL configuration**: Site URL `https://compagk.github.io/7ds/`, and add
    `https://compagk.github.io/7ds/**` to the redirect URLs (sign-up confirmation and password reset).
 3. **Make yourself the platform administrator** (SQL Editor, with your own sign-in email):

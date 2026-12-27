@@ -30,5 +30,9 @@
 .icard :is(button,.btn):focus-visible{outline:3px solid #0f3347;outline-offset:2px}.icard button.primary:focus-visible{outline-color:#6d1512}
 .ic-c{position:absolute;width:46px;height:46px;background:url(../../assets/itemcard/tl.webp) 0 0/100% 100%;pointer-events:none}.ic-c.tl{left:-1px;top:-1px}.ic-c.tr{right:-1px;top:-1px;transform:scaleX(-1)}.ic-c.bl{left:-1px;bottom:-1px;transform:scaleY(-1)}.ic-c.br{right:-1px;bottom:-1px;transform:scale(-1)}
 .ic-dot{flex:none;vertical-align:middle}
+/* A creature or a person: the six scores, where it lives, and how to make a friend of it */
+.icard.ic-beast .ic-name{padding-right:0}.ic-beast .ic-pic{margin-bottom:4px}
+.icard .ic-scores{display:grid;grid-template-columns:repeat(6,1fr);margin:13px -8px 0;border:solid var(--ic-gold);border-width:1.5px 0;text-align:center}.ic-scores div{padding:4px 0 5px}.ic-scores div+div{border-left:1px solid #a8701c59}.icard .ic-scores dt{margin:0;font:800 14px/1.2 "Alegreya SC",Alegreya,Georgia,serif;color:var(--ic-title)}.icard .ic-scores dd{margin:0;font-weight:700;white-space:nowrap}.ic-scores span{font-weight:400;font-size:15px}
+.ic-deed{color:var(--ic-title)}.ic-part b{font:800 18px/1.2 "Alegreya SC",Alegreya,Georgia,serif;color:var(--ic-deep)}.ic-trust{padding:9px 13px 11px;margin:3px -6px 0;border:1.5px solid #1d6338;border-radius:6px;background:#1d633817}.ic-trust b{color:#1d6338}
 /* A small picture of an item in a list */
 .ic-thumb{flex:none;width:76px;height:61px;object-fit:cover;border:2px solid #a8701c;border-radius:4px;background:#1a0d06;box-sizing:border-box}
