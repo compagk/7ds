@@ -782,23 +782,15 @@ await step('live pointers: the table sees where a player points, and their chara
   if (await m2.locator('#v3d[aria-pressed=true]').count()) await m2.click('#v3d');
   const b = await m2.locator('#vtokens').boundingBox();
   const sx = b.x + b.width * 0.2, sy = b.y + b.height * 0.35;
-  await m2.keyboard.down('f'); // (pointers show only while F is held)
-  for (let i = 0; i < 60 && !await g2.locator('#vcursors .vcur:has-text("Mara")').count(); i++) { await m2.mouse.move(sx + (i % 6) * 6, sy); await m2.waitForTimeout(100); }
-  await g2.waitForSelector('#vcursors .vcur:has-text("Mara")', { state: 'attached', timeout: 3000 });
-  await nico.waitForSelector('#vcursors .vcur:has-text("Mara")', { state: 'attached', timeout: 8000 }); // (a pointer is a zero-size spot with its arrow and name hanging off it)
-  await g2.waitForSelector('.vtok.lit[aria-label="Mara"]', { state: 'attached', timeout: 5000 });
-  await m2.waitForSelector('.vtok.lit[aria-label="Mara"]', { state: 'attached', timeout: 5000 });
-  if (await m2.locator('#vcursors .vcur').count()) throw new Error('Mara sees her own pointer drawn');
-  await shot(g2, 'vtt-28-live-pointer');
-  // In 3D the DM sees the pointer too.
-  await g2.click('#v3d'); await g2.waitForSelector('#v3dwrap canvas'); await g2.waitForTimeout(1500);
-  for (let i = 0; i < 30 && !await g2.evaluate(() => document.querySelector('#v3dwrap').__t3?.cursorCount() === 1); i++) { await m2.mouse.move(sx + (i % 4) * 5, sy + 4); await m2.waitForTimeout(120); }
-  if (!await g2.evaluate(() => document.querySelector('#v3dwrap').__t3?.cursorCount() === 1)) throw new Error('no pointer in 3D');
+  // Mara draws on the map: the others see the line and her name, in 3D too, until she wipes it.
+  await m2.click('[data-tool=draw]'); await m2.mouse.move(sx, sy); await m2.mouse.down(); await m2.mouse.move(sx + 60, sy + 30, { steps: 10 }); await m2.mouse.up(); await m2.click('[data-tool=draw]');
+  for (const p of [g2, nico]) await p.waitForSelector('#vink span:has-text("Mara")', { state: 'attached', timeout: 8000 });
+  if (await m2.locator('#vink span').count()) throw new Error('Mara sees her own name on her drawing');
+  await shot(g2, 'vtt-28-drawing');
+  await g2.click('#v3d'); await g2.waitForSelector('#v3dwrap canvas'); await g2.waitForFunction(() => document.querySelector('#v3dwrap').__t3?.inkCount() === 1, null, { timeout: 15000 });
   await g2.click('#v3d'); await g2.waitForSelector('#v3dwrap', { state: 'hidden' });
-  // Pointer off the map: it goes away for everyone, and the glow with it.
-  await m2.mouse.move(1, 1);
-  await g2.waitForFunction(() => !document.querySelector('#vcursors .vcur'), null, { timeout: 8000 });
-  await g2.waitForSelector('.vtok.lit[aria-label="Mara"]', { state: 'detached', timeout: 5000 });
+  await m2.mouse.click(sx + 90, sy + 60, { button: 'right' }); await m2.click('#vctx [role=menuitem]:has-text("Wipe my drawing")');
+  await g2.waitForFunction(() => !document.querySelector('#vink g'), null, { timeout: 8000 });
   await g2.context().close(); await m2.context().close();
   pages.splice(pages.indexOf(g2), 1); pages.splice(pages.indexOf(m2), 1);
 });

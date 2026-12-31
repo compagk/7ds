@@ -31,7 +31,7 @@ export async function open3d(wrap, ctx) {
   renderer.domElement.className = 'v3d-canvas';
   wrap.append(renderer.domElement);
   const ui = document.createElement('div'); ui.className = 'v3d-ui';
-  ui.innerHTML = '<button class="small" data-v3="left" title="Turn your own view (nobody else\'s)" aria-label="Turn my view left">↶</button><button class="small" data-v3="right" title="Turn your own view (nobody else\'s)" aria-label="Turn my view right">↷</button><button class="small" data-v3="reset" title="Back to the starting view">⟲ View</button><button class="small" data-v3="top" title="Look straight down">⬇ Top</button><span class="seg v3d-sea" hidden role="group" aria-label="Views of the sea"><button class="small" data-v3="ships" title="Both ships in the picture">⛵ Ships</button><button class="small" data-v3="deck" title="Close to your own deck">🧍 Deck</button><button class="small" data-v3="film" title="The view turns to the action by itself, unless you are moving it">🎬 Follow</button></span><span class="v3d-hint">Your view is your own: drag or Q E to turn · W A S D or right-drag to move · Z up, X down · scroll to zoom · R turns a piece · hold F to point</span>';
+  ui.innerHTML = '<button class="small" data-v3="left" title="Turn your own view (nobody else\'s)" aria-label="Turn my view left">↶</button><button class="small" data-v3="right" title="Turn your own view (nobody else\'s)" aria-label="Turn my view right">↷</button><button class="small" data-v3="reset" title="Back to the starting view">⟲ View</button><button class="small" data-v3="top" title="Look straight down">⬇ Top</button><span class="seg v3d-sea" hidden role="group" aria-label="Views of the sea"><button class="small" data-v3="ships" title="Both ships in the picture">⛵ Ships</button><button class="small" data-v3="deck" title="Close to your own deck">🧍 Deck</button><button class="small" data-v3="film" title="The view turns to the action by itself, unless you are moving it">🎬 Follow</button></span><span class="v3d-hint">Your view is your own: drag or Q E to turn · W A S D or right-drag to move · Z up, X down · scroll to zoom · R turns a piece · ✏️ to draw</span>';
   wrap.append(ui);
 
   const scene = new T.Scene(); scene.background = new T.Color('#0b1620');
@@ -591,11 +591,11 @@ export async function open3d(wrap, ctx) {
   // instead, so there it turns from the right-click menu.
   let press = null, hoverT = 0;
   const clicks = d => d && !(ctx.canEditProps() && !ctx.props().find(p => p.id === d.id)?.locked);
-  // 👉 Point: dragging shows everyone the spot, instead of turning the camera or moving a piece.
+  // ✏️ Draw: dragging draws on the map, instead of turning the camera or moving a piece.
   // (Before the other listeners, because it keeps the press from them.)
   renderer.domElement.addEventListener('pointerdown', e => {
-    if (e.button !== 0 || e.ctrlKey || !ctx.pointTool?.()) return;
-    controls.enabled = false; renderer.domElement.setPointerCapture(e.pointerId); ctx.pointDown(e); e.stopImmediatePropagation(); e.preventDefault();
+    if (e.button !== 0 || e.ctrlKey || !ctx.drawTool?.()) return;
+    controls.enabled = false; renderer.domElement.setPointerCapture(e.pointerId); ctx.drawDown(e); e.stopImmediatePropagation(); e.preventDefault();
     const free = u => { if (u.pointerId !== e.pointerId) return; controls.enabled = true; for (const k of ['pointerup', 'pointercancel']) renderer.domElement.removeEventListener(k, free); };
     for (const k of ['pointerup', 'pointercancel']) renderer.domElement.addEventListener(k, free);
   }, { capture: true });
@@ -768,31 +768,35 @@ export async function open3d(wrap, ctx) {
     if (pings.length) dirty = true;
   }
 
-  // ---------------------------------------------------------------- live pointers
-  // Other people's pointers: a small marker with their name, and a glowing ring under the
-  // character of anyone whose pointer is on the table.
-  // All of them together ask for 30 pictures a second at most, ten on a modest device.
-  const curObjs = new Map(); let lit = new Map(), curList = [], glance = 0;
-  function cursors(list) {
-    curList = list; if (!list.length && !curObjs.size) return;
-    glance ||= setTimeout(() => { glance = 0; if (!dead) placeCursors(curList); }, lean ? 100 : 33);
+  // ---------------------------------------------------------------- drawings, and lit characters
+  // Lines people draw: flat ribbons lying on the ground or on top of solid scenery, seen through the pieces.
+  const inkObjs = new Map(), inkSpots = new WeakMap(); let lit = new Map(), inkList = [], inkT = 0;
+  function drawing(list) {
+    inkList = list; if (!list.length && !inkObjs.size) return;
+    inkT ||= setTimeout(() => { inkT = 0; if (!dead) placeInk(); }, lean ? 60 : 25);
   }
-  function placeCursors(list) {
-    const seen = new Set(); let news = false;
-    for (const c of list) {
-      const id = c.k || c.u; seen.add(id);
-      let g = curObjs.get(id);
-      if (!g || g.userData.sig !== c.name + c.color) {
-        if (g) scene.remove(g);
-        g = new T.Group(); g.userData.sig = c.name + c.color;
-        const cone = new T.Mesh(new T.CylinderGeometry(0, cellW * 0.22, cellW * 0.6, 16), new T.MeshBasicMaterial({ color: c.color, depthTest: false, transparent: true }));
-        cone.rotation.x = Math.PI; cone.position.y = cellW * 0.3; cone.renderOrder = 7; g.add(cone);
-        const tg = label(c.name, '#ffffff'); tg.position.y = cellW * 1.05; tg.scale.set(cellW * 2.4, cellW * 0.6, 1); g.add(tg);
-        curObjs.set(id, g); scene.add(g); news = true;
-      }
-      const [x, z] = toWorld(c.x, c.y), y = standY(x, z, cellW * 0.2) + 0.1; if (g.position.x !== x || g.position.y !== y || g.position.z !== z) { g.position.set(x, y, z); news = true; }
+  const scrap = g => { scene.remove(g); g.traverse(o => { o.geometry?.dispose(); o.material?.map?.dispose(); o.material?.dispose(); }); };
+  function ribbon(at, half, color, order, more) {
+    const pos = [], idx = [];
+    at.forEach(([x, y, z], i) => {
+      const a = at[Math.max(0, i - 1)], b = at[Math.min(at.length - 1, i + 1)], dx = b[0] - a[0], dz = b[2] - a[2], l = Math.hypot(dx, dz) || 1, nx = -dz / l * half, nz = dx / l * half;
+      pos.push(x + nx, y, z + nz, x - nx, y, z - nz); if (i) idx.push(i * 2 - 2, i * 2, i * 2 - 1, i * 2 - 1, i * 2, i * 2 + 1);
+    });
+    const geo = new T.BufferGeometry(); geo.setAttribute('position', new T.Float32BufferAttribute(pos, 3)); geo.setIndex(idx);
+    const m = new T.Mesh(geo, new T.MeshBasicMaterial({ color, side: T.DoubleSide, depthTest: false, transparent: true, ...more })); m.renderOrder = order; m.frustumCulled = false; return m;
+  }
+  function placeInk() {
+    const seen = new Set(), last = new Map(inkList.map(l => [l.u, l.id])); let news = false;
+    for (const l of inkList) {
+      seen.add(l.id); const tag = l.id && last.get(l.u) === l.id && l.u !== ctx.me, sig = [mapKey, crop.x, crop.y, crop.w, crop.h, l.p.length, !!l.bye, tag].join();
+      let g = inkObjs.get(l.id); if (g?.userData.sig === sig) continue; if (g) scrap(g);
+      const at = l.p.map(p => { let y = inkSpots.get(p); const [x, z] = toWorld(p[0], p[1]); if (y === undefined) inkSpots.set(p, y = standY(x, z, cellW * 0.1)); return [x, y + 0.12, z]; });
+      g = new T.Group(); g.userData.sig = sig; const wide = Math.max(cellW * 0.05, W * 0.0016), opacity = l.bye ? 0.4 : 1;
+      g.add(ribbon(at, wide * 1.7, '#ffffff', 7, { opacity: opacity * 0.85 }), ribbon(at, wide, l.color, 8, { opacity }));
+      if (tag) { const t = label(l.name, '#ffffff'), e = at.at(-1); t.renderOrder = 9; t.position.set(e[0], e[1] + cellW * 0.6, e[2]); t.scale.set(cellW * 2.4, cellW * 0.6, 1); g.add(t); }
+      inkObjs.set(l.id, g); scene.add(g); news = true;
     }
-    for (const [u, g] of curObjs) if (!seen.has(u)) { scene.remove(g); curObjs.delete(u); news = true; }
+    for (const [id, g] of inkObjs) if (!seen.has(id)) { scrap(g); inkObjs.delete(id); news = true; }
     if (news) look();
   }
   function applyLit() {
@@ -808,10 +812,12 @@ export async function open3d(wrap, ctx) {
     }
     if (news) look();
   }
-  // The spot of the map under a point of the screen, or null off the map.
+  // The spot of the map under a point of the screen (on a deck, the spot of the deck), or null off the map.
   function mapAt(cx, cy) {
     pointer({ clientX: cx, clientY: cy });
-    if ((!ground.visible && !sea) || !floor(hit) || Math.abs(hit.x) > W / 2 || Math.abs(hit.z) > D / 2) return null;
+    if (!ground.visible && !sea) return null;
+    const top = ray.intersectObjects(solidBodies(), true)[0]; if (top) hit.copy(top.point); else if (!floor(hit)) return null;
+    if (Math.abs(hit.x) > W / 2 || Math.abs(hit.z) > D / 2) return null;
     const [x, y] = toMap(hit.x, hit.z); return { x, y };
   }
 
@@ -900,8 +906,8 @@ export async function open3d(wrap, ctx) {
     async update(what = 'all') { if (dead) return; castKey = what === 'pieces' ? castKey : ''; if (what === 'fog') { drawFog(); syncPieces(); return; } if (what === 'pieces') { syncPieces(); return; } if (!ctx.board()) { leaveSea(); ground.visible = fog.visible = false; setLand(null); mapKey = ''; tableFits(); syncPieces(); return; } ground.visible = !ctx.sea?.(); await buildGround(); drawFog(); syncPieces(); },
     // Someone moved one piece.
     move(kind, item) { if (!dead) moved(kind, item); },
-    ping, pick, under: () => over && pick(over.x, over.y), cursors, mapAt, sea: () => sea,
-    cursorCount: () => curObjs.size, // (used by the browser tests)
+    ping, pick, under: () => over && pick(over.x, over.y), drawing, mapAt, sea: () => sea,
+    inkCount: () => inkObjs.size, // (used by the browser tests)
     highlight(m) { lit = m; applyLit(); },
     // The keys held down: x = right, y = forward, r = turn (1 as the ↷ button), h = up, each -1 to 1.
     steer(x, y, r, h) { Object.assign(want, { x, y, r, h }); },

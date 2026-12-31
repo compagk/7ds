@@ -25,7 +25,7 @@ import { tumble } from './throw.js';
 import { hereButton, wireHere, windowsHere } from './online.js';
 import { changeList, difference, same, wordFor } from './undo.js';
 import { lighter, modelLoader } from './glb.js';
-import { pointing, heard, step } from './pointing.js';
+import { drawings, named } from './drawing.js';
 export { lighter };
 
 const isSlim = path => /\.slim\.glb$/.test(path || ''), slimPath = path => path.replace(/\.glb$/, '.slim.glb'); // (a model already made lighter, slim.js)
@@ -39,14 +39,14 @@ export async function tablePage(m) {
   const gm = isGM();
   setChrome({ nav: false, campName: S.camp.name, full: true, trail: [[S.camp.name, route('home')], ['The table', route('table')]] });
   m.classList.add('full');
-  if (st) { st.pt.stop(); cancelAnimationFrame(st.gliding); st.t3?.close(); st.t3 = null; st.sea?.close(); st.ro?.disconnect(); } // drawn again without leaving: drop the old 3D view
-  st = { m, gm, boards: [], board: null, tokens: [], state: null, editId: null, tool: 'move', rt: null, mapUrl: '', lastSpot: null, zoom: 1, props: [], models: [], shared: [], selProp: null, view3d: false, t3: null, cursors: new Map(), ...liveState() };
-  const my = st; my.pt = myPointer(my);
+  if (st) { st.ink.close(); st.t3?.close(); st.t3 = null; st.sea?.close(); st.ro?.disconnect(); } // drawn again without leaving: drop the old 3D view
+  st = { m, gm, boards: [], board: null, tokens: [], state: null, editId: null, tool: 'move', rt: null, mapUrl: '', lastSpot: null, zoom: 1, props: [], models: [], shared: [], selProp: null, view3d: false, t3: null, ...liveState() };
+  const my = st; my.ink = myInk(my);
   m.innerHTML = `<div class="vtt ${gm ? 'gm' : 'player'}">
    <section class="vtt-stage" aria-label="Map">
      <div class="vtt-bar">${gm ? `<a class="btn small" href="${route('home')}" title="Leave the table">‹ <span class="lbl2">Leave table</span></a><button class="small" id="vsession" hidden></button>` : ''}<b id="vtitle">The table</b>${gm ? '<button class="small primary" id="vrun" hidden></button><button class="small" id="vput" hidden></button>' : ''}<span id="vlive"></span>${hereButton()}<span class="spacer"></span>
-       ${gm ? `<div class="seg" role="group" aria-label="Tool"><button data-tool="move" class="on" title="Move tokens">✋ <span class="lbl">Move</span></button><button data-tool="reveal" title="Drag to reveal part of the map">☀ <span class="lbl">Reveal</span></button><button data-tool="cover" title="Drag to hide part of the map again">☁ <span class="lbl">Hide</span></button><button data-tool="ping" title="Click to mark a spot for everyone">📍 <span class="lbl">Ping</span></button><button class="vpoint" data-tool="point" title="Show everyone where you point: hold F and move the mouse, or press this and drag on the map">👉 <span class="lbl">Point</span></button><button data-tool="crop" title="Drag a box: players see only that part of the map">✂️ <span class="lbl">Crop view</span></button></div><span class="seg" id="vfogshape" hidden role="group" aria-label="Fog shape"><button data-shape="box" class="on" title="Drag a box">▭ <span class="lbl">Box</span></button><button data-shape="brush" title="Paint freely, like an eraser (Reveal) or a brush (Hide)">🖌 <span class="lbl">Brush</span></button><label class="vbsize" title="Brush size"><span class="sr">Brush size</span><input type="range" id="vbsize" min="1" max="20" value="4" aria-label="Brush size"></label></span>`
-         : `<button class="small" data-tool="ping" title="Click the map to mark a spot for everyone">📍 <span class="lbl">Ping</span></button><button class="small vpoint" data-tool="point" title="Show everyone where you point: hold F and move the mouse, or press this and drag on the map">👉 <span class="lbl">Point</span></button>${!gm ? `<a class="btn small" id="vleave" href="${route('home')}">‹ Leave</a>` : ''}`}
+       ${gm ? `<div class="seg" role="group" aria-label="Tool"><button data-tool="move" class="on" title="Move tokens">✋ <span class="lbl">Move</span></button><button data-tool="reveal" title="Drag to reveal part of the map">☀ <span class="lbl">Reveal</span></button><button data-tool="cover" title="Drag to hide part of the map again">☁ <span class="lbl">Hide</span></button><button data-tool="ping" title="Click to mark a spot for everyone">📍 <span class="lbl">Ping</span></button><button data-tool="draw" title="Draw on the map so everyone sees what you mean. It fades after a while.">✏️ <span class="lbl">Draw</span></button><button data-tool="crop" title="Drag a box: players see only that part of the map">✂️ <span class="lbl">Crop view</span></button></div><span class="seg" id="vfogshape" hidden role="group" aria-label="Fog shape"><button data-shape="box" class="on" title="Drag a box">▭ <span class="lbl">Box</span></button><button data-shape="brush" title="Paint freely, like an eraser (Reveal) or a brush (Hide)">🖌 <span class="lbl">Brush</span></button><label class="vbsize" title="Brush size"><span class="sr">Brush size</span><input type="range" id="vbsize" min="1" max="20" value="4" aria-label="Brush size"></label></span>`
+         : `<button class="small" data-tool="ping" title="Click the map to mark a spot for everyone">📍 <span class="lbl">Ping</span></button><button class="small" data-tool="draw" title="Draw on the map so everyone sees what you mean. It fades after a while.">✏️ <span class="lbl">Draw</span></button>${!gm ? `<a class="btn small" id="vleave" href="${route('home')}">‹ Leave</a>` : ''}`}
        ${gm ? '<button class="small" id="vrot" hidden title="Turn the map a quarter turn clockwise for everyone (fog, crop and tokens turn with it)">↻ <span class="lbl">Rotate</span></button><button class="small" id="vwhole" hidden title="Switch between the cropped part and the whole map">🗺 Whole map</button><button class="small" id="vprev" aria-pressed="false" title="See the map the way players see it">👁 <span class="lbl">Preview as players</span></button>' : ''}
        ${gm ? '<button class="small" id="vcards" title="Creatures, people, items, techniques and Godshards to hand to a player, and random loot">🃏 <span class="lbl">Cards</span></button>' : ''}
        ${gm ? '<button class="small" id="vscreen" title="Your own reference screen, in a window you can put on another monitor">🖥 <span class="lbl">GM screen</span></button>' : ''}
@@ -79,8 +79,7 @@ export async function tablePage(m) {
   if (gm) act($('#vscreen', m), openScreen);
   if (gm) $('#vfilm', m).onclick = filmDialog;
   filmOn(payload => st?.rt?.send({ type: 'broadcast', event: 'film', payload }));
-  $$('[data-tool]', m).forEach(b => b.onclick = () => pickTool(st.tool === b.dataset.tool && (!gm || b.dataset.tool === 'point') ? 'move' : b.dataset.tool));
-  holdToPoint($('.vpoint', m));
+  $$('[data-tool]', m).forEach(b => b.onclick = () => pickTool(st.tool === b.dataset.tool && (!gm || b.dataset.tool === 'draw') ? 'move' : b.dataset.tool));
   if (gm) {
     st.fogShape = localStorage.getItem('7ds-vtt-fogshape') === 'brush' ? 'brush' : 'box';
     $('#vbsize', m).value = +localStorage.getItem('7ds-vtt-brush') || 4;
@@ -89,8 +88,6 @@ export async function tablePage(m) {
   }
   if (gm) $('#vprev', m).onclick = () => { st.preview = !st.preview; const b = $('#vprev', m); b.setAttribute('aria-pressed', st.preview); b.classList.toggle('primary', st.preview); m.querySelector('.vtt').classList.toggle('previewing', st.preview); draw(); };
   act($('#v3d', m), () => toggle3d(!st.view3d));
-  $('#v3dwrap', m).addEventListener('pointermove', e => my.pt.at(e.clientX, e.clientY));
-  $('#v3dwrap', m).addEventListener('pointerleave', () => my.pt.at(null));
   $('#vfs', m).onclick = () => fullScreen(!document.body.classList.contains('vtt-app'));
   act($('#zin', m), () => { st.zoom = Math.min(4, st.zoom * 1.25); layout(); });
   act($('#zout', m), () => { st.zoom = Math.max(0.4, st.zoom / 1.25); layout(); });
@@ -102,6 +99,7 @@ export async function tablePage(m) {
   st.sea = seaPlay(seaTable(st));
   if (localStorage.getItem('7ds-vtt-3d') === '1') { import('./table3d.js').catch(() => {}); import('../../vendor/three-3d.js').catch(() => {}); } // the 3D view follows the lists: fetch it meanwhile
   await reload();
+  if (st !== my || !S.camp) return; // left again before the table had loaded
   if (gm) {
     st.room = makeRoom(m, { docked: makeWay, changed: tabsLit });
     let was = []; try { was = JSON.parse(localStorage.getItem(OPEN_KEY)) || []; } catch { /* unreadable: none */ }
@@ -125,12 +123,12 @@ export async function tablePage(m) {
   }
   if (gm) startFight().catch(fail);
   if (gm) import('./live.js').then(l => { const my = st; return l.sessionButton($('#vsession', m), s => { my.session = s; if (st === my) objectives(); }); }).catch(fail);
-  tellPointing();
+  tellDrawing();
   connect().catch(fail); loadFigures().catch(console.warn); loadShared().catch(console.warn);
   if (!gm) turnBar($('#vturn', m)).catch(fail);
   if (localStorage.getItem('7ds-vtt-3d') === '1' && !st.view3d) toggle3d(true);
   addEventListener('resize', layout);
-  addEventListener('keydown', panKey); addEventListener('keyup', panKey); addEventListener('blur', panStop); addEventListener('keydown', pointKey); addEventListener('keyup', pointKey); addEventListener('blur', pointStop); addEventListener('pointerup', pointUp); addEventListener('pointercancel', pointUp); addEventListener('keydown', turnKey); addEventListener('keydown', undoKey);
+  addEventListener('keydown', panKey); addEventListener('keyup', panKey); addEventListener('blur', panStop); addEventListener('keydown', turnKey); addEventListener('keydown', undoKey);
   // The map fits the space it has; buttons wrapping onto another row (or full screen) change that space.
   let raf = 0; st.ro = new ResizeObserver(() => { cancelAnimationFrame(raf); raf = requestAnimationFrame(() => layout()); }); st.ro.observe($('#vscroll', m));
   addEventListener('resize', () => st?.fitView?.());
@@ -464,7 +462,7 @@ async function connect() {
     })
     .on('broadcast', { event: 'film' }, ({ payload }) => { if (st === my) filmIn(payload); })
     .on('broadcast', { event: 'ping' }, ({ payload }) => showPing(payload))
-    .on('broadcast', { event: 'cursor' }, ({ payload }) => cursorIn(payload))
+    .on('broadcast', { event: 'draw' }, ({ payload }) => { if (st === my) my.ink.heard(payload); })
     .on('broadcast', { event: 'drag' }, ({ payload }) => { const tk = st.tokens.find(x => x.id === payload.id); if (tk && st.drag?.id !== tk.id) { tk.x = payload.x; tk.y = payload.y; moveMarker(tk); st.t3?.move('token', tk); } });
   if (sea) st.rt.on('postgres_changes', { event: '*', schema: 'public', table: 'sea_boards', filter: `campaign_id=eq.${cid}` }, p => { if (st === my) my.sea?.rowIn(p); });
   st.rt.subscribe(status => { if (status === 'SUBSCRIBED') { clearTimeout(t); t = setTimeout(catchUp, 2000); } });
@@ -478,7 +476,7 @@ async function connect() {
   // A phone or laptop that slept may have missed changes.
   const woke = () => { if (document.hidden) my.hiddenAt = Date.now(); else if (st === my && my.hiddenAt && Date.now() - my.hiddenAt > 20000) later('all'); };
   document.addEventListener('visibilitychange', woke);
-  const stop = () => { document.removeEventListener('visibilitychange', woke); filmOff(); clearTimeout(t); my.sea?.close(); my.fight?.close(); my.room?.stop(); fullScreen(false); panStop(); my.pt.stop(); cancelAnimationFrame(my.gliding); removeEventListener('keydown', pointKey); removeEventListener('keyup', pointKey); removeEventListener('blur', pointStop); removeEventListener('pointerup', pointUp); removeEventListener('pointercancel', pointUp); removeEventListener('keydown', turnKey); removeEventListener('keydown', undoKey); removeEventListener('keydown', panKey); removeEventListener('keyup', panKey); removeEventListener('blur', panStop); st?.ro?.disconnect(); st?.t3?.close(); if (st) st.t3 = null; if (st?.rt) { sb.removeChannel(st.rt); st.rt = null; } removeEventListener('hashchange', stop); removeEventListener('resize', layout); };
+  const stop = () => { document.removeEventListener('visibilitychange', woke); filmOff(); clearTimeout(t); my.sea?.close(); my.fight?.close(); my.room?.stop(); fullScreen(false); panStop(); my.ink.close(); removeEventListener('keydown', turnKey); removeEventListener('keydown', undoKey); removeEventListener('keydown', panKey); removeEventListener('keyup', panKey); removeEventListener('blur', panStop); st?.ro?.disconnect(); st?.t3?.close(); if (st) st.t3 = null; if (st?.rt) { sb.removeChannel(st.rt); st.rt = null; } removeEventListener('hashchange', stop); removeEventListener('resize', layout); };
   addEventListener('hashchange', stop);
 }
 // Deleted rows, and rows a player can no longer see, send no change event, so the DM's browser tells
@@ -587,7 +585,7 @@ function layout() {
   for (const c of [$('#vgrid', board), $('#vfog', board)]) { c.width = Math.round(w); c.height = Math.round(h); c.style.width = w + 'px'; c.style.height = h + 'px'; }
   drawGrid(); drawFog(); drawTokens();
   if (st.view3d) { $('#v3dwrap', st.m).style.top = $('#vscroll', st.m).offsetTop + 'px'; st.t3?.update(); }
-  if (st.cursors?.size) drawCursors();
+  showInk();
 }
 
 function cell() { const { w } = mapSize(); return st.board.grid ? w / st.board.grid : w / 25; }
@@ -665,122 +663,74 @@ function moveMarker(t) {
 }
 const initials = n => String(n).split(/\s+/).map(x => x[0]).join('').slice(0, 3).toUpperCase();
 
-// ------------------------------------------------------------------ live pointers
-// While someone holds F, or drags with 👉 Point, the rest of the table sees their pointer with their name,
-// and their character lights up. Otherwise a pointer sends nothing (pointing.js says why). Only on the
-// board that is on the table, so the DM looking at another board shows nothing.
-const CUR_COLORS = ['#2b6cb0', '#2f855a', '#b83280', '#6b46c1', '#c05621', '#0f766e', '#9b2c2c'];
-function myCursorColor() {
+// ------------------------------------------------------------------ drawing on the map
+// With a mouse, dragging on an empty part of the flat map draws; in 3D and on touch screens, where a drag
+// moves the view, ✏️ Draw comes first. Everyone sees the line once it is let go, in the drawer's color
+// (drawing.js says why not sooner). Only on the board that is on the table.
+const INK_COLORS = ['#2b6cb0', '#2f855a', '#b83280', '#6b46c1', '#c05621', '#0f766e', '#9b2c2c'];
+function myInkColor() {
   if (st.gm) return '#b7791f';
   const t = st.tokens.find(x => x.member_user === S.user.id && /^#[0-9a-f]{6}$/i.test(x.color));
   if (t) return t.color;
-  let h = 0; for (const ch of S.user.id) h = (h * 31 + ch.charCodeAt(0)) >>> 0; return CUR_COLORS[h % CUR_COLORS.length];
+  let h = 0; for (const ch of S.user.id) h = (h * 31 + ch.charCodeAt(0)) >>> 0; return INK_COLORS[h % INK_COLORS.length];
 }
-// Every pointer goes to every window, and the live service (Supabase's free plan) carries 100 messages a
-// second for the whole site. About one a second each; with nine or more windows here, less often still.
-const curGap = () => Math.min(2000, Math.max(1000, windowsHere() ** 2 * 12.5));
-// Someone can have the table open in more than one place (a phone and a computer), so each open
-// table has its own pointer, while the character lights up for any of them.
-const TAB = Math.random().toString(36).slice(2, 10);
-function myPointer(my) {
-  const who = () => ({ u: S.user.id, tab: TAB, name: my.gm ? 'DM' : (S.me.char_name || S.profile?.display_name || 'Player').slice(0, 40), color: myCursorColor() });
-  return pointing({
-    gap: curGap,
-    send: p => my.rt?.send({ type: 'broadcast', event: 'cursor', payload: { ...who(), ...p } }),
+// The live service (Supabase's free plan) carries 100 messages a second for the whole site, and every line
+// goes to every window: at most one message a second each, and with nine or more windows here fewer.
+const inkGap = () => Math.min(2000, Math.max(1000, windowsHere() ** 2 * 12.5));
+function myInk(my) {
+  return drawings({
+    gap: inkGap,
+    who: () => ({ u: S.user.id, name: my.gm ? 'DM' : (S.me.char_name || S.profile?.display_name || 'Player').slice(0, 40), color: myInkColor() }),
+    send: p => my.rt?.send({ type: 'broadcast', event: 'draw', payload: p }),
     spot(cx, cy) {
-      if (st !== my || !my.board || my.state?.board_id !== my.board.id) return null;
+      if (st !== my || !my.board) return null;
       let p; if (my.view3d) p = my.t3?.mapAt(cx, cy);
       else { const r = $('#vin', my.m)?.getBoundingClientRect(); p = r?.width && { x: (cx - r.left) / r.width, y: (cy - r.top) / r.height }; }
       return p && p.x >= 0 && p.x <= 1 && p.y >= 0 && p.y <= 1 ? { x: p.x, y: p.y, b: my.board.id } : null;
     },
-    // My own character lights up on my screen too.
-    shown(p) { if (p) my.cursors.set('me', { ...who(), ...p, self: true }); else my.cursors.delete('me'); if (st === my) litChanged(); },
+    changed: () => { if (st === my) showInk(); },
   });
+}
+function startInk(e) {
+  if (st.state?.board_id !== st.board?.id) { if (st.tool === 'draw') toast('Put this board on the table first, so the others can see what you draw.'); return; }
+  st.ink.down(e);
+}
+function showInk() {
+  const inner = $('#vin', st?.m || document); if (!inner || !st.board) return;
+  const lines = st.ink.on(st.board.id), names = named(lines), { w, h } = mapSize();
+  st.t3?.drawing(lines);
+  let box = $('#vink', inner);
+  if (!box) { if (!lines.length) return; box = Object.assign(document.createElement('div'), { id: 'vink' }); box.innerHTML = '<svg></svg><div></div>'; inner.append(box); }
+  const svg = box.firstChild, tags = box.lastChild, seen = new Set(), size = w + 'x' + h, wide = Math.max(3, Math.min(7, cell() * 0.09));
+  if (svg.dataset.size !== size) { svg.innerHTML = ''; svg.dataset.size = size; svg.setAttribute('viewBox', `0 0 ${w} ${h}`); }
+  for (const l of lines) {
+    seen.add(String(l.id)); let g = svg.querySelector(`[data-l="${l.id}"]`);
+    if (!g) {
+      g = document.createElementNS('http://www.w3.org/2000/svg', 'g'); g.dataset.l = l.id; svg.append(g);
+      g.innerHTML = `<polyline stroke="#fff" stroke-width="${wide + 3}"/><polyline stroke="${l.color}" stroke-width="${wide}"/>`; g.fresh = true;
+    }
+    if (g.fresh || !l.id) { g.fresh = false; const at = l.p.map(([x, y]) => (x * w).toFixed(1) + ',' + (y * h).toFixed(1)).join(' '); for (const c of g.children) c.setAttribute('points', at); }
+    g.classList.toggle('bye', !!l.bye);
+  }
+  for (const g of [...svg.children]) if (!seen.has(g.dataset.l)) g.remove();
+  tags.innerHTML = [...names.values()].filter(l => l.u !== S.user.id).map(l => { const [x, y] = l.p.at(-1); return `<span class="${l.bye ? 'bye' : ''}" style="left:${x * w}px;top:${y * h}px;--c:${l.color}">${esc(l.name)}</span>`; }).join('');
 }
 function pickTool(k) {
   st.tool = k; if (k === 'crop' && !st.gmWhole) { st.gmWhole = true; layout(); }
   $$('[data-tool]', st.m).forEach(x => x.classList.toggle('on', x.dataset.tool === k)); fogBar();
 }
-// F, held down. Not while typing or in a dialog, and not as part of a shortcut such as Ctrl+F.
-function pointKey(e) {
-  if (e.key === 'Meta') return st?.pt.stop('key'); // (a Mac doesn't say when a key is let go during ⌘)
-  if (e.code !== 'KeyF') return;
-  if (e.type === 'keyup') { st?.pt.stop('key'); $('.vpoint', st?.m || document)?.classList.toggle('on', st?.tool === 'point'); return; }
-  const t = e.target;
-  if (e.repeat || e.ctrlKey || e.metaKey || e.altKey || !st?.board || $('#dlg[open]') || $('#vctx') || t?.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t?.tagName)) return;
-  e.preventDefault(); $('.vpoint', st.m)?.classList.add('on'); st.pt.start('key');
-  if (st.gm && st.state?.board_id !== st.board.id) toast('This board isn\'t on the table, so nobody sees you point.');
-}
-const pointStop = () => { if (!st) return; st.pt.stop(); $('.vpoint', st.m)?.classList.toggle('on', st.tool === 'point'); };
-// With 👉 Point chosen, a finger or the mouse button on the map points until it is let go.
-function pointDown(e) { st.ptFinger = e.pointerId; st.ptUsed = true; st.pt.at(e.clientX, e.clientY); st.pt.start('drag'); }
-function pointUp(e) { if (!st || e.pointerId !== st.ptFinger) return; st.ptFinger = null; st.pt.stop('drag'); if (e.pointerType === 'touch') st.pt.at(null); }
-// On a touch screen 👉 can be tapped (it stays on) or held with one finger while another points (it goes off again).
-function holdToPoint(b) {
-  let was = '', touch = false;
-  const pick = b.onclick; b.onclick = e => { if (touch) { touch = false; return; } pick(e); };
-  b.oncontextmenu = e => e.preventDefault();
-  b.onpointerdown = e => { touch = e.pointerType === 'touch'; if (!touch) return; b.setPointerCapture(e.pointerId); was = st.tool; st.ptUsed = false; pickTool('point'); };
-  b.onpointerup = e => { if (e.pointerType === 'touch' && (st.ptUsed || was === 'point')) { st.pt.stop('drag'); pickTool(was === 'point' ? 'move' : was); } };
-  b.onpointercancel = e => { if (e.pointerType === 'touch') { st.pt.stop('drag'); pickTool(was); touch = false; } };
-}
-function cursorIn(c) {
-  if (!st || !c || typeof c.u !== 'string' || c.u === S.user.id) return; // (my own other devices aren't drawn)
-  const key = c.u + ':' + String(c.tab || '').slice(0, 12), old = st.cursors.get(key);
-  const o = heard(old?.b === c.b || c.gone ? old : null, c, performance.now()); if (!o) return;
-  if (!c.gone) Object.assign(o, { k: key, u: c.u, b: c.b, name: String(c.name || '').slice(0, 40), color: /^#[0-9a-f]{6}$/i.test(c.color) ? c.color : '#2b6cb0' });
-  o.at = Date.now(); st.cursors.set(key, o); drawCursors(); glideCursors();
-}
-// Moves everyone's pointers along the way they sent, until all have arrived.
-function glideCursors() {
-  const my = st; if (my.gliding) return;
-  let was = performance.now();
-  const next = () => {
-    my.gliding = 0; if (st !== my) return;
-    const t = performance.now(), ms = Math.min(1000, t - was); was = t; let more = false;
-    for (const [k, c] of my.cursors) { if (c.self) continue; if (!step(c, ms, t)) my.cursors.delete(k); else if (c.way.length || c.ending) more = true; }
-    drawCursors(); if (more) my.gliding = requestAnimationFrame(next);
-  };
-  my.gliding = requestAnimationFrame(next);
-}
-function activeCursors() {
-  const now = Date.now();
-  for (const [u, c] of st.cursors) if (!c.self && now - c.at > 7000) st.cursors.delete(u);
-  return [...st.cursors.values()].filter(c => st.board && c.b === st.board.id);
-}
-function litColor(t) {
-  if (t.id === st.actingTok) return '#ffc83d'; // whose turn it is (DM's view)
-  if (!t.member_user || !st.cursors) return '';
-  for (const c of st.cursors.values()) if (c.u === t.member_user && st.board && c.b === st.board.id) return c.color;
-  return '';
-}
+const litColor = t => t.id === st.actingTok ? '#ffc83d' : ''; // whose turn it is (DM's view)
 let litKey = '';
 function litChanged() {
   const m = new Map(); for (const t of st.tokens) { const c = litColor(t); if (c) m.set(t.id, c); }
   const k = [...m].join(); if (k === litKey) return; litKey = k;
   drawTokens(); st.t3?.highlight(m);
 }
-function drawCursors() {
-  if (!st?.m) return;
-  const list = activeCursors(), others = list.filter(c => !c.self);
-  const inner = $('#vin', st.m);
-  if (inner) {
-    let box = $('#vcursors', inner); if (!box) { box = Object.assign(document.createElement('div'), { id: 'vcursors' }); inner.append(box); }
-    const { w, h } = mapSize();
-    // The markers stay and only move.
-    const old = [...box.children], same = old.length === others.length && others.every((c, i) => old[i].dataset.k === c.k + c.color + c.name);
-    if (same) others.forEach((c, i) => { old[i].style.left = c.x * w + 'px'; old[i].style.top = c.y * h + 'px'; });
-    else box.innerHTML = others.map(c => `<div class="vcur" data-k="${esc(c.k + c.color + c.name)}" style="left:${c.x * w}px;top:${c.y * h}px;--c:${c.color}"><svg viewBox="0 0 16 20" aria-hidden="true"><path d="M1 1 L1 16 L5 12 L8 19 L11 18 L8 11 L14 11 Z"/></svg><span>${esc(c.name)}</span></div>`).join('');
-  }
-  st.t3?.cursors(others);
-  litChanged();
-}
-setInterval(() => { if (st?.cursors?.size) { const n = st.cursors.size; activeCursors(); if (st.cursors.size !== n) drawCursors(); } }, 1000);
 
-// Pointers used to show all the time, so each person is told once how it works now.
-function tellPointing() {
-  if (localStorage.getItem('7ds-told-point')) return; localStorage.setItem('7ds-told-point', '1');
-  toast(matchMedia('(pointer: coarse)').matches ? 'To show everyone where you point, tap 👉 and drag on the map.' : 'To show everyone where you point, hold <b>F</b> and move the mouse.', { ms: 9000 });
+// Each person is told once.
+function tellDrawing() {
+  if (localStorage.getItem('7ds-told-draw')) return; localStorage.setItem('7ds-told-draw', '1');
+  toast(matchMedia('(pointer: coarse)').matches ? 'Show the table what you mean: tap ✏️ and draw on the map.' : 'Show the table what you mean: drag on the map to draw (in 3D, press ✏️ first).', { ms: 9000 });
 }
 
 // Links to a handout (the chat's "Open handout") open it on the table instead of another page.
@@ -811,12 +761,13 @@ function wireBoard() {
     if (e.pointerType === 'touch' && touches.size > 1) return; // a second finger pinches (below)
     const p = pos(e);
     if (st.tool === 'ping' || e.altKey) { ping(p); return; }
-    if (st.tool === 'point') { e.preventDefault(); pointDown(e); return; }
+    if (st.tool === 'draw') { e.preventDefault(); startInk(e); return; }
     const tokEl = e.target.closest('[data-tok]');
     const t = tokEl && st.tokens.find(x => x.id === tokEl.dataset.tok);
     if (st.tool === 'move') st.selTok = t?.id || null;
     if (st.preview || !(st.tool === 'move' && t && (st.gm || t.member_user === S.user.id))) {
       if (e.pointerType === 'touch' && (st.tool === 'move' || st.preview)) panStart(e); // a finger on the map moves the view
+      else if (st.tool === 'move' && !st.preview) startInk(e); // and a mouse draws on it
       if (st.preview || st.tool === 'move') return; // previewing: look, don't edit
     }
     if (st.tool === 'move' && t) {
@@ -875,7 +826,7 @@ function wireBoard() {
   }
   // Stop whatever one finger started (a token drag, a fog stroke or box) when a second finger lands or a menu opens.
   function abandon() {
-    st.pt.stop('drag');
+    st.ink.cancel();
     if (st.drag) { const t = st.tokens.find(x => x.id === st.drag.id);
       if (t && st.drag.moved) { t.x = st.drag.x0; t.y = st.drag.y0; drawTokens(); st.rt?.send({ type: 'broadcast', event: 'drag', payload: { id: t.id, x: t.x, y: t.y } }); }
       st.drag = null; }
@@ -886,8 +837,6 @@ function wireBoard() {
   }
   if (board.dataset.touch) return;
   board.dataset.touch = '1';
-  board.addEventListener('pointermove', e => st.pt.at(e.clientX, e.clientY)); // (seen by others only while pointing)
-  board.addEventListener('pointerleave', () => st.pt.at(null));
   let hold = null, pinch = null, raf = 0;
   const stopHold = () => { clearTimeout(hold?.t); hold = null; };
   board.addEventListener('pointerdown', e => {
@@ -1015,7 +964,7 @@ function ctx3d() {
     followLink(id) { const p = st.props.find(x => x.id === id); if (st.gm && !st.preview && p?.link_board) openBoard(p.link_board).catch(fail); },
     snapProp: (p, x, y) => snapProp(p, x, y),
     // Reveal and Hide work in 3D too: the same box or brush, painted where the pointer meets the table.
-    pointTool: () => st.tool === 'point', pointDown,
+    me: S.user.id, drawTool: () => st.tool === 'draw', drawDown: startInk,
     fogTool: () => st.gm && !st.preview && st.board?.fog && (st.tool === 'reveal' || st.tool === 'cover') ? st.fogShape : null,
     brushRadius: () => brushR(),
     fogStart(at) {
@@ -1053,12 +1002,12 @@ async function toggle3d(on, keep = !st.atSea) {
   btn.title = on ? 'Back to the flat map' : 'Show the table in 3D';
   // Fog (Reveal / Hide, box or brush) works in both views; cropping and the ping tool use the flat map
   // (in 3D, ping from the right-click menu).
-  const in3d = t => t === 'move' || t === 'reveal' || t === 'cover' || t === 'point';
+  const in3d = t => t === 'move' || t === 'reveal' || t === 'cover' || t === 'draw';
   $$('[data-tool]', m).forEach(b => { if (!in3d(b.dataset.tool)) b.disabled = on; });
   if (on && !in3d(st.tool)) { st.tool = 'move'; $$('[data-tool]', m).forEach(x => x.classList.toggle('on', x.dataset.tool === 'move')); fogBar(); }
   if (on) {
     wrap.style.top = sc.offsetTop + 'px'; wrap.hidden = false; sc.style.visibility = 'hidden';
-    try { const { open3d } = await import('./table3d.js'); if (!st.view3d) return; st.t3?.close(); st.t3 = await open3d(wrap, ctx3d()); wrap.__t3 = st.t3; await st.t3.update(); drawCursors(); litKey = ''; litChanged(); }
+    try { const { open3d } = await import('./table3d.js'); if (!st.view3d) return; st.t3?.close(); st.t3 = await open3d(wrap, ctx3d()); wrap.__t3 = st.t3; await st.t3.update(); showInk(); litKey = ''; litChanged(); }
     catch (x) { fail(new Error('The 3D view could not start on this device: ' + x.message)); toggle3d(false); }
   } else { st.t3?.close(); st.t3 = null; wrap.hidden = true; sc.style.visibility = ''; }
 }
@@ -1076,6 +1025,12 @@ function mapMenu(cx, cy, target) {
     items.push({ label: `↻ Turn the ${name}`, keep: true, run: () => turnDial(id, n, 1) }, { label: `↺ Turn the ${name} back`, keep: true, run: () => turnDial(id, n, -1) });
     if (gm && p?.dials?.some(Boolean)) items.push({ label: '⟲ Put every ring back as it was', run: () => { p.dials = null; st.t3?.update('pieces'); return savePiece('props', id, { dials: null }); } });
     items.push('-');
+  }
+  if (!st.preview) {
+    const lines = st.ink.on(st.board.id), wipe = all => () => st.ink.clear(all, st.board.id);
+    if (lines.some(l => l.u === S.user.id)) items.push({ label: '🧽 Wipe my drawing', run: wipe(false) });
+    if (gm && lines.some(l => l.u !== S.user.id)) items.push({ label: '🧽 Wipe all drawings', run: wipe(true) });
+    if (items.length && items.at(-1) !== '-') items.push('-');
   }
   if (target.kind === 'token') {
     const t = st.tokens.find(x => x.id === target.id); if (!t) return;
@@ -1128,7 +1083,7 @@ function mapMenu(cx, cy, target) {
     return showMenu(cx, cy, (p.locked ? '🔒 ' : '') + modelShort(name), items);
   }
   // A spot on the map.
-  if (!at) { if (items.length) showMenu(cx, cy, 'Rings', items.slice(0, -1)); return; }
+  if (!at) { if (items.length) showMenu(cx, cy, target.dial ? 'Rings' : 'Drawing', items.slice(0, -1)); return; }
   items.push(pingHere(at));
   if (gm) {
     items.push(...(st.sea?.menu(at) || []));
@@ -1636,7 +1591,7 @@ function boardsPanel(el) {
       <p class="note" style="margin:6px 0 0">${st.board.crop ? 'The map is cropped: everyone sees just that part, blown up. 🗺 Whole map (above the map) shows you all of it.' : 'Players see the whole map. Use ✂️ Crop view to show them just part of it.'}</p>
       ${st.board.crop ? '<button class="small" id="cropclear" style="width:100%">Remove the crop (everyone sees the whole map)</button>' : ''}
       <div class="row" style="margin-top:6px"><button class="small" id="bedit">Rename or change map</button>${groundOf(st.board) ? '<button class="small" id="bland" title="A new board with this ground and nothing on it. This board stays as it is.">🏔 New board from this landscape</button>' : ''}${st.sea?.state() ? '' : '<button class="small" id="bcopy" title="A second board with the same ground, scenery and creatures. This board stays as it is.">📄 Copy this board</button>'}<button class="small danger" id="bdel">Delete</button></div>
-      <p class="note">Use ☀ Reveal and ☁ Hide above the map to open or close areas: drag a ▭ Box, or pick 🖌 Brush to paint like an eraser (Reveal) or paint fog back on (Hide). Alt-click (or 📍) pings a spot for everyone. Hold F (or drag with 👉) to show everyone where you point.</p></div>` : ''}`;
+      <p class="note">Use ☀ Reveal and ☁ Hide above the map to open or close areas: drag a ▭ Box, or pick 🖌 Brush to paint like an eraser (Reveal) or paint fog back on (Hide). Alt-click (or 📍) pings a spot for everyone. Drag on an empty spot (or use ✏️ Draw) to draw for everyone; it fades after 20 seconds.</p></div>` : ''}`;
   act($('#nb', el), () => boardDialog());
   act($('#nland', el), () => landDialog());
   act($('#nbdesign', el), () => newDesign());
