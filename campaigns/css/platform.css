@@ -187,6 +187,12 @@ dialog h2{margin-bottom:10px}
 /* The DM's private nickname for a player, beside or under the character's name */
 .nick{font-weight:400;font-size:12px;font-style:italic;opacity:.85}
 .cwin-name .nick,.cdock-item .nick,.chat .chans a .nick{display:block;overflow:hidden;text-overflow:ellipsis;line-height:1.15}
+/* Who is online: a dot by the name (green = online, amber = away, hollow = offline) */
+.ondot{display:inline-block;box-sizing:border-box;width:10px;height:10px;border-radius:50%;margin-right:6px;flex:none;border:2px solid var(--mute);background:transparent}
+.ondot[data-s=on]{background:#35b45a;border-color:#35b45a}.ondot[data-s=away]{background:#e8a317;border-color:#e8a317}
+.cwin-head .ondot[data-s=off]{border-color:var(--onbar);opacity:.7}.chans a.on .ondot[data-s=off]{border-color:var(--onsea)}
+.onface{position:relative;display:block;width:36px}.onface .ondot{position:absolute;left:25px;top:25px;width:13px;height:13px;margin:0;border:2px solid var(--paper)}.onface .ondot[data-s=off]{display:none}
+.oncrew ul{list-style:none;margin:0;padding:0 8px}.oncrew li{display:flex;align-items:center;padding:3px 0;font-size:14px;min-width:0}.oncrew li>span:last-child{min-width:0;overflow:hidden;text-overflow:ellipsis}
 .msg .txt{white-space:pre-wrap;overflow-wrap:anywhere}
 .msg .txt .mention{background:var(--brassbg);border-radius:4px;padding:0 3px;font-weight:700}
 .msg.me-mentioned{background:var(--note)}
@@ -209,7 +215,7 @@ dialog h2{margin-bottom:10px}
 .compose .icons .btn{height:var(--ico);min-height:0;min-width:42px;padding:0 6px;display:flex;align-items:center;justify-content:center}
 /* One fixed size, as tall as the three icons beside it; longer messages scroll inside. */
 .compose textarea{flex:1;min-width:0;height:calc(3*var(--ico) + 8px);min-height:0;resize:none}
-@media(max-width:760px){.chat{grid-template-columns:1fr;grid-template-rows:auto minmax(0,1fr)}.chat.compact{grid-template-rows:minmax(0,1fr)}.chat .chans{display:flex;align-items:center;overflow-x:auto;border-right:0;border-bottom:1px solid var(--line);gap:4px;padding:6px}.chat .chans h4{display:none}.chat .chans a{flex:none}}
+@media(max-width:760px){.chat{grid-template-columns:1fr;grid-template-rows:auto minmax(0,1fr)}.chat.compact{grid-template-rows:minmax(0,1fr)}.chat .chans{display:flex;align-items:center;overflow-x:auto;border-right:0;border-bottom:1px solid var(--line);gap:4px;padding:6px}.chat .chans h4{display:none}.chat .chans a{flex:none}.chat .oncrew{flex:none}.chat .oncrew ul{display:flex;gap:12px}.chat .oncrew li{white-space:nowrap}}
 /* dice */
 .rollcard{border:1px solid var(--line);border-left:4px solid var(--brass);border-radius:10px;padding:8px 12px;background:var(--paper2);margin:2px 0}
 .rollcard .total{font:700 26px Cinzel,serif;color:var(--red);float:right;margin-left:12px}

@@ -61,6 +61,7 @@ SB_KEY=... NODE_PATH=$(npm root -g) node delete-e2e.mjs         # deleting chara
 SB_KEY=... NODE_PATH=$(npm root -g) node itemcard-e2e.mjs       # item cards and their pictures, and who may open them
 SB_KEY=... ADMIN_SQL="psql -q ..." NODE_PATH=$(npm root -g) node cards-e2e.mjs   # cards handed to players, a scene's cards, random loot
 SB_KEY=... NODE_PATH=$(npm root -g) node invites-e2e.mjs        # inviting players to a session
+SB_KEY=... NODE_PATH=$(npm root -g) node online-e2e.mjs         # who is online: the dots in the chats
 SB_KEY=... NODE_PATH=$(npm root -g) node refs-e2e.mjs           # links on page numbers and handout names
 SB_KEY=... NODE_PATH=$(npm root -g) node handouts-e2e.mjs       # uploading handouts while pictures load, sharing them with players
 SB_KEY=... NODE_PATH=$(npm root -g) node nav-e2e.mjs            # links between quests, scenes and people, Back and Find

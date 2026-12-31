@@ -5,6 +5,7 @@ import { readHref, popOut } from './popout.js';
 import { loadUnread, refreshNav } from './campaign.js';
 import { showMenu } from './menu.js';
 import { nick, chatName, subName, nickDialog, onNicks } from './nicks.js';
+import { dot, crewList, fillCrew } from './online.js';
 
 const EMOJI = ['👍', '😂', '⚓', '🎲', '⚔️', '❤️', '😮', '👀'];
 const dayKey = d => new Date(d).toDateString();
@@ -14,6 +15,8 @@ const person = id => S.party.find(p => p.user_id === id) || { display_name: 'For
 const listName = p => `${esc(p.char_name ? p.char_name + ' (' + p.display_name + ')' : p.display_name)}${nick(p.user_id) ? ` <small class="nick">${esc(nick(p.user_id))}</small>` : ''}${p.role === 'gm' ? ' · Dungeon Master' : ''}`;
 // Who wrote a message, as one line of text.
 const wrote = m => { const p = person(m.author), n = nick(m.author); return (m.as_name || chatName(p)) + (n ? ` (${n})` : ''); };
+// Who's here, under the channels and the private conversations.
+const crew = m => { fillCrew(m, listName); const el = $('.oncrew', m); if (el) onNicks(el, () => fillCrew(m, listName)); };
 const nickBtn = () => isGM() ? '<button class="small" id="nicks" title="Give players nicknames only you see">🏷 Nicknames</button>' : '';
 
 // --------------------------------------------------------------- channels
@@ -23,11 +26,12 @@ export async function chatPage(m, channelId, { compact = false, onChannel } = {}
   if (!ch) { m.innerHTML = '<div class="empty">No channels.</div>'; return; }
   m.innerHTML = `<div class="chat ${compact ? 'compact' : ''}" data-chview="${ch.id}">
    ${compact ? '' : `<div class="chans" role="navigation" aria-label="Channels"><h4>Channels</h4>${chans.map(c => `<a href="${route('chat', c.id)}" class="${c.id === ch.id ? 'on' : ''}" data-ch="${c.id}"># ${esc(c.name)}${S.unread.channels?.[c.id] && c.id !== ch.id ? `<span class="badge">${S.unread.channels[c.id]}</span>` : ''}</a>`).join('')}
-     ${isGM() ? `<button class="small ghost" id="newch" style="margin-top:8px">+ Add channel</button>` : ''}</div>`}
+     ${isGM() ? `<button class="small ghost" id="newch" style="margin-top:8px">+ Add channel</button>` : ''}${crewList()}</div>`}
    <div class="pane"><div class="head">${compact ? `<select id="chsel" aria-label="Channel" style="width:auto">${chans.map(c => `<option value="${c.id}" ${c.id === ch.id ? 'selected' : ''}># ${esc(c.name)}</option>`).join('')}</select>` : `<h3># ${esc(ch.name)}</h3>`}<span class="note">${esc(ch.topic)}</span><span class="spacer"></span>${nickBtn()}${isGM() && !compact ? '<button class="small" id="erase" title="Erase messages for everyone">🧹 Erase</button>' : ''}<button class="small" id="pins">📌 Pinned</button></div>
     <div class="msgs" id="msgs" aria-live="polite"><div class="loading"></div></div>
     ${ch.gm_post_only && !isGM() ? `<div class="compose"><p class="note">Only the Dungeon Master posts here.${ch.key === 'dice' ? ' Your public rolls appear here automatically.' : ''}</p></div>` : composer()}
    </div></div>`;
+  crew(m);
   const view = new MessageView($('#msgs', m), {
     table: 'messages', canPin: isGM(), channel: ch,
     load: before => q(sb.from('messages').select('*').eq('channel_id', ch.id).order('created_at', { ascending: false }).lt('created_at', before || '9999-01-01').limit(50)),
@@ -231,7 +235,7 @@ class MessageView {
       const roll = m.roll_id && this.rolls.get(m.roll_id);
       const mentioned = (m.mentions || []).includes(S.user.id);
       html += `<div class="msg ${cont ? 'cont' : ''} ${mentioned ? 'me-mentioned' : ''}" data-mid="${m.id}">
-        ${avatar(m.as_name && m.as_name === p.char_name ? { portrait: p.portrait, char_name: p.char_name } : p)}
+        <span class="onface">${avatar(m.as_name && m.as_name === p.char_name ? { portrait: p.portrait, char_name: p.char_name } : p)}${cont ? '' : dot(p.user_id)}</span>
         <div>${rep ? `<div class="reply">↪ ${esc(wrote(rep))}: ${esc(rep.body.slice(0, 90))}</div>` : ''}
         ${cont ? '' : `<div class="who">${whoName(m, p)}${p.role === 'gm' ? ' <span class="tag gm">DM</span>' : ''}<small>${esc(timeOnly(m.created_at))}</small></div>`}
         ${m.pinned ? '<div class="pin">📌 Pinned</div>' : ''}
@@ -313,7 +317,7 @@ export async function dmThreads(full = false) {
 function named(threads, members, full) {
   return threads.map(t => {
     const who = members.filter(x => x.thread_id === t.id && x.user_id !== S.user.id).map(x => person(x.user_id));
-    return { ...t, sub: who.map(p => nick(p.user_id)).filter(Boolean).join(', '),
+    return { ...t, who: who.map(p => p.user_id).filter(Boolean), sub: who.map(p => nick(p.user_id)).filter(Boolean).join(', '),
       label: t.title || who.map(p => full && p.char_name && !nick(p.user_id) ? `${p.char_name} (${p.display_name})` : p.char_name || p.display_name).join(', ') || 'Just you' };
   });
 }
@@ -321,15 +325,15 @@ function named(threads, members, full) {
 export async function dmPage(m, threadId, { compact = false, onThread } = {}) {
   const threads = await dmThreads(true);
   const sub = t => t.sub ? ` <small class="nick">${esc(t.sub)}</small>` : '';
-  const links = list => list.map(t => `<a href="${route('messages', t.id)}" class="${t.id === threadId ? 'on' : ''}"><span>${esc(t.label)}${sub(t)}</span>${S.unread.dms?.[t.id] && t.id !== threadId ? `<span class="badge">${S.unread.dms[t.id]}</span>` : ''}</a>`).join('') || '<p class="note" style="padding:0 8px">No conversations yet.</p>';
+  const links = list => list.map(t => `<a href="${route('messages', t.id)}" class="${t.id === threadId ? 'on' : ''}"><span>${dot(t.who)}${esc(t.label)}${sub(t)}</span>${S.unread.dms?.[t.id] && t.id !== threadId ? `<span class="badge">${S.unread.dms[t.id]}</span>` : ''}</a>`).join('') || '<p class="note" style="padding:0 8px">No conversations yet.</p>';
   const th = threads.find(t => t.id === threadId);
   m.innerHTML = compact ? `<div class="chat compact" ${th ? `data-dmview="${th.id}"` : ''}><div class="pane"><div class="head"><select id="dmsel" aria-label="Conversation" style="width:auto;max-width:70%"><option value="">${threads.length ? 'Pick a conversation…' : 'No conversations yet'}</option>${threads.map(t => `<option value="${t.id}" ${t.id === threadId ? 'selected' : ''}>${esc(t.label + (t.sub ? ` · ${t.sub}` : ''))}${S.unread.dms?.[t.id] && t.id !== threadId ? ` (${S.unread.dms[t.id]} new)` : ''}</option>`).join('')}</select><span class="spacer"></span><button class="small" id="newdm" title="New private message">✉️ New</button></div>
       ${th ? `<div class="msgs" id="msgs"><div class="loading"></div></div>${composer('Private message…')}` : '<div class="empty" style="margin:16px">Pick a conversation above, or start a new one. Only the people in a conversation can read it.</div>'}</div></div>`
     : `<div class="chat" ${th ? `data-dmview="${th.id}"` : ''}><div class="chans" role="navigation" aria-label="Conversations"><h4>Private conversations</h4>
     <button class="small primary" id="newdm" style="margin:0 4px 8px">✉️ New message</button>
     ${nickBtn()}
-    <div id="dmlinks" style="display:contents">${links(threads)}</div></div>
-   <div class="pane">${th ? `<div class="head"><h3>${esc(th.label)}${sub(th)}</h3><span class="note">Only the people in this conversation can read it.</span><span class="spacer"></span><button class="small" id="dmpeople">${th.created_by === S.user.id ? '➕ Add people' : '👥 People'}</button>${S.dmDelete ? '<button class="small ghost" id="deldm" title="Delete this conversation for me">🗑 Delete for me</button>' : ''}</div><div class="msgs" id="msgs"><div class="loading"></div></div>${composer('Private message…')}`
+    <div id="dmlinks" style="display:contents">${links(threads)}</div>${crewList()}</div>
+   <div class="pane">${th ? `<div class="head"><h3>${dot(th.who)}${esc(th.label)}${sub(th)}</h3><span class="note">Only the people in this conversation can read it.</span><span class="spacer"></span><button class="small" id="dmpeople">${th.created_by === S.user.id ? '➕ Add people' : '👥 People'}</button>${S.dmDelete ? '<button class="small ghost" id="deldm" title="Delete this conversation for me">🗑 Delete for me</button>' : ''}</div><div class="msgs" id="msgs"><div class="loading"></div></div>${composer('Private message…')}`
      : `<div class="empty" style="margin:20px">Pick a conversation, or start a new one. Private messages never appear in campaign channels${isGM() ? '' : ', and the Dungeon Master cannot read conversations they are not part of'}.</div>`}</div></div>`;
   act($('#newdm', m), () => newDm(compact ? t => { onThread?.(t); dmPage(m, t, { compact, onThread }); } : null));
   if (compact) $('#dmsel', m).onchange = e => { onThread?.(e.target.value || null); dmPage(m, e.target.value || null, { compact, onThread }); };
@@ -338,8 +342,9 @@ export async function dmPage(m, threadId, { compact = false, onThread } = {}) {
   const rename = async () => {
     const now = await dmThreads(true).catch(() => null); if (!now || !m.isConnected) return;
     $('#dmlinks', m).innerHTML = links(now);
-    const here = now.find(t => t.id === threadId); if (here && th) $('.pane .head h3', m).innerHTML = esc(here.label) + sub(here);
+    const here = now.find(t => t.id === threadId); if (here && th) $('.pane .head h3', m).innerHTML = dot(here.who) + esc(here.label) + sub(here);
   };
+  crew(m);
   if (!compact) onNicks($('#dmlinks', m), rename);
   act($('#nicks', m), () => nickDialog());
   if (!compact) on('dm_messages', p => { if (m.isConnected && p.eventType === 'INSERT' && isAdded(p.new)) rename(); });
@@ -375,9 +380,9 @@ export async function dmPeople(id, added) {
   const th = threads.find(t => t.id === id); if (!th) return;
   const inIt = new Set(members.filter(x => x.thread_id === id).map(x => x.user_id));
   const mine = th.created_by === S.user.id, others = S.party.filter(p => p.status === 'active' && !inIt.has(p.user_id));
-  const d = dialog(`<form id="dpf"><h2>People in this chat</h2><ul>${[...inIt].map(u => `<li>${listName(person(u))}${u === S.user.id ? ' · you' : ''}</li>`).join('')}</ul>
+  const d = dialog(`<form id="dpf"><h2>People in this chat</h2><ul>${[...inIt].map(u => `<li>${dot(u)}${listName(person(u))}${u === S.user.id ? ' · you' : ''}</li>`).join('')}</ul>
    ${!mine ? `<p class="note">Only ${esc(nameOf(th.created_by))}, who started this chat, can add people. To talk with others, start a new private message.</p>`
-    : others.length ? `<fieldset style="border:0;padding:0"><legend class="note">Add to this chat</legend>${others.map(p => `<label class="check"><input type="checkbox" name="u" value="${p.user_id}"> ${listName(p)}</label>`).join('')}</fieldset>
+    : others.length ? `<fieldset style="border:0;padding:0"><legend class="note">Add to this chat</legend>${others.map(p => `<label class="check"><input type="checkbox" name="u" value="${p.user_id}"> ${dot(p.user_id)}${listName(p)}</label>`).join('')}</fieldset>
    <p class="note">They will read messages from now on, not earlier ones. Everyone in the chat sees who was added.</p>` : '<p class="note">Everyone in the campaign is already in this chat.</p>'}
    <div class="row end"><button type="button" onclick="this.closest('dialog').close()">${mine && others.length ? 'Cancel' : 'Close'}</button>${mine && others.length ? '<button class="primary">Add to chat</button>' : ''}</div></form>`);
   $('#dpf', d).onsubmit = async e => {
@@ -392,7 +397,7 @@ export async function dmPeople(id, added) {
 
 export function newDm(opened) {
   const others = S.party.filter(p => p.user_id !== S.user.id && p.status === 'active');
-  const d = dialog(`<form id="ndf"><h2>New private message</h2>${others.length ? `<fieldset style="border:0;padding:0"><legend class="note">Who is it for?</legend>${others.map(p => `<label class="check"><input type="checkbox" name="u" value="${p.user_id}"> ${listName(p)}</label>`).join('')}</fieldset>
+  const d = dialog(`<form id="ndf"><h2>New private message</h2>${others.length ? `<fieldset style="border:0;padding:0"><legend class="note">Who is it for?</legend>${others.map(p => `<label class="check"><input type="checkbox" name="u" value="${p.user_id}"> ${dot(p.user_id)}${listName(p)}</label>`).join('')}</fieldset>
    <label class="fld"><span>Subject (optional)</span><input name="title" maxlength="120" placeholder="Leave blank to continue your usual conversation"></label>` : '<p>Nobody else is in the campaign yet.</p>'}
    <div class="row end"><button type="button" onclick="this.closest('dialog').close()">Cancel</button>${others.length ? '<button class="primary">Open conversation</button>' : ''}</div></form>`);
   $('#ndf', d).onsubmit = async e => {
