@@ -782,6 +782,7 @@ await step('live pointers: the table sees where a player points, and their chara
   if (await m2.locator('#v3d[aria-pressed=true]').count()) await m2.click('#v3d');
   const b = await m2.locator('#vtokens').boundingBox();
   const sx = b.x + b.width * 0.2, sy = b.y + b.height * 0.35;
+  await m2.keyboard.down('f'); // (pointers show only while F is held)
   for (let i = 0; i < 60 && !await g2.locator('#vcursors .vcur:has-text("Mara")').count(); i++) { await m2.mouse.move(sx + (i % 6) * 6, sy); await m2.waitForTimeout(100); }
   await g2.waitForSelector('#vcursors .vcur:has-text("Mara")', { state: 'attached', timeout: 3000 });
   await nico.waitForSelector('#vcursors .vcur:has-text("Mara")', { state: 'attached', timeout: 8000 }); // (a pointer is a zero-size spot with its arrow and name hanging off it)
