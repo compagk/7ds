@@ -121,11 +121,13 @@ export async function dicePage(m) {
    <section class="card"><div class="row"><h2 style="margin:0">Recent rolls</h2><span class="spacer"></span>${clearBtn()}</div><div id="feed"><div class="loading"></div></div></section></div>`;
   const feed = $('#feed');
   wireClear(m);
-  let list = await q(sb.from('dice_rolls').select('*').eq('campaign_id', S.camp.id).gt('created_at', rollsFrom()).order('created_at', { ascending: false }).limit(40));
+  const recent = () => q(sb.from('dice_rolls').select('*').eq('campaign_id', S.camp.id).gt('created_at', rollsFrom()).order('created_at', { ascending: false }).limit(40));
+  let list = await recent();
   const draw = rows => feed.innerHTML = rows.length ? rows.map(rollCard).join('') : '<p class="muted">No rolls yet.</p>';
   draw(list);
   const add = r => { if (feed.querySelector(`[data-roll-id="${r.id}"]`)) return; list.unshift(r); draw(list.slice(0, 60)); };
   wireRoller(m, { onRolled: r => { add(r); toast(`🎲 <b>${r.total}</b> ${esc(r.label || r.expression)}`); } });
   on('dice_rolls', p => { if (p.eventType === 'INSERT') add(p.new); });
+  on('back', async () => { try { list = (await recent()).filter(rollShown); draw(list.slice(0, 60)); } catch (x) { console.warn('rolls', x); } });
   on('rolls_cleared', () => { list = list.filter(rollShown); draw(list.slice(0, 60)); });
 }

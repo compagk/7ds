@@ -284,7 +284,7 @@ async function handsTab(el, alive) {
       act($('[data-back]', li), async () => { await q(sb.rpc('take_back_card', { p_id: k.id })); toast(`${esc(k.name)} is back with you.`); await draw(); });
     });
   };
-  await draw(); let t; const off = on('card_hands', () => { clearTimeout(t); if (!alive()) return off(); t = setTimeout(() => { if (alive()) draw().catch(fail); }, 300); });
+  await draw(); let t; const offs = ['card_hands', 'back'].map(n => on(n, () => { clearTimeout(t); if (!alive()) return offs.forEach(off => off()); t = setTimeout(() => { if (alive()) draw().catch(fail); }, 300); }));
 }
 
 // ---------------------------------------------------------------- the page and the window

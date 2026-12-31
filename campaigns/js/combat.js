@@ -126,4 +126,8 @@ async function tracker(m, id) {
   });
   on('combatants', p => { if (p.new?.encounter_id === id && !f.echoWait(p.new)) again(); });
   on('characters', again);
+  on('back', async () => { // (the round and turn too: a lost connection may have missed them)
+    if (!m.isConnected) return;
+    try { const e = await q(sb.from('encounters').select('turn,round,status').eq('id', id).maybeSingle()); if (e) f.enc = { ...f.enc, ...e }; again(); } catch (x) { console.warn('fight', x); }
+  });
 }

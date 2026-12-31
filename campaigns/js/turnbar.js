@@ -33,6 +33,6 @@ export async function turnBar(el) {
     }, 600);
   };
   let t; const again = () => { clearTimeout(t); t = setTimeout(() => draw().catch(fail), 200); };
-  on('encounter_public', again); on('combatant_public', again);
+  on('encounter_public', again); on('combatant_public', again); on('back', again);
   await draw();
 }

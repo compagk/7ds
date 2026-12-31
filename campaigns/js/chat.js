@@ -82,6 +82,7 @@ export async function chatPage(m, channelId, { compact = false, onChannel } = {}
     else if (p.eventType === 'UPDATE') view.update(p.new);
     else if (p.eventType === 'DELETE') view.remove(p.old.id);
   });
+  on('back', () => { if (view.el.isConnected) view.catchUp().then(() => markRead(ch.id)).catch(e => console.warn('chat', e)); });
   on('erased', () => { if (m.isConnected) view.recheck().catch(e => console.warn('erased', e)); });
   on('message_reactions', p => { if (m.isConnected) view.reactionEvent(p); });
   on('dice_rolls', p => { if (p.eventType === 'INSERT') view.rolls.set(p.new.id, p.new); });
@@ -217,6 +218,20 @@ class MessageView {
     const mine = m.author === S.user.id;
     if (mine) this.follow = true; else if (!this.follow && !atBottom) this.unseen++;
     this.msgs.push(m); this.draw(atBottom || mine);
+  }
+  // After a lost connection: the newest messages again, with those that were missed, changed or erased.
+  async catchUp() {
+    const rows = (await this.load()).reverse(), known = new Set(this.msgs.map(m => m.id));
+    await this.fetchExtras(rows.filter(m => !known.has(m.id)));
+    const atBottom = this.el.scrollHeight - this.el.scrollTop - this.el.clientHeight < 120, now = new Map(rows.map(m => [m.id, m]));
+    // More were missed than one page holds: the list starts again from the newest, so it has no hole.
+    if (rows.length === 50 && !rows.some(m => known.has(m.id))) { this.msgs = []; this.done = false; }
+    const have = new Set(this.msgs.map(m => m.id)), fresh = rows.filter(m => !have.has(m.id));
+    this.msgs = [...this.msgs.map(m => now.get(m.id) || m), ...fresh].sort((a, b) => new Date(a.created_at) - new Date(b.created_at));
+    if (!this.follow && !atBottom) this.unseen += fresh.length;
+    this.draw(this.follow || atBottom);
+    if (this.left) await this.recheck();
+    await this.refreshReacts();
   }
   bottom(smooth) {
     this.auto = true; this.el.scrollTo({ top: this.el.scrollHeight, behavior: smooth ? 'smooth' : 'auto' });
@@ -392,6 +407,7 @@ export async function dmPage(m, threadId, { compact = false, onThread } = {}) {
   if (!compact) onNicks($('#dmlinks', m), rename);
   act($('#nicks', m), () => nickDialog()); act($('#findchat', m), findInChats);
   if (!compact) on('dm_messages', p => { if (m.isConnected && p.eventType === 'INSERT' && isAdded(p.new)) rename(); });
+  on('back', () => { if ($('#dmlinks', m)) rename(); }); // (a conversation may have begun meanwhile)
   if (!th) return;
   act($('#deldm', m), async () => {
     if (await deleteDm(th.id, th.label)) location.hash = route('messages');
@@ -411,6 +427,7 @@ export async function dmPage(m, threadId, { compact = false, onThread } = {}) {
   const read = async () => { await sb.from('dm_members').update({ last_read_at: new Date().toISOString() }).eq('thread_id', th.id).eq('user_id', S.user.id); if (S.unread.dms?.[th.id]) { delete S.unread.dms[th.id]; refreshNav(); } };
   read();
   on('dm_messages', p => { if (m.isConnected && p.eventType === 'INSERT' && p.new.thread_id === th.id) { wroteIt('dm:' + th.id, p.new.author); view.add(p.new); read(); } });
+  on('back', () => { if (view.el.isConnected) view.catchUp().then(read).catch(e => console.warn('chat', e)); });
   on('dm_threads', () => { if (m.isConnected) dmPage(m, threadId, { compact, onThread }); });
 }
 

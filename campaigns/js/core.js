@@ -244,7 +244,15 @@ export function connectRealtime(cid, live, online) {
   ch = ch.on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'dm_threads', filter: `campaign_id=eq.${cid}` }, p => emit('dm_threads', p));
   ch = ch.on('broadcast', { event: 'erased' }, () => emit('erased'));
   ch = ch.on('broadcast', { event: 'typing' }, ({ payload }) => emit('typing', payload));
-  if (live) ch = ch.on('system', {}, p => { if (p.extension === 'postgres_changes' && p.status === 'ok') live(); }); // (news before this moment did not come through)
+  // News sent before this moment did not come through. After a lost connection (or a very slow first one)
+  // 'back' tells every part of the page that follows the news to look at what it missed. RULE: whoever adds
+  // on('some table', …) also listens to on('back', …), or it stays behind after a dropped connection.
+  let before = false, backT; const made = Date.now();
+  ch = ch.on('system', {}, p => {
+    if (p.extension !== 'postgres_changes' || p.status !== 'ok') return;
+    live?.(); const missed = before || Date.now() - made > 5000; before = true;
+    if (missed) { clearTimeout(backT); backT = setTimeout(() => { if (S.rt === ch) emit('back'); }, 300); }
+  });
   const heard = online?.(ch);
   ch.subscribe(st => { heard?.(st); if (st === 'CHANNEL_ERROR' || st === 'TIMED_OUT') console.warn('realtime', st); });
   S.rt = ch;

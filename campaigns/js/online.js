@@ -14,6 +14,8 @@ let first = true, camp = null; // first: the list is new, so whoever is on it wa
 const here = new Map(); // when each person was last on the list, as seen from this window
 const last = new Map(); // when each was last here, as the server knows
 
+// How many windows are connected to this campaign, all people together (0 = not known yet).
+export const windowsHere = () => Object.values(ch?.presenceState?.() || {}).reduce((n, w) => n + w.length, 0);
 export const statusOf = id => seen.get(id) || 'off';
 const rank = id => ['on', 'away', 'off'].indexOf(statusOf(id));
 const others = () => S.party.filter(p => p.status === 'active' && p.user_id !== S.user.id);
