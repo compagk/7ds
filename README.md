@@ -9,7 +9,7 @@ library bundles, calendar ids) hold people's saved settings and files, so they s
 - `builder/index.html`: the character builder and sheet manager, built from `src/sheet/` by `src/sheet/build.sh`.
 - `campaigns/`: the campaign platform.
 
-The builder is a single file. Weapons and gear come from the D&D System Reference Document 5.1 (CC-BY-4.0); the attribution is shown in the app.
+The builder is one page; its pictures are in `assets/art`. Weapons and gear come from the D&D System Reference Document 5.1 (CC-BY-4.0); the attribution is shown in the app.
 
 The books, adventures and handouts are not in this repository: they sit in private storage and open in the reading window (`reader/`) for people who may read them (`supabase/migrations/20261225200000_library_access.sql`). Never add a book's PDF, text or pictures here. Player accounts and cloud saves use Supabase (setup SQL is kept in the project files). The page bundles @supabase/supabase-js (MIT License).
 
