@@ -31,7 +31,7 @@ export async function open3d(wrap, ctx) {
   renderer.domElement.className = 'v3d-canvas';
   wrap.append(renderer.domElement);
   const ui = document.createElement('div'); ui.className = 'v3d-ui';
-  ui.innerHTML = '<button class="small" data-v3="left" title="Turn your own view (nobody else\'s)" aria-label="Turn my view left">↶</button><button class="small" data-v3="right" title="Turn your own view (nobody else\'s)" aria-label="Turn my view right">↷</button><button class="small" data-v3="reset" title="Back to the starting view">⟲ View</button><button class="small" data-v3="top" title="Look straight down">⬇ Top</button><span class="seg v3d-sea" hidden role="group" aria-label="Views of the sea"><button class="small" data-v3="ships" title="Both ships in the picture">⛵ Ships</button><button class="small" data-v3="deck" title="Close to your own deck">🧍 Deck</button><button class="small" data-v3="film" title="The view turns to the action by itself, unless you are moving it">🎬 Follow</button></span><span class="v3d-hint">Your view is your own: drag or Q E to turn · W A S D or right-drag to move · Z up, X down · scroll to zoom · R turns a piece</span>';
+  ui.innerHTML = '<button class="small" data-v3="left" title="Turn your own view (nobody else\'s)" aria-label="Turn my view left">↶</button><button class="small" data-v3="right" title="Turn your own view (nobody else\'s)" aria-label="Turn my view right">↷</button><button class="small" data-v3="reset" title="Back to the starting view">⟲ View</button><button class="small" data-v3="top" title="Look straight down">⬇ Top</button><span class="seg v3d-sea" hidden role="group" aria-label="Views of the sea"><button class="small" data-v3="ships" title="Both ships in the picture">⛵ Ships</button><button class="small" data-v3="deck" title="Close to your own deck">🧍 Deck</button><button class="small" data-v3="film" title="The view turns to the action by itself, unless you are moving it">🎬 Follow</button></span><span class="v3d-hint">Your view is your own: drag or Q E to turn · W A S D or right-drag to move · Z up, X down · scroll to zoom · R turns a piece · hold F to point</span>';
   wrap.append(ui);
 
   const scene = new T.Scene(); scene.background = new T.Color('#0b1620');
@@ -82,8 +82,6 @@ export async function open3d(wrap, ctx) {
   const look = () => { dirty = true; }, redraw = () => { dirty = shade = true; };
   // While a board fills up, models arrive in quick succession: one new picture for a handful of them.
   let late = 0; const arrived = () => { late ||= setTimeout(() => { late = 0; if (!dead) redraw(); }, 120); };
-  // Everyone else's pointers together ask for ten pictures a second, not each of them for its own.
-  let glance = 0; const lookSoon = () => { glance ||= setTimeout(() => { glance = 0; look(); }, 100); };
 
   function size() { const r = wrap.getBoundingClientRect(); if (!r.width) return false; renderer.setSize(r.width, r.height); camera.aspect = r.width / r.height; camera.updateProjectionMatrix(); return true; }
   function resize() { if (size()) look(); }
@@ -593,6 +591,14 @@ export async function open3d(wrap, ctx) {
   // instead, so there it turns from the right-click menu.
   let press = null, hoverT = 0;
   const clicks = d => d && !(ctx.canEditProps() && !ctx.props().find(p => p.id === d.id)?.locked);
+  // 👉 Point: dragging shows everyone the spot, instead of turning the camera or moving a piece.
+  // (Before the other listeners, because it keeps the press from them.)
+  renderer.domElement.addEventListener('pointerdown', e => {
+    if (e.button !== 0 || e.ctrlKey || !ctx.pointTool?.()) return;
+    controls.enabled = false; renderer.domElement.setPointerCapture(e.pointerId); ctx.pointDown(e); e.stopImmediatePropagation(); e.preventDefault();
+    const free = u => { if (u.pointerId !== e.pointerId) return; controls.enabled = true; for (const k of ['pointerup', 'pointercancel']) renderer.domElement.removeEventListener(k, free); };
+    for (const k of ['pointerup', 'pointercancel']) renderer.domElement.addEventListener(k, free);
+  }, { capture: true });
   renderer.domElement.addEventListener('pointerdown', e => {
     press = null; if (e.button !== 0 || e.ctrlKey || !e.isPrimary || ctx.fogTool?.()) return;
     const d = dialAt(e); if (clicks(d)) press = { ...d, x: e.clientX, y: e.clientY, at: Date.now() };
@@ -765,8 +771,13 @@ export async function open3d(wrap, ctx) {
   // ---------------------------------------------------------------- live pointers
   // Other people's pointers: a small marker with their name, and a glowing ring under the
   // character of anyone whose pointer is on the table.
-  const curObjs = new Map(); let lit = new Map();
+  // All of them together ask for 30 pictures a second at most, ten on a modest device.
+  const curObjs = new Map(); let lit = new Map(), curList = [], glance = 0;
   function cursors(list) {
+    curList = list; if (!list.length && !curObjs.size) return;
+    glance ||= setTimeout(() => { glance = 0; if (!dead) placeCursors(curList); }, lean ? 100 : 33);
+  }
+  function placeCursors(list) {
     const seen = new Set(); let news = false;
     for (const c of list) {
       const id = c.k || c.u; seen.add(id);
@@ -782,7 +793,7 @@ export async function open3d(wrap, ctx) {
       const [x, z] = toWorld(c.x, c.y), y = standY(x, z, cellW * 0.2) + 0.1; if (g.position.x !== x || g.position.y !== y || g.position.z !== z) { g.position.set(x, y, z); news = true; }
     }
     for (const [u, g] of curObjs) if (!seen.has(u)) { scene.remove(g); curObjs.delete(u); news = true; }
-    if (news) lookSoon();
+    if (news) look();
   }
   function applyLit() {
     let news = false;
