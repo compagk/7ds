@@ -29,12 +29,14 @@ async function dice(p, { asName } = {}) {
     <div class="row tool-hr"><h4 class="tool-h">Recent rolls</h4><span class="spacer"></span>${clearBtn()}</div><div class="tool-feed"><div class="loading"></div></div>`;
   const feed = $('.tool-feed', p);
   wireClear(p);
-  let list = await q(sb.from('dice_rolls').select('*').eq('campaign_id', S.camp.id).gt('created_at', rollsFrom()).order('created_at', { ascending: false }).limit(20));
+  const recent = () => q(sb.from('dice_rolls').select('*').eq('campaign_id', S.camp.id).gt('created_at', rollsFrom()).order('created_at', { ascending: false }).limit(20));
+  let list = await recent();
   const draw = () => { feed.innerHTML = list.length ? list.slice(0, 20).map(rollCard).join('') : '<p class="muted">No rolls yet.</p>'; };
   const add = r => { if (list.some(x => x.id === r.id)) return; list.unshift(r); draw(); };
   draw();
   wireRoller(p, { ...(asName ? { asName } : {}), onRolled: add });
   on('dice_rolls', e => { if (e.eventType === 'INSERT') add(e.new); });
+  on('back', async () => { try { list = (await recent()).filter(rollShown); draw(); } catch (x) { console.warn('rolls', x); } });
   on('rolls_cleared', () => { list = list.filter(rollShown); draw(); });
 }
 

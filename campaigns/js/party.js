@@ -35,7 +35,7 @@ export async function combatView(el) {
   };
   await draw();
   let t; const again = () => { clearTimeout(t); t = setTimeout(draw, 250); };
-  on('encounter_public', again); on('combatant_public', again);
+  on('encounter_public', again); on('combatant_public', again); on('back', again);
 }
 // The turn order as players may see it.
 export const orderList = (cs, current) => `<ol class="init">${cs.map(c => `<li class="${c.id === current ? 'cur' : ''} ${c.health === 'Down' ? 'down' : ''}">
@@ -94,7 +94,7 @@ async function gmParty(m, focus, quiet) {
   });
   wireMessages(m); if (focus && !quiet) $('.here', m)?.scrollIntoView({ block: 'center' });
   if (heard.has(m)) return; heard.add(m); // (drawing again must not listen twice)
-  let t; const again = () => { clearTimeout(t); t = setTimeout(() => { if (m.isConnected && !$('#dlg').open) gmParty(m, focus, true).catch(e => console.warn('party', e)); }, 400); }; on('characters', again); on('party', again);
+  let t; const again = () => { clearTimeout(t); t = setTimeout(() => { if (m.isConnected && !$('#dlg').open) gmParty(m, focus, true).catch(e => console.warn('party', e)); }, 400); }; on('characters', again); on('party', again); on('back', again);
 }
 
 // The figure on a player's token (figure.js), added or changed by the DM.

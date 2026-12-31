@@ -146,17 +146,21 @@ function hookGlobal() {
     }
     renderNav(currentPage);
   });
+  // Back after a lost connection: the open chats catch up by themselves and mark what they show as read,
+  // so the counts are fetched a little later.
+  on('back', () => { const cid = S.camp.id; setTimeout(() => { if (S.camp?.id === cid) recountAll(); }, 1500); });
   // A player opened the campaign: the DM hears of it (the GM screen leaves this to the main window).
   on('arrived', id => { if (isGM() && currentPage !== 'screen') popArrival(id); });
   // Messages were erased or the recent rolls cleared: count the unread again, and learn from when on rolls show.
-  on('erased', async () => {
+  const recountAll = async () => {
     const cid = S.camp.id;
     try {
       const c = await q(sb.from('campaigns').select('settings').eq('id', cid).single()); if (S.camp?.id !== cid) return;
       S.camp.settings = { ...S.camp.settings, rolls_cleared: c.settings?.rolls_cleared }; emit('rolls_cleared');
       await loadUnread(); if (S.camp?.id === cid && $('#nav')) refreshNav();
     } catch (e) { console.warn('erased', e); }
-  });
+  };
+  on('erased', recountAll);
   on('win:look', t => { S.camp.settings = { ...S.camp.settings, theme: t }; Looks.campaign(S.camp.id, t); }); // changed in another window of the same person
   on('campaign_members', () => partyNews().catch(e => console.warn('party', e)));
 }

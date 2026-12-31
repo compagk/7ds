@@ -22,7 +22,7 @@ import { GROUNDS, GROUND_KINDS } from './grounds.js';
 import { boardFolder, boardShort, playerTitle, questBoard } from './boardnames.js';
 import { readHref, readLink } from './popout.js';
 import { tumble } from './throw.js';
-import { hereButton, wireHere } from './online.js';
+import { hereButton, wireHere, windowsHere } from './online.js';
 import { changeList, difference, same, wordFor } from './undo.js';
 import { lighter, modelLoader } from './glb.js';
 export { lighter };
@@ -673,6 +673,10 @@ function myCursorColor() {
   let h = 0; for (const ch of S.user.id) h = (h * 31 + ch.charCodeAt(0)) >>> 0; return CUR_COLORS[h % CUR_COLORS.length];
 }
 let curSent = 0, curTimer = 0, curLast = null;
+// Every pointer goes to every window, and the live service (Supabase's free plan) carries 100 messages a
+// second for everyone together. So the more windows are here, the less often each one sends: with all of
+// them moving at once that stays near 80. Two or three people send every 150 ms, six every 450.
+const curGap = () => Math.min(900, Math.max(150, windowsHere() ** 2 * 12.5));
 // Someone can have the table open in more than one place (a phone and a computer), so each open
 // table has its own pointer, while the character lights up for any of them.
 const TAB = Math.random().toString(36).slice(2, 10);
@@ -687,7 +691,7 @@ function shareCursor(p) {
   litChanged();
   const send = () => { curSent = Date.now(); curTimer = 0; st?.rt?.send({ type: 'broadcast', event: 'cursor', payload: curLast }); };
   if (!inside) { clearTimeout(curTimer); send(); return; }
-  if (Date.now() - curSent > 150) send(); else if (!curTimer) curTimer = setTimeout(send, 150); // about 6 a second, under the live service's limits
+  const gap = curGap(), since = Date.now() - curSent; if (since > gap) send(); else if (!curTimer) curTimer = setTimeout(send, gap - since);
 }
 function cursorIn(c) {
   if (!st || !c || typeof c.u !== 'string' || c.u === S.user.id) return; // (my own other devices aren't drawn)
@@ -721,7 +725,10 @@ function drawCursors() {
   if (inner) {
     let box = $('#vcursors', inner); if (!box) { box = Object.assign(document.createElement('div'), { id: 'vcursors' }); inner.append(box); }
     const { w, h } = mapSize();
-    box.innerHTML = others.map(c => `<div class="vcur" style="left:${c.x * w}px;top:${c.y * h}px;--c:${c.color}"><svg viewBox="0 0 16 20" aria-hidden="true"><path d="M1 1 L1 16 L5 12 L8 19 L11 18 L8 11 L14 11 Z"/></svg><span>${esc(c.name)}</span></div>`).join('');
+    // The markers stay and only move, so they glide between two messages instead of jumping.
+    const old = [...box.children], same = old.length === others.length && others.every((c, i) => old[i].dataset.k === c.k + c.color + c.name);
+    if (same) others.forEach((c, i) => { old[i].style.left = c.x * w + 'px'; old[i].style.top = c.y * h + 'px'; });
+    else box.innerHTML = others.map(c => `<div class="vcur" data-k="${esc(c.k + c.color + c.name)}" style="left:${c.x * w}px;top:${c.y * h}px;--c:${c.color}"><svg viewBox="0 0 16 20" aria-hidden="true"><path d="M1 1 L1 16 L5 12 L8 19 L11 18 L8 11 L14 11 Z"/></svg><span>${esc(c.name)}</span></div>`).join('');
   }
   st.t3?.cursors(others);
   litChanged();

@@ -12,7 +12,9 @@ let queue = [], shown = new Set(), cid = null;
 // Called on every page of the campaign; asks for unread cards once, then hears of new ones.
 export function hookCards() {
   if (isGM()) return;
-  if (cid !== S.camp.id) { cid = S.camp.id; queue = []; shown = new Set(); $('#handdlg')?.close(); q(sb.from('card_hands').select('*').eq('campaign_id', cid).eq('user_id', S.user.id).eq('status', 'new').order('created_at')).then(l => { if (S.camp?.id === cid) l.forEach(arrive); }, e => console.warn('cards', e)); }
+  const unread = () => q(sb.from('card_hands').select('*').eq('campaign_id', cid).eq('user_id', S.user.id).eq('status', 'new').order('created_at')).then(l => { if (S.camp?.id !== cid) return; queue = queue.filter(k => l.some(x => x.id === k.id)); l.forEach(arrive); }, e => console.warn('cards', e));
+  if (cid !== S.camp.id) { cid = S.camp.id; queue = []; shown = new Set(); $('#handdlg')?.close(); unread(); }
+  on('back', unread); // (cards handed over while the connection was lost)
   on('card_hands', p => {
     if (p.eventType === 'INSERT' && p.new.user_id === S.user.id) arrive(p.new);
     if (p.eventType === 'DELETE') { queue = queue.filter(k => k.id !== p.old.id); const d = $('#handdlg'); if (d?.open && d.dataset.id === p.old.id) d.close(); } // taken back
@@ -46,5 +48,5 @@ export async function handPage(m) {
     fillPics(m, keptFile);
     $$('[data-k]', m).forEach(el => { const k = rows.find(x => x.id === el.dataset.k); act($('[data-add]', el), async () => { await take(k); toast(`${esc(k.name)} is on your character sheet.`); await draw(); }); });
   };
-  await draw(); let t; on('card_hands', () => { clearTimeout(t); t = setTimeout(() => { if (m.isConnected && $('.hands,.empty', m)) draw().catch(fail); }, 400); });
+  await draw(); let t; for (const n of ['card_hands', 'back']) on(n, () => { clearTimeout(t); t = setTimeout(() => { if (m.isConnected && $('.hands,.empty', m)) draw().catch(fail); }, 400); });
 }

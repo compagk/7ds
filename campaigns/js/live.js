@@ -40,7 +40,7 @@ export async function sessionButton(b, changed) {
     changed(live);
   };
   act(b, async () => { if (live) await endSession(live, draw); else await startDialog(draw); });
-  on('campaign_sessions', () => draw().catch(fail));
+  for (const n of ['campaign_sessions', 'back']) on(n, () => draw().catch(fail));
   await draw();
 }
 

@@ -144,6 +144,7 @@ export async function fightTable({ strip, card, api }) {
   for (const el of [strip, card]) el.addEventListener('pointerdown', () => { pressing = true; });
   const up = () => setTimeout(() => { pressing = false; }); addEventListener('pointerup', up); addEventListener('pointercancel', up);
   const soon = () => { clearTimeout(td); td = setTimeout(() => { if (!alive()) return; if (pressing || (card.contains(document.activeElement) && document.activeElement.matches('select'))) return soon(); draw(); }, 60); };
+  on('back', again);
   on('encounters', async p => {
     const n = p.new; if (!n?.id) return;
     if (!f || n.id !== f.enc.id) { if (n.status === 'active' || !f) again(); return; }

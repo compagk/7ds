@@ -108,7 +108,7 @@ export async function codexPage(m, kind = 'quest', focus, quiet) {
     $$('[data-share]', m).forEach(b => act(b, async () => { const r = rows.find(x => x.id === b.dataset.share); await q(sb.from('codex').update({ audience: 'party' }).eq('id', r.id)); await sharePicture(r, { audience: 'party', audience_users: [] }); toast(`${esc(r.name)} is now visible to the party.`); codexPage(m, kind); }));
   }
   if (focus && !quiet) $('#x-' + focus, m)?.scrollIntoView({ block: 'center' });
-  codexLive?.(); codexLive = on('codex', () => { if (m.isConnected && !$('#dlg').open) codexPage(m, kind, focus, true).catch(fail); });
+  codexLive?.(); const offs = ['codex', 'back'].map(n => on(n, () => { if (m.isConnected && !$('#dlg').open) codexPage(m, kind, focus, true).catch(fail); })); codexLive = () => offs.forEach(off => off());
 }
 
 // The picture of an entry is seen by whoever sees the entry.
@@ -256,7 +256,7 @@ export async function journalPage(m, filter = 'all') {
     const now = c.data && sheetText(c.data.notes, c.data.ship?.notes), shown = rows.find(r => r.sheet && r.author === c.owner)?.body || '';
     if (now !== shown) refresh().catch(fail);
   });
-  for (const t of ['journal_entries', 'campaign_sessions']) on(t, () => { if (!$('#dlg').open) refresh().catch(fail); });
+  for (const t of ['journal_entries', 'campaign_sessions', 'back']) on(t, () => { if (!$('#dlg').open) refresh().catch(fail); });
 }
 
 // Denying returns the entry to its writer as a private one, and tells them in a private message.
@@ -304,6 +304,7 @@ function journalDialog(r, done, notes) {
 // ---------------------------------------------------------------- handouts
 // Book handouts in the order of the book; ones you made yourself come after, newest first.
 const inBookOrder = async rows => { try { return (await import('./booksort.js')).bookSort(rows); } catch { return rows; } };
+let handoutsLive = [];
 export async function handoutsPage(m, focus) {
   const gm = isGM();
   const rows = await inBookOrder(await q(sb.from('handouts').select('*').eq('campaign_id', S.camp.id).order('created_at', { ascending: false })));
@@ -317,7 +318,9 @@ export async function handoutsPage(m, focus) {
   const own = $('#ownbooks', m); import('./shelf.js').then(s => s.shelf(own, { game: campGame(S.camp), share: gm ? () => handoutsPage(m) : null })).catch(fail);
   if (focus) $('#h-' + focus, m)?.scrollIntoView({ behavior: 'smooth' });
   $('#tobooks', m).onclick = () => $('#ownbooks', m).scrollIntoView({ behavior: 'smooth' });
-  if (!gm) { on('handouts', () => handoutsPage(m, focus)); return; }
+  // (drawing again must not listen twice: each new handout would double the work)
+  handoutsLive.forEach(off => off()); handoutsLive = [];
+  if (!gm) { const again = () => { if (m.isConnected) handoutsPage(m, focus).catch(fail); }; handoutsLive = ['handouts', 'back'].map(n => on(n, again)); return; }
   act($('#nh', m), () => handoutDialog(null, () => handoutsPage(m)));
   act($('#hbook', m), () => bookHandoutsDialog(() => handoutsPage(m)));
   $$('[data-pin]', m).forEach(b => pinButton(b, () => { const h = rows.find(x => x.id === b.dataset.pin); return { k: 'hand', ref: h.id, t: h.title }; }));
@@ -427,7 +430,7 @@ export async function sessionsPage(m, focus) {
   $$('[data-rsvp]', m).forEach(b => act(b, async () => { await q(sb.from('session_rsvps').upsert({ session_id: b.dataset.s, campaign_id: S.camp.id, user_id: S.user.id, status: b.dataset.rsvp, updated_at: new Date().toISOString() })); toast('Thanks, your DM can see your reply.'); sessionsPage(m, focus); }));
   $$('[data-ics]', m).forEach(b => b.onclick = () => downloadIcs(sessions.find(s => s.id === b.dataset.ics)));
   const again = () => { if (!$('#dlg').open) sessionsPage(m, focus).catch(fail); };
-  sessionsLive.forEach(off => off()); sessionsLive = [on('session_rsvps', again), on('campaign_sessions', again)];
+  sessionsLive.forEach(off => off()); sessionsLive = [on('session_rsvps', again), on('campaign_sessions', again), on('back', again)];
   if (!gm) return;
   act($('#ns', m), () => sessionDialog(null, sessions, () => sessionsPage(m)));
   $$('[data-inv]', m).forEach(b => act(b, () => inviteDialog(sessions.find(s => s.id === b.dataset.inv))));
