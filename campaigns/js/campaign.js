@@ -5,6 +5,7 @@ import { hookSound, leaveSound } from './sound.js';
 import { soundButton } from './soundboard.js';
 import { mountDock, removeDock, dockBadge, popMessage, popArrival, showing } from './dock.js';
 import * as dock from './dock.js';
+import { phoneBar } from './phonebar.js';
 import { loadNicks, readNicks, hookNicks } from './nicks.js';
 import { watchOnline, show as showOnline, dot } from './online.js';
 import { hookTyping } from './typing.js';
@@ -20,19 +21,17 @@ import { openScreen, openAssistant, GM_ASSISTANT, hasAssistant } from './screenw
 
 let loadedFor = null;
 
+// A fourth word names the entry a page belongs to: it has no line of its own in the menu, but Find and the trail know it.
+// A fourth word names the entry a page belongs to: it has no line of its own in the menu, but Find and the trail know it.
 const NAV_PLAYER = [
-  ['Campaign', [['home', '🧭', 'Overview'], ['quests', '📜', 'Quest log'], ['journal', '📓', 'Campaign journal'], ['handouts', '🗺', 'Shared handouts'], ['party', '👥', 'Party members'], ['calendar', '📅', 'Session calendar']]],
-  ['My character', [['character', '🧑', 'Character sheet'], ['progression', '📈', 'Progression'], ['powers', '✨', 'Godshards & Unbound'], ['inventory', '🎒', 'Inventory & equipment'], ['cards', '🃏', 'My cards']]],
-  ['At the table', [['table', '🗺', 'Virtual tabletop'], ['dice', '🎲', 'Dice roller'], ['chat', '💬', 'Campaign chat'], ['messages', '✉️', 'Private messages']]],
-  ['Reference', [['library', '📖', 'Reference library']]]
+  ['Play', [['home', '🧭', 'Overview'], ['table', '🗺', 'Virtual tabletop'], ['character', '🧑', 'Character sheet'], ['progression', '📈', 'Progression', 'character'], ['powers', '✨', 'Godshards & Unbound', 'character'], ['inventory', '🎒', 'Inventory & equipment', 'character'],
+    ['cards', '🃏', 'My cards'], ['dice', '🎲', 'Dice roller'], ['chat', '💬', 'Chat'], ['messages', '✉️', 'Private messages', 'chat']]],
+  ['The story', [['quests', '📜', 'Quest log'], ['journal', '📓', 'Campaign journal'], ['handouts', '🖼', 'Shared handouts'], ['party', '👥', 'Party members'], ['calendar', '📅', 'Session calendar'], ['library', '📖', 'Reference library']]]
 ];
 const NAV_GM = [
-  ['Command deck', [['home', '🧭', 'Overview'], ['table', '⚓', 'Run the game'], ['party', '👥', 'Party overview'], ['guided', '🧭', 'Guided run'], ['adventure', '🗺', 'Adventure guide'], ['cards', '🃏', 'Cards'], ['encounters', '⚔️', 'Encounters'], ['screen', '🖥', 'GM screen ↗']]],
-  ['The world', [['quests', '📜', 'Quests'], ['codex', '🏝', 'NPCs, factions & places'], ['homebrew', '🧪', 'Homebrew'], ['notes', '🔒', 'GM notes'], ['journal', '📓', 'Campaign journal'], ['handouts', '🖼', 'Handouts & maps']]],
-  ['Sessions', [['sessions', '📅', 'Sessions & recaps']]],
-  ['At the table', [['dice', '🎲', 'Dice roller'], ['chat', '💬', 'Campaign chat'], ['messages', '✉️', 'Private messages']]],
-  ['Manage', [['crew', '🗝', 'Crew & invitations'], ['settings', '⚙️', 'Campaign settings']]],
-  ['Reference', [['library', '📖', 'Reference library']]]
+  ['Play', [['home', '🧭', 'Overview'], ['table', '⚓', 'Run the game'], ['guided', '👣', 'Guided run'], ['screen', '🖥', 'GM screen ↗'], ['party', '👥', 'Party overview'], ['dice', '🎲', 'Dice roller'], ['chat', '💬', 'Chat'], ['messages', '✉️', 'Private messages', 'chat']]],
+  ['Prepare', [['adventure', '🗺', 'Adventure guide'], ['encounters', '⚔️', 'Encounters'], ['quests', '📜', 'Quests'], ['codex', '🏝', 'NPCs, factions & places'], ['handouts', '🖼', 'Handouts & maps'], ['cards', '🃏', 'Cards'], ['homebrew', '🧪', 'Homebrew'], ['notes', '🔒', 'GM notes'], ['library', '📖', 'Reference library']]],
+  ['Campaign', [['sessions', '📅', 'Sessions & recaps'], ['journal', '📓', 'Campaign journal'], ['crew', '🗝', 'Crew & invitations'], ['settings', '⚙️', 'Campaign settings']]]
 ];
 // The pages of the menu, for the header trail and for Find.
 const menu = () => isGM() ? NAV_GM : isSeas() ? NAV_PLAYER : NAV_PLAYER.map(([g, l]) => [g, l.map(x => x[0] === 'powers' ? ['powers', '✨', 'Spells & powers'] : x)]);
@@ -90,20 +89,26 @@ export async function loadUnread() { S.unread = await q(sb.rpc('unread', { p_cam
 const unreadChat = () => Object.values(S.unread.channels || {}).reduce((a, b) => a + b, 0);
 const unreadDm = () => Object.values(S.unread.dms || {}).reduce((a, b) => a + b, 0);
 
+// The groups of the menu this person folded away, on this device. The group of the open page always shows.
+const FOLDS = '7ds-menu-folded';
+const foldedGroups = () => { try { return JSON.parse(localStorage.getItem(FOLDS)) || []; } catch { return []; } };
+
 export function renderNav(page) {
   const nav = $('#nav');
   const groups = menu();
-  const badge = k => { const n = k === 'chat' ? unreadChat() : k === 'messages' ? unreadDm() : 0; return n ? `<span class="badge">${n > 99 ? '99+' : n}</span>` : ''; };
+  const badge = k => { const n = k === 'chat' ? unreadChat() + unreadDm() : 0; return n ? `<span class="badge">${n > 99 ? '99+' : n}</span>` : ''; };
+  const lit = groups.flatMap(([, items]) => items).find(([k]) => k === page)?.[3] || page, folded = foldedGroups();
   const art = S.camp.art_url ? artUrl(S.camp.art_url) : ART('map');
   nav.innerHTML = `<div class="art" style="background-image:url(${esc(art)})">${esc(S.camp.name)}</div>
    <p class="role">${isGM() ? '<span class="tag gm">Dungeon Master</span>' : `<span class="tag">Player</span> ${S.me.char_name ? '· ' + esc(S.me.char_name) : ''}`}</p>
-   ${groups.map(([g, items]) => `<h4>${g}</h4>${items.map(([k, ic, label]) => `<a href="${route(k)}" class="${k === page ? 'on' : ''}" ${k === page ? 'aria-current="page"' : ''}><span class="ic" aria-hidden="true">${ic}</span>${label}${badge(k)}</a>`).join('')}${g === 'Command deck' && hasAssistant() ? `<a href="${GM_ASSISTANT}" target="_blank" rel="noopener" id="gmassist" title="Your private Claude page for running the game (opens in a small window)"><span class="ic" aria-hidden="true">🧙</span>GM assistant ↗</a>` : ''}`).join('')}
+   ${groups.map(([g, items]) => `<details class="navg" data-g="${g}" ${folded.includes(g) && !items.some(([k]) => k === lit) ? '' : 'open'}><summary>${g}</summary>${items.filter(x => !x[3]).map(([k, ic, label]) => `<a href="${route(k)}" class="${k === lit ? 'on' : ''}" ${k === lit ? 'aria-current="page"' : ''}><span class="ic" aria-hidden="true">${ic}</span>${label}${badge(k)}</a>`).join('')}${g === 'Play' && hasAssistant() ? `<a href="${GM_ASSISTANT}" target="_blank" rel="noopener" id="gmassist" title="Your private Claude page for running the game (opens in a small window)"><span class="ic" aria-hidden="true">🧙</span>GM assistant ↗</a>` : ''}</details>`).join('')}
    <h4>Elsewhere</h4><a href="#/"><span class="ic" aria-hidden="true">⛵</span>All campaigns</a><a href="#/bugs" id="navbug"><span class="ic" aria-hidden="true">🐞</span>Report a bug</a>`;
+  $$('.navg>summary', nav).forEach(x => x.onclick = () => { const d = x.parentElement, g = d.dataset.g, now = foldedGroups().filter(y => y !== g); localStorage.setItem(FOLDS, JSON.stringify(d.open ? [...now, g] : now)); }); // (d.open is still the state before the click)
   $('#navbug', nav).onclick = e => { if (e.ctrlKey || e.metaKey || e.shiftKey) return; e.preventDefault(); reportDialog(); };
   const gs = $(`a[href="${route('screen')}"]`, nav);
   if (gs) { gs.title = 'Your own reference screen, in a window you can put on another monitor'; gs.onclick = e => { if (e.ctrlKey || e.metaKey || e.shiftKey) return; e.preventDefault(); openScreen().catch(fail); }; }
   const ga = $('#gmassist', nav); if (ga) ga.onclick = e => { if (e.ctrlKey || e.metaKey || e.shiftKey) return; e.preventDefault(); openAssistant().catch(fail); };
-  dockBadge();
+  dockBadge(); phoneBar(page, unreadChat() + unreadDm());
 }
 export const refreshNav = () => renderNav(currentPage);
 
