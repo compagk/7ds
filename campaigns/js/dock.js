@@ -66,6 +66,7 @@ function onClick(e) {
   else if (act === 'del') { const t = st.threads.find(x => x.id === id); import('./chat.js').then(c => c.deleteDm(id, t?.label)).then(ok => { if (ok) dropDm(id); }).catch(fail); }
   else if (act === 'people') import('./chat.js').then(c => c.dmPeople(id, renameDms)).catch(fail);
   else if (act === 'erase') { const c = S.channels.find(x => x.id === id); if (c) import('./erase.js').then(x => x.eraseChat(c)).catch(fail); }
+  else if (act === 'find') import('./chat.js').then(c => c.findInChats()).catch(fail);
   else if (act === 'nicks') nickDialog().catch(fail);
   else if (act === 'new') import('./chat.js').then(c => c.newDm(async t => { st.threads = await c.dmThreads(); openWin('dm', t); })).catch(fail);
   else if (act === 'min') { const w = st.wins.find(x => wkey(x) === kind + ':' + id); if (w) { w.min = !w.min; if (!w.min && phone()) fold(w); save(); render(); } }
@@ -144,11 +145,12 @@ function drawList(body) {
   const dm = unreadFirst(st.threads, S.unread.dms).map(t => `<div class="cdock-dm">${item('dm', t, dot(t.who) + esc(t.label) + sub(t))}${S.dmDelete ? `<button type="button" class="cdock-del" data-dock="del:dm:${t.id}" title="Delete this conversation for me" aria-label="Delete ${esc(t.label)} for me">🗑</button>` : ''}</div>`).join('');
   const chNew = Object.values(S.unread.channels || {}).reduce((a, b) => a + b, 0);
   body.dataset.order = listOrder();
-  body.innerHTML = `<div class="cdock-tools"><button type="button" class="small ghost" id="cdockset" aria-expanded="${st.setOpen ? 'true' : 'false'}" aria-controls="cdocksetbox" title="Chat settings">⚙️ Settings</button></div>
+  body.innerHTML = `<div class="cdock-tools"><button type="button" class="small ghost" data-dock="find" title="Search every channel and your private messages">🔎 Search</button><button type="button" class="small ghost" id="cdockset" aria-expanded="${st.setOpen ? 'true' : 'false'}" aria-controls="cdocksetbox" title="Chat settings">⚙️ Settings</button></div>
     <div class="cdock-set" id="cdocksetbox" role="dialog" aria-label="Chat settings" ${st.setOpen ? '' : 'hidden'}>
       <div class="cdock-set-h"><b>Chat settings</b><button type="button" class="small ghost" id="cdocksetx" aria-label="Close the settings">✕</button></div>
       <label class="check cdock-sound"><input type="checkbox" id="cdocksound" ${soundOn() ? 'checked' : ''}> 🔔 Play a sound for new messages</label>
       ${alertsPossible() ? `<label class="check cdock-sound"><input type="checkbox" id="cdockalert" ${alertsOn() ? 'checked' : ''}> 🖥 Alert me when I'm in another app</label>` : ''}
+      ${isGM() ? `<label class="check cdock-sound"><input type="checkbox" id="cdockcame" ${tellArrivals() ? 'checked' : ''}> 👋 Tell me when a player arrives</label>` : ''}
       ${alertsHelp()}
     </div>
     ${crewList()}
@@ -162,6 +164,7 @@ function drawList(body) {
   $('#cdocksetx', body).onclick = () => { showSet(false); setBtn.focus(); };
   setBox.onkeydown = e => { if (e.key === 'Escape') { e.stopPropagation(); showSet(false); setBtn.focus(); } };
   $('#cdocksound', body).onchange = e => { localStorage.setItem(SOUND, e.target.checked ? 'on' : 'off'); if (e.target.checked) chime(); };
+  const cm = $('#cdockcame', body); if (cm) cm.onchange = e => localStorage.setItem(CAME, e.target.checked ? 'on' : 'off');
   const al = $('#cdockalert', body); if (al) al.onchange = async e => { e.target.checked = await setAlerts(e.target.checked); };
 }
 
@@ -195,19 +198,33 @@ export function dockBadge() {
 // A message on screen right now (an open chat for that channel or conversation) needs no pop-up.
 export function showing(sel) { return [...document.querySelectorAll(sel)].some(x => x.offsetParent && document.visibilityState === 'visible'); }
 
+function popUp(p) {
+  let box = $('#cpops');
+  if (!box) { box = Object.assign(document.createElement('div'), { id: 'cpops', className: 'cpops' }); document.body.append(box); }
+  box.append(p); while (box.children.length > 3) box.firstChild.remove();
+  setTimeout(() => p.remove(), 7000);
+}
 export function popMessage(m, { dm = false } = {}) {
   // Already on screen: no pop-up, but still a chime if the person is in another window or app.
   if (showing(dm ? `[data-dmview="${m.thread_id}"]` : `[data-chview="${m.channel_id}"]`)) { if (!document.hasFocus()) { if (soundOn()) chime(); desktopAlert(m, dm); } return false; }
-  let box = $('#cpops');
-  if (!box) { box = Object.assign(document.createElement('div'), { id: 'cpops', className: 'cpops' }); document.body.append(box); }
   const ch = !dm && S.channels.find(c => c.id === m.channel_id);
   const p = Object.assign(document.createElement('button'), { type: 'button', className: 'cpop' });
   p.innerHTML = `<b>${dm ? '✉️ ' : ''}${esc(by(m))}</b>${nick(m.author) ? ` <small class="nick">${esc(nick(m.author))}</small>` : ''}${ch ? ` <span class="note">in #${esc(ch.name)}</span>` : dm ? ' <span class="note">private</span>' : ''}<span class="cpop-t">${esc(String(m.body || (m.attachment_path ? '📎 Attachment' : '')).slice(0, 140))}</span>`;
   p.onclick = () => { p.remove(); openDock(dm ? { thread: m.thread_id } : { channel: m.channel_id }); };
-  box.append(p); while (box.children.length > 3) box.firstChild.remove();
-  setTimeout(() => p.remove(), 7000);
+  popUp(p);
   attention(m, dm);
   return true;
+}
+
+// A small note for the DM when a player opens the campaign. A click opens the Chats list.
+const CAME = '7ds-chat-arrivals';
+const tellArrivals = () => localStorage.getItem(CAME) !== 'off';
+export function popArrival(id) {
+  const who = S.party.find(p => p.user_id === id && p.status === 'active'); if (!who || !tellArrivals()) return;
+  const p = Object.assign(document.createElement('button'), { type: 'button', className: 'cpop cpop-came' });
+  p.innerHTML = `${dot(id)}<b>${esc(chatName(who))}</b>${nick(id) ? ` <small class="nick">${esc(nick(id))}</small>` : ''} just arrived`;
+  p.onclick = () => { p.remove(); openDock(); };
+  popUp(p);
 }
 
 // ---------------------------------------------------------------- getting attention

@@ -3,10 +3,11 @@ import { sb, S, $, $$, esc, q, toast, fail, dialog, closeDialog, act, ago, when,
 import { setChrome, fillSwitcher } from './main.js';
 import { hookSound, leaveSound } from './sound.js';
 import { soundButton } from './soundboard.js';
-import { mountDock, removeDock, dockBadge, popMessage, showing } from './dock.js';
+import { mountDock, removeDock, dockBadge, popMessage, popArrival, showing } from './dock.js';
 import * as dock from './dock.js';
 import { loadNicks, readNicks, hookNicks } from './nicks.js';
-import { watchOnline, show as showOnline } from './online.js';
+import { watchOnline, show as showOnline, dot } from './online.js';
+import { hookTyping } from './typing.js';
 import { entryRoute, memberRoute, activityRoute, loadNodes, nodeFor } from './ways.js';
 import { reportDialog } from './bugs.js';
 import { hookCards, handPage } from './cardhand.js';
@@ -140,6 +141,8 @@ function hookGlobal() {
     }
     renderNav(currentPage);
   });
+  // A player opened the campaign: the DM hears of it (the GM screen leaves this to the main window).
+  on('arrived', id => { if (isGM() && currentPage !== 'screen') popArrival(id); });
   // Messages were erased or the recent rolls cleared: count the unread again, and learn from when on rolls show.
   on('erased', async () => {
     const cid = S.camp.id;
@@ -163,7 +166,7 @@ export async function open(cid, parts, view) {
   const page = parts[0] || 'home';
   if (S.camp?.id !== cid) leaveSound(); // (while it is still known who we were there)
   code(page); await load(cid);
-  clearHandlers(); hookGlobal(); hookNicks(); hookCards(); hookSound(); soundButton();
+  clearHandlers(); hookGlobal(); hookNicks(); hookTyping(); hookCards(); hookSound(); soundButton();
   currentPage = page;
   fillSwitcher(cid);
   const screen = page === 'screen' && isGM();
@@ -258,7 +261,7 @@ async function overview(m) {
    <section class="card" id="ovquests"><h2>Active quests</h2>${quests.length ? `<ul class="list">${quests.map(x => { const n = gm && nodeFor(x, nodes), s = x.summary || '';
      return goRow(entryRoute(x), `<span class="main"><span class="t">${esc(x.name)}</span>${s ? `<span class="note">${esc(s.slice(0, 160))}${s.length > 160 ? '…' : ''}</span>` : ''}</span>${x.status ? `<span class="tag">${esc(x.status)}</span>` : ''}`, n ? `<a class="btn small" href="${route('adventure', n.id)}" title="Open this quest in the adventure guide" aria-label="Scenes of ${esc(x.name)}">🗺 Scenes</a>` : ''); }).join('')}</ul>` : '<p class="muted">No quests yet.</p>'}<a class="btn" href="${route('quests')}">${gm ? 'All quests' : 'Quest log'}</a></section>
   </div><div>
-   <section class="card" id="ovcrew"><h2>${isSeas() ? 'The crew' : 'The party'}</h2><ul class="list">${players.length ? players.map(p => goRow(memberRoute(p), `${p.portrait ? `<img class="avatar" src="${esc(p.portrait)}" alt="">` : `<img class="avatar" src="${peopleArt(p.people)}" alt="">`}<span class="main"><span class="t">${esc(p.char_name || 'No character yet')}</span><span class="note">${esc(p.display_name)}${p.people ? ' · ' + esc(p.people) + ' ' + (p.level || '') : ''}</span></span>`)).join('') : '<li class="muted">No players yet.</li>'}</ul>
+   <section class="card" id="ovcrew"><h2>${isSeas() ? 'The crew' : 'The party'}</h2><ul class="list">${players.length ? players.map(p => goRow(memberRoute(p), `${p.portrait ? `<img class="avatar" src="${esc(p.portrait)}" alt="">` : `<img class="avatar" src="${peopleArt(p.people)}" alt="">`}<span class="main"><span class="t">${dot(p.user_id)}${esc(p.char_name || 'No character yet')}</span><span class="note">${esc(p.display_name)}${p.people ? ' · ' + esc(p.people) + ' ' + (p.level || '') : ''}</span></span>`)).join('') : '<li class="muted">No players yet.</li>'}</ul>
     <p class="note">Dungeon Master: ${S.party.filter(p => p.role === 'gm').map(p => gm ? esc(p.display_name) : `<a href="${memberRoute(p)}">${esc(p.display_name)}</a>`).join(', ')}</p><a class="btn" href="${route('party')}">${gm ? 'Party overview' : 'Party members'}</a></section>
    <section class="card" id="ovactivity"><h2>Recent activity</h2>${activity.length ? `<ul class="act">${activity.map(a => { const to = activityRoute(a, hands); return `<li>${to ? `<a href="${esc(to)}">${esc(a.summary)}</a>` : esc(a.summary)}${a.gm_only ? ' <span class="tag gm">GM</span>' : ''}<time>${esc(ago(a.created_at))}</time></li>`; }).join('')}</ul>` : `<p class="muted">${isSeas() ? 'Quiet seas so far.' : 'Nothing yet.'}</p>`}</section>
   </div></div>`;

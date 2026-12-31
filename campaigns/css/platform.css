@@ -187,6 +187,13 @@ dialog h2{margin-bottom:10px}
 /* The DM's private nickname for a player, beside or under the character's name */
 .nick{font-weight:400;font-size:12px;font-style:italic;opacity:.85}
 .cwin-name .nick,.cdock-item .nick,.chat .chans a .nick{display:block;overflow:hidden;text-overflow:ellipsis;line-height:1.15}
+/* "Ari is typing…", between the messages and the message box (always there, so nothing jumps) */
+.typing{flex:none;height:18px;padding:0 14px;font-size:13px;line-height:18px;font-style:italic;color:var(--mute);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.msg.found{background:var(--brassbg);box-shadow:inset 3px 0 0 var(--gold)}
+.fclist{list-style:none;margin:8px 0;padding:0;max-height:52vh;overflow:auto;display:grid;gap:4px}
+.fclist button{display:block;width:100%;text-align:left;font-weight:400;background:var(--paper2);border:1px solid var(--line);overflow-wrap:anywhere}.fclist button .note{display:block}
+.chat .chans #findchat{margin:0 4px 8px;flex:none}
+.oncrew small.note{font-size:12px}.onhere .ondot{vertical-align:-1px}
 /* Who is online: a dot by the name (green = online, amber = away, hollow = offline) */
 .ondot{display:inline-block;box-sizing:border-box;width:10px;height:10px;border-radius:50%;margin-right:6px;flex:none;border:2px solid var(--mute);background:transparent}
 .ondot[data-s=on]{background:#35b45a;border-color:#35b45a}.ondot[data-s=away]{background:#e8a317;border-color:#e8a317}
