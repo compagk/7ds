@@ -8,6 +8,7 @@
 import { sb, S, $, $$, esc, nameOf, isGM, fail, toast } from './core.js';
 import { before } from './fresh.js';
 import { nick, chatName, nickDialog, onNicks } from './nicks.js';
+import { dot, crewList, fillCrew } from './online.js';
 
 const st = { page: '', wins: [], list: false, threads: [], drafts: {} };
 // Half-written messages outlive the page loading afresh after an update.
@@ -119,7 +120,7 @@ function render(fresh = false) {
     s.querySelector('.cwin-t').setAttribute('aria-expanded', open);
     s.setAttribute('aria-label', w.list ? 'Chats' : title(w));
     if (w.list) { if (open) drawList(s.querySelector('.cwin-body')); continue; }
-    s.querySelector('.cwin-name').innerHTML = esc(title(w)) + (w.kind === 'dm' ? sub(st.threads.find(t => t.id === w.id)) : '');
+    s.querySelector('.cwin-name').innerHTML = (w.kind === 'dm' ? dot(st.threads.find(t => t.id === w.id)?.who || []) : '') + esc(title(w)) + (w.kind === 'dm' ? sub(st.threads.find(t => t.id === w.id)) : '');
     const pb = s.querySelector('.cwin-people');
     if (pb) { const mine = st.threads.find(t => t.id === w.id)?.created_by === S.user.id; pb.textContent = mine ? '+ 👥' : '👥'; pb.title = mine ? 'Add people to this chat' : 'People in this chat'; pb.setAttribute('aria-label', pb.title); }
     if (open && (fresh || !drawn)) { s.dataset.drawn = '1'; drawPane(w, s.querySelector('.cwin-body')); }
@@ -140,7 +141,7 @@ const listOrder = () => [...unreadFirst(S.channels, S.unread.channels), ...unrea
 function drawList(body) {
   const item = (kind, x, label) => `<button type="button" class="cdock-item" data-dock="open:${kind}:${x.id}"><span>${label}</span>${badge((kind === 'ch' ? S.unread.channels : S.unread.dms)?.[x.id])}</button>`;
   const ch = unreadFirst(S.channels, S.unread.channels).map(c => item('ch', c, '# ' + esc(c.name))).join('');
-  const dm = unreadFirst(st.threads, S.unread.dms).map(t => `<div class="cdock-dm">${item('dm', t, esc(t.label) + sub(t))}${S.dmDelete ? `<button type="button" class="cdock-del" data-dock="del:dm:${t.id}" title="Delete this conversation for me" aria-label="Delete ${esc(t.label)} for me">🗑</button>` : ''}</div>`).join('');
+  const dm = unreadFirst(st.threads, S.unread.dms).map(t => `<div class="cdock-dm">${item('dm', t, dot(t.who) + esc(t.label) + sub(t))}${S.dmDelete ? `<button type="button" class="cdock-del" data-dock="del:dm:${t.id}" title="Delete this conversation for me" aria-label="Delete ${esc(t.label)} for me">🗑</button>` : ''}</div>`).join('');
   const chNew = Object.values(S.unread.channels || {}).reduce((a, b) => a + b, 0);
   body.dataset.order = listOrder();
   body.innerHTML = `<div class="cdock-tools"><button type="button" class="small ghost" id="cdockset" aria-expanded="${st.setOpen ? 'true' : 'false'}" aria-controls="cdocksetbox" title="Chat settings">⚙️ Settings</button></div>
@@ -150,8 +151,10 @@ function drawList(body) {
       ${alertsPossible() ? `<label class="check cdock-sound"><input type="checkbox" id="cdockalert" ${alertsOn() ? 'checked' : ''}> 🖥 Alert me when I'm in another app</label>` : ''}
       ${alertsHelp()}
     </div>
+    ${crewList()}
     <details class="cdock-chans" ${localStorage.getItem(CH_OPEN) === '0' ? '' : 'open'}><summary><h4>Channels</h4>${badge(chNew)}</summary>${ch}</details>
     <h4>Private</h4>${dm || '<p class="note">No private conversations yet.</p>'}<button type="button" class="small primary" data-dock="new">✉️ New private message</button>${isGM() ? '<button type="button" class="small ghost" data-dock="nicks" title="Give players nicknames only you see">🏷 Nicknames</button>' : ''}`;
+  fillCrew(body, p => esc(chatName(p)) + (nick(p.user_id) ? ` <small class="nick">${esc(nick(p.user_id))}</small>` : ''));
   $('.cdock-chans', body).addEventListener('toggle', e => localStorage.setItem(CH_OPEN, e.target.open ? '1' : '0'));
   const setBox = $('#cdocksetbox', body), setBtn = $('#cdockset', body);
   const showSet = on => { st.setOpen = on; setBox.hidden = !on; setBtn.setAttribute('aria-expanded', on ? 'true' : 'false'); if (on) setBox.querySelector('input')?.focus(); };

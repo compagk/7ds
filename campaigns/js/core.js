@@ -234,16 +234,18 @@ function connectWindows(cid) {
   windows = new BroadcastChannel(`7ds-${cid}-${S.user.id}`);
   windows.onmessage = ({ data: m }) => { if (S.camp?.id !== cid) return; if (m.what === 'scene') S.camp.current_node = m.data; emit('win:' + m.what, m.data); };
 }
-export function connectRealtime(cid, live) {
+// online(channel) adds the list of who is here and returns a listener for the connection (see online.js).
+export function connectRealtime(cid, live, online) {
   connectWindows(cid);
   if (S.rt) { sb.removeChannel(S.rt); S.rt = null; }
-  let ch = sb.channel('camp-' + cid);
+  let ch = sb.channel('camp-' + cid, { config: { presence: { key: S.user.id } } });
   for (const t of CAMP_TABLES) ch = ch.on('postgres_changes', { event: '*', schema: 'public', table: t, filter: `campaign_id=eq.${cid}` }, p => emit(t, p));
   ch = ch.on('postgres_changes', { event: '*', schema: 'public', table: 'characters' }, p => emit('characters', p));
   ch = ch.on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'dm_threads', filter: `campaign_id=eq.${cid}` }, p => emit('dm_threads', p));
   ch = ch.on('broadcast', { event: 'erased' }, () => emit('erased'));
   if (live) ch = ch.on('system', {}, p => { if (p.extension === 'postgres_changes' && p.status === 'ok') live(); }); // (news before this moment did not come through)
-  ch.subscribe(st => { if (st === 'CHANNEL_ERROR' || st === 'TIMED_OUT') console.warn('realtime', st); });
+  const heard = online?.(ch);
+  ch.subscribe(st => { heard?.(st); if (st === 'CHANNEL_ERROR' || st === 'TIMED_OUT') console.warn('realtime', st); });
   S.rt = ch;
 }
 

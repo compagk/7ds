@@ -6,6 +6,7 @@ import { soundButton } from './soundboard.js';
 import { mountDock, removeDock, dockBadge, popMessage, showing } from './dock.js';
 import * as dock from './dock.js';
 import { loadNicks, readNicks, hookNicks } from './nicks.js';
+import { watchOnline, show as showOnline } from './online.js';
 import { entryRoute, memberRoute, activityRoute, loadNodes, nodeFor } from './ways.js';
 import { reportDialog } from './bugs.js';
 import { hookCards, handPage } from './cardhand.js';
@@ -70,7 +71,7 @@ export async function load(cid, force) {
   if (!S.camps.length) a.camps = myCampaigns().then(() => { if (S.camp?.id === cid) fillSwitcher(cid); }); // (only the list in the header waits for it)
   loadedFor = cid;
   clearHandlers();
-  connectRealtime(cid, () => { if (S.camp?.id === cid) partyNews().catch(() => {}); });
+  connectRealtime(cid, () => { if (S.camp?.id === cid) partyNews().catch(() => {}); }, watchOnline);
 }
 let adminFor = null;
 async function loadAdmin() { if (adminFor === S.user.id) return; S.admin = !!(await q(sb.rpc('is_admin')).catch(() => false)); adminFor = S.user.id; }
@@ -79,7 +80,7 @@ export async function loadParty() { setParty(await q(sb.rpc('party', { p_campaig
 async function partyNews() {
   const cid = S.camp.id, rows = await q(sb.rpc('party', { p_campaign: cid }));
   if (S.camp?.id !== cid || JSON.stringify(rows) === JSON.stringify(S.party)) return;
-  setParty(rows); if (currentPage) renderNav(currentPage); emit('party', rows);
+  setParty(rows); if (currentPage) renderNav(currentPage); showOnline(); emit('party', rows);
 }
 function setParty(rows) { S.party = rows; S.me = { ...S.me, ...(S.party.find(p => p.user_id === S.user.id) || {}) }; }
 export async function loadChannels() { S.channels = await q(sb.from('channels').select('*').eq('campaign_id', S.camp.id).order('sort')); }
