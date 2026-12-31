@@ -67,13 +67,14 @@ await step('a player on the Handouts page fetches it once per handout, not twice
   for (let i = 0; i < 5; i++) { ok(await gm.sb.from('handouts').insert({ campaign_id: cid, title: 'Note ' + i, body: 'x', audience: 'party' })); await wait(700); }
   await M.waitForSelector('text=Note 4'); assert.ok(n <= 12, n + ' fetches');
 });
-await step('six windows, all moving, send nothing; all pointing at once, they stay well under the live service limit of 100 messages a second', async () => {
+await step('six windows, all moving, send nothing; all drawing without a break, they stay well under the live service limit of 100 messages a second', async () => {
   const six = [M, G]; for (const p of [M, G, M, G]) six.push(await p.context().newPage());
   let n = 0; const lap = async ms => { n = 0; const t0 = Date.now(); let i = 0; while (Date.now() - t0 < ms) { i++; await Promise.all(six.map((p, k) => p.mouse.move(boxes[k].x + 80 + (i * 9) % 300, boxes[k].y + 90 + (i * 5) % 150))); await wait(40); } return n / ((Date.now() - t0) / 1000); };
-  for (const p of six) { p.on('websocket', w => { for (const e of ['framesent', 'framereceived']) w.on(e, f => { if (/cursor/.test(String(f.payload))) n++; }); }); await p.goto('about:blank'); await go(p, 'table'); }
+  for (const p of six) { p.on('websocket', w => { for (const e of ['framesent', 'framereceived']) w.on(e, f => { if (/cursor|draw/.test(String(f.payload))) n++; }); }); await p.goto('about:blank'); await go(p, 'table'); }
   for (const p of six) await p.waitForSelector('#vin'); await wait(4000);
   const boxes = await Promise.all(six.map(p => p.locator('#vin').boundingBox()));
-  assert.equal(await lap(3000), 0); for (const p of six) await p.keyboard.down('f');
-  const rate = await lap(8000); process.stdout.write(`(${rate.toFixed(0)} a second) `); assert.ok(rate > 15 && rate < 60, rate + ' a second');
+  assert.equal(await lap(3000), 0); n = 0; const t0 = Date.now();
+  await Promise.all(six.map(async (p, k) => { await p.click('[data-tool=draw]'); for (let j = 0; Date.now() - t0 < 8000; j++) { const y = boxes[k].y + 90 + (j * 13) % 200; await p.mouse.move(boxes[k].x + 100, y); await p.mouse.down(); await p.mouse.move(boxes[k].x + 300, y + 30, { steps: 6 }); await p.mouse.up(); } }));
+  const rate = n / ((Date.now() - t0) / 1000); process.stdout.write(`(${rate.toFixed(0)} a second) `); assert.ok(rate > 10 && rate < 60, rate + ' a second');
 });
 assert.deepEqual(errors, []); await browser.close(); console.log('all ok'); process.exit(0);
