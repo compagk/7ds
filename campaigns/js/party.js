@@ -3,6 +3,7 @@ import { sb, S, $, $$, esc, q, toast, fail, act, dialog, closeDialog, on, isGM, 
 import { hpMax, hp, ac, PB, passive, wealth, rCap, dCap, GODSHARD_RANKS, UNBOUND_RANKS, ABIL, M, saveBonus, brews, attacksOf, brewRest } from './rules.js';
 import { memberRoute } from './ways.js';
 import { loadParty } from './campaign.js';
+import { dot } from './online.js';
 
 const portrait = (d, p) => /^data:image/.test(d?.portrait || '') ? d.portrait : p?.portrait || peopleArt(d?.people || p?.people);
 
@@ -16,7 +17,7 @@ export async function partyPage(m, focus) {
   m.innerHTML = `<div class="pagehead"><div><h1>Party members</h1><p>${isSeas() ? 'Your crewmates and their sailors.' : 'The other players and their characters.'}</p></div><a class="btn" href="${route('messages')}">✉️ Message someone</a></div>
    <div id="combat"></div>
    <div class="cards">${players.map(p => `<div class="card ${p.user_id === focus ? 'here' : ''}"><div class="pc"><img src="${esc(p.portrait || peopleArt(p.people))}" alt=""><div>
-     <h3 style="margin-top:0">${esc(p.char_name || (p.role === 'gm' ? 'Dungeon Master' : 'No character yet'))}</h3>
+     <h3 style="margin-top:0">${dot(p.user_id)}${esc(p.char_name || (p.role === 'gm' ? 'Dungeon Master' : 'No character yet'))}</h3>
      <p class="note">${esc(p.display_name)}${p.role === 'gm' ? ' · <span class="tag gm">DM</span>' : ''}${p.people ? ' · ' + esc(p.people) + (p.level ? ' level ' + esc(p.level) : '') : ''}${p.crew_role ? ' · ' + esc(p.crew_role) : ''}${p.home ? ' · from ' + esc(p.home) : ''}</p>${p.user_id === S.user.id ? (p.role === 'player' ? `<a class="btn small" href="${memberRoute(p)}">🧑 Open my character</a>` : '') : msgButton(p)}</div></div></div>`).join('')}</div>`;
   wireMessages(m); if (focus) $('.here', m)?.scrollIntoView({ block: 'center' });
   await combatView($('#combat', m));
@@ -48,11 +49,11 @@ async function gmParty(m, focus, quiet) {
   const rows = await loadSheets(players);
   const card = p => {
     const d = rows.get(p.user_id);
-    if (!d) return `<div class="card ${p.user_id === focus ? 'here' : ''}"><h3 style="margin-top:0">${esc(p.display_name)}</h3><p class="muted">Has not chosen a character yet.</p>${msgButton(p)}</div>`;
+    if (!d) return `<div class="card ${p.user_id === focus ? 'here' : ''}"><h3 style="margin-top:0">${dot(p.user_id)}${esc(p.display_name)}</h3><p class="muted">Has not chosen a character yet.</p>${msgButton(p)}</div>`;
     const max = hpMax(d), cur = hp(d), pct = Math.max(0, Math.min(100, cur / max * 100));
     const discs = d.disciplines || [];
     return `<div class="card ${p.user_id === focus ? 'here' : ''}" data-u="${p.user_id}"><div class="pc"><img src="${esc(portrait(d, p))}" alt=""><div>
-      <h3 style="margin-top:0">${esc(d.name)} <small>${esc(p.display_name)}</small></h3>
+      <h3 style="margin-top:0">${dot(p.user_id)}${esc(d.name)} <small>${esc(p.display_name)}</small></h3>
       <div class="note">${esc([d.people, d.system && !d.sum?.level ? '' : 'level ' + d.level, d.system && d.sum?.g].filter(Boolean).join(' · '))}${d.crewRole ? ' · ' + esc(d.crewRole) : ''}${d.xp ? ` · ${d.xp} XP` : ''}</div>
       <div class="hpbar" aria-label="Hit points"><i style="width:${pct}%"></i></div>
       <div class="stats"><div class="stat"><b>${cur}${d.temp ? `<small>+${d.temp}</small>` : ''}</b><span>of ${max} HP</span></div>${d.system ? otherStats(d) : `<div class="stat"><b>${ac(d)}</b><span>AC</span></div><div class="stat"><b>${passive(d)}</b><span>Passive Perc.</span></div>
