@@ -44,7 +44,7 @@ export async function tablePage(m) {
    <section class="vtt-stage" aria-label="Map">
      <div class="vtt-bar">${gm ? `<a class="btn small" href="${route('home')}" title="Leave the table">‹ <span class="lbl2">Leave table</span></a><button class="small" id="vsession" hidden></button>` : ''}<b id="vtitle">The table</b>${gm ? '<button class="small primary" id="vrun" hidden></button><button class="small" id="vput" hidden></button>' : ''}<span id="vlive"></span>${hereButton()}<span class="spacer"></span>
        ${gm ? `<div class="seg" role="group" aria-label="Tool"><button data-tool="move" class="on" title="Move tokens">✋ <span class="lbl">Move</span></button><button data-tool="reveal" title="Drag to reveal part of the map">☀ <span class="lbl">Reveal</span></button><button data-tool="cover" title="Drag to hide part of the map again">☁ <span class="lbl">Hide</span></button><button data-tool="ping" title="Click to point something out">📍 <span class="lbl">Ping</span></button><button data-tool="crop" title="Drag a box: players see only that part of the map">✂️ <span class="lbl">Crop view</span></button></div><span class="seg" id="vfogshape" hidden role="group" aria-label="Fog shape"><button data-shape="box" class="on" title="Drag a box">▭ <span class="lbl">Box</span></button><button data-shape="brush" title="Paint freely, like an eraser (Reveal) or a brush (Hide)">🖌 <span class="lbl">Brush</span></button><label class="vbsize" title="Brush size"><span class="sr">Brush size</span><input type="range" id="vbsize" min="1" max="20" value="4" aria-label="Brush size"></label></span>`
-         : `<button class="small" data-tool="ping" title="Click the map to point something out">📍 Ping</button>${!gm ? `<a class="btn small" href="${route('home')}">‹ Leave</a>` : ''}`}
+         : `<button class="small" data-tool="ping" title="Click the map to point something out">📍 <span class="lbl">Ping</span></button>${!gm ? `<a class="btn small" id="vleave" href="${route('home')}">‹ Leave</a>` : ''}`}
        ${gm ? '<button class="small" id="vrot" hidden title="Turn the map a quarter turn clockwise for everyone (fog, crop and tokens turn with it)">↻ <span class="lbl">Rotate</span></button><button class="small" id="vwhole" hidden title="Switch between the cropped part and the whole map">🗺 Whole map</button><button class="small" id="vprev" aria-pressed="false" title="See the map the way players see it">👁 <span class="lbl">Preview as players</span></button>' : ''}
        ${gm ? '<button class="small" id="vcards" title="Creatures, people, items, techniques and Godshards to hand to a player, and random loot">🃏 <span class="lbl">Cards</span></button>' : ''}
        ${gm ? '<button class="small" id="vscreen" title="Your own reference screen, in a window you can put on another monitor">🖥 <span class="lbl">GM screen</span></button>' : ''}
@@ -504,8 +504,9 @@ function draw() {
   board.innerHTML = `<div id="vin">${st.mapUrl ? `<img id="vmap" src="${esc(st.mapUrl)}" alt="${esc(b.name)}" draggable="false">` : `<div id="vmap" class="vtt-blank ${st.sea?.state() ? 'sea' : ''}"></div>`}
     <canvas id="vgrid" aria-hidden="true"></canvas><canvas id="vfog" aria-hidden="true"></canvas><div id="vtokens"></div><div id="vcropline" hidden><span>Players' view</span></div><div id="vsel" hidden></div><div id="vbcur" hidden></div></div>`;
   const img = $('#vmap', board);
-  if (img.tagName === 'IMG' && !img.complete) img.onload = layout;
-  layout();
+  const start = () => { layout(); fillPhone(); };
+  if (img.tagName === 'IMG' && !img.complete) img.onload = start;
+  start();
   wireBoard();
   fogBar();
 }
@@ -543,6 +544,19 @@ async function rotateBoard() {
   newChange('turning the map', [{ turned: was }]);
   if (strokes) await saveBoard(b.id, { reveals: strokes }, false);
   sync(); await reload(['boards', 'tokens', 'props']); panel('boards');
+}
+
+// A wide map would be a narrow strip on a phone held upright. A player starts closer in, with their own
+// token in the middle; dragging, pinching and the − button show the rest.
+function fillPhone() {
+  const sc = $('#vscroll', st.m), img = $('#vmap', st.m), b = st.board;
+  if (st.gm || st.filled === b?.id || !sc || !matchMedia('(max-width:600px)').matches || (img?.tagName === 'IMG' && !img.naturalWidth)) return;
+  const box = sc.getBoundingClientRect(); if (!box.height) return;
+  st.filled = b.id; st.zoom = 1;
+  const c = viewCrop(), one = mapSize(), h = one.h * c.h; st.zoom = Math.max(1, Math.min(2.5, (box.height - 16) / h)); layout();
+  const t = st.tokens.find(t => t.member_user === S.user.id && t.board_id === b.id), now = mapSize();
+  const at = (v, off, len) => t && v >= off && v <= off + len ? v - off : len / 2;
+  sc.scrollLeft = at(t?.x, c.x, c.w) * now.w - box.width / 2; sc.scrollTop = at(t?.y, c.y, c.h) * now.h - box.height / 2;
 }
 
 function mapSize() {
@@ -1170,7 +1184,7 @@ function linkPicker(cx, cy, p) {
 }
 const isDoor = p => 'is_open' in p && /^site:models\/door-/.test(modelById(p.model_id)?.path || '');
 const modelShort = n => n.replace(/^.{1,40}? - (?=.)/, '');
-function refreshPanel() { if (st.gm) { for (const t of ['boards', 'tokens', 'models', 'enc', 'sea']) panel(t); livePanel('guide'); } }
+function refreshPanel() { if (st.gm) { for (const t of ['boards', 'tokens', 'models', 'enc', 'sea']) livePanel(t); livePanel('guide'); } }
 
 // The DM's models, the lent ones and those that come with the site. One of the last two joins the campaign's
 // models when it is first placed; until then the id of one of the site's starts with 'site:'.
@@ -1392,6 +1406,7 @@ function cropMode(v, h, crop) {
 function closeView() { const v = $('#vview', st.m); if (v) { v.hidden = true; v.innerHTML = ''; } st.viewId = null; st.fitView = null; }
 
 function rtab(k) {
+  document.dispatchEvent(new CustomEvent('tablepane', { detail: k })); // (on a phone it lies over the map)
   $$('[data-rt]', st.m).forEach(x => x.classList.toggle('on', x.dataset.rt === k));
   $$('[data-pane]', st.m).forEach(p => p.hidden = p.dataset.pane !== k);
   if (k === 'sheet') sheetPane();
@@ -1445,9 +1460,9 @@ function makeWay(tab) { for (const w of $$('.vtt-side', st.m)) if (w.dataset.lis
 // Someone else's change redraws an open list, but not under a button that is being pressed (the
 // click would be lost), while something is being typed, or while a chosen file is waiting to be
 // uploaded (it would be forgotten).
-let pressing = null; const waiting = {};
-addEventListener('pointerdown', e => { pressing = e.target.closest?.('.vtt-body') || null; }, true);
-for (const k of ['pointerup', 'pointercancel']) addEventListener(k, () => setTimeout(() => { pressing = null; }), true);
+let pressing = null, letGo = 0; const waiting = {};
+addEventListener('pointerdown', e => { clearTimeout(letGo); /* (the end of the press before this one) */ pressing = e.target.closest?.('.vtt-body') || null; }, true);
+for (const k of ['pointerup', 'pointercancel']) addEventListener(k, () => { letGo = setTimeout(() => { pressing = null; }); }, true);
 function livePanel(...tabs) {
   if (!st?.gm) return;
   for (const tab of tabs.length ? tabs : TABS.map(t => t[0])) {

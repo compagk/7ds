@@ -30,7 +30,11 @@ const by = m => { const p = S.party.find(x => x.user_id === m.author); return m.
 const byLine = m => by(m) + (nick(m.author) ? ` (${nick(m.author)})` : '');
 const badge = n => `<span class="cdock-n" ${n ? '' : 'hidden'}>${n > 99 ? '99+' : n || ''}</span>`;
 
-export function removeDock() { $('#cdock')?.remove(); $('#cpops')?.remove(); }
+export function removeDock() { $('#cdock')?.remove(); $('#cpops')?.remove(); $('#pbar')?.remove(); document.body.classList.remove('pbar'); }
+
+// For the bar on phones (phonebar.js): is a chat or the Chats list open, and open the list or put everything away.
+export const chatsOpen = () => !!$('#cdock') && !$('#cdock').hidden && (st.list || st.wins.some(w => !w.min));
+export function toggleChats(on = !chatsOpen()) { fold(); st.list = on; save(); render(); }
 
 // Called each time a campaign page opens (its live listeners were just reset), so the open windows
 // are drawn again with fresh listeners. The chat and private-message pages are the chat
@@ -130,6 +134,7 @@ function render(fresh = false) {
   // (Phones: an open chat fills the bottom of the screen, so the round Chats button steps aside
   // instead of covering its message box; the chat's own title bar folds or closes it.)
   row.classList.toggle('win-open', st.wins.some(w => !w.min));
+  document.dispatchEvent(new Event('chatswin'));
   dockBadge();
 }
 

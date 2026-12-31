@@ -153,7 +153,7 @@ await step('lists open over the map without moving it, nothing ends up behind th
   await G.click('[data-dmore]'); await G.waitForTimeout(400); assert.deepEqual(await under(), []);
   const still = await box('#vdice'); await G.click('#cdockbtn'); await G.waitForTimeout(400); assert.deepEqual(await box('#vdice'), still);
   await G.click('.cdock-item'); await G.waitForSelector('.cwin:not(.cwin-list) textarea'); await G.waitForTimeout(400); assert.deepEqual(await box('#vdice'), still); /* (chats move nothing) */ await G.screenshot({ path: `${SHOTS}/play-room.png` });
-  await G.click('.cwin:not(.cwin-list) .cwin-x'); await G.click('[data-dmore]'); await G.click('.vtt-side [data-x]');
+  await G.click('.cwin:not(.cwin-list) [data-dock^=close]'); await G.click('[data-dmore]'); await G.click('.vtt-side [data-x]');
 });
 await step('the DM drags the lists, dice and creature card where they like; they open upward when low, and stay put', async () => {
   const box = sel => G.locator(sel).boundingBox(), near = (a, b, d = 6) => assert.ok(Math.abs(a - b) <= d, `${a} is not near ${b}`);
@@ -212,7 +212,7 @@ await step('a live update does not swallow a click or forget a chosen file in th
   const b = await G.locator('#tparty').boundingBox(); await G.mouse.move(b.x + 20, b.y + 10); await G.mouse.down();
   ok(await gm.sb.from('vtt_boards').update({ name: 'Harbor by night' }).eq('id', board.id)); await G.waitForSelector('#vtitle:has-text("Harbor by night")'); await G.waitForTimeout(500);
   await G.mouse.up(); await G.waitForSelector('[data-t]:has-text("Mara")');
-  await tab(G, 'models'); await G.waitForSelector('#mup'); await G.setInputFiles('#mup input[type=file]', { name: 'Pier.glb', mimeType: '', buffer: Buffer.from('x') });
+  await tab(G, 'models'); await G.waitForSelector('#mup', { state: 'attached' }); await G.setInputFiles('#mup input[type=file]', { name: 'Pier.glb', mimeType: '', buffer: Buffer.from('x') });
   ok(await gm.sb.from('vtt_boards').update({ name: 'Harbor' }).eq('id', board.id)); await G.waitForFunction(() => /^Harbor$/.test(document.querySelector('#vtitle').textContent.trim())); await G.waitForTimeout(600);
   assert.equal(await G.$eval('#mup input[type=file]', i => i.files.length), 1);
 });
@@ -254,5 +254,5 @@ await step('changes made while a player was offline show up when they are back',
   ok(await gm.sb.from('vtt_tokens').insert({ board_id: board.id, campaign_id: cid, label: 'Storm crow', kind: 'npc' }));
   await T.context().setOffline(false); await T.waitForSelector('.vtok[aria-label="Storm crow"]', { timeout: 60000, state: 'attached' });
 });
-await step('the folded chat button is small on phones', async () => { const b = await T.locator('.cwin-list').boundingBox(); assert.ok(b.width < 120, 'width ' + b.width); });
+await step('on a phone the chat is in the bar at the bottom', async () => { const b = await T.locator('#pbar [data-p=chat]').boundingBox(); assert.ok(b.width < 120, 'width ' + b.width); });
 assert.deepEqual(errors, []); await browser.close(); console.log('all ok');

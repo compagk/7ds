@@ -52,7 +52,7 @@ export function wireHere(root) {
 }
 function drawHere(b) {
   const all = others(), n = all.filter(p => statusOf(p.user_id) !== 'off').length;
-  b.hidden = !all.length; b.innerHTML = `<span class="ondot" data-s="${n ? 'on' : 'off'}" aria-hidden="true"></span>${n} of ${all.length} here`;
+  b.hidden = !all.length; b.innerHTML = `<span class="ondot" data-s="${n ? 'on' : 'off'}" aria-hidden="true"></span><span>${n} of ${all.length}<span class="lbl"> here</span></span>`;
 }
 
 // The dots already on the page change in place, so no chat is redrawn for it.

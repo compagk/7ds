@@ -66,7 +66,8 @@ const gm = await ctx('gm');
 let cid;
 await step('the DM (an administrator) installs the adventures and the handout images', async () => {
   await signUp(gm, 'Keeper'); await gm.waitForSelector('text=Create a campaign');
-  execFileSync('psql', [DB, '-qc', `insert into public.platform_admins (user_id) select id from auth.users where email = 'keeper-${run}@example.com' on conflict do nothing`]);
+  execFileSync('psql', [DB, '-qc', `delete from public.platform_admins; insert into public.platform_admins (user_id) select id from auth.users where email = 'keeper-${run}@example.com' on conflict do nothing`]);
+  // (an administrator left by an earlier run would lend their models to this campaign)
   await gm.goto(BASE + '/campaigns/#/admin'); await gm.waitForSelector('#bundles');
   const files = fs.readdirSync(process.env.LIB).filter(f => f.endsWith('.json')).map(f => `${process.env.LIB}/${f}`);
   await gm.setInputFiles('#bundles', files); await gm.click('#install');
@@ -327,9 +328,9 @@ await step('the DM rotates the board and fog, tokens and players turn with it', 
 });
 await step('the DM uploads a 3D model; players can only load it once it is in play', async () => {
   await tab(gm, 'models');
-  await gm.setInputFiles('#mup input[type=file]', { name: 'tower.glb', mimeType: 'application/octet-stream', buffer: glbBox(3) });
+  if (!await gm.$eval('#mupbox', d => d.open)) await gm.click('#mupbox > summary'); await gm.setInputFiles('#mup input[type=file]', { name: 'tower.glb', mimeType: 'application/octet-stream', buffer: glbBox(3) });
   await gm.fill('#mup input[name=name]', 'Tower'); await gm.click('#mup button');
-  await gm.waitForSelector('[data-mren]');
+  await gm.waitForSelector('[data-mren]', { state: 'attached' }); if (!await gm.isVisible('[data-mren]')) await gm.click('.vfolds .vfold:has([data-mren]) > summary');
   const path = psql(`select path from vtt_models where campaign_id = '${cid}'`);
   const sb = await asPlayer(mara);
   const check = async () => ({ rows: (await sb.from('vtt_models').select('id').eq('campaign_id', cid)).data.length, file: !(await sb.storage.from('files').createSignedUrl(path, 60)).error });

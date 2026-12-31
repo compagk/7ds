@@ -73,6 +73,11 @@ label.check{display:flex;align-items:center;gap:8px;margin:6px 0}
 #nav a{display:flex;align-items:center;gap:10px;padding:8px 10px;border-radius:8px;color:var(--ink);text-decoration:none;min-height:40px}
 #nav a:hover{background:var(--paper2)}
 #nav a.on{background:var(--sea);color:var(--onsea)}
+#nav summary{font:600 12px "Alegreya Sans",sans-serif;text-transform:uppercase;letter-spacing:.08em;color:var(--mute);margin:8px 0 0;padding:8px;border-radius:8px;cursor:pointer;list-style:none;display:flex;align-items:center;gap:6px}
+#nav summary::-webkit-details-marker{display:none}
+#nav summary::after{content:'▾';margin-left:auto}#nav .navg:not([open])>summary::after{content:'▸'}
+#nav summary:hover{background:var(--paper2)}
+.chswap{border:1px solid var(--line);white-space:nowrap}
 #nav a .ic{width:22px;text-align:center;flex:none}
 #nav a .badge{margin-left:auto}
 #nav .role{margin:4px 8px 0;font-size:13px;color:var(--mute)}
@@ -222,7 +227,7 @@ dialog h2{margin-bottom:10px}
 .compose .icons .btn{height:var(--ico);min-height:0;min-width:42px;padding:0 6px;display:flex;align-items:center;justify-content:center}
 /* One fixed size, as tall as the three icons beside it; longer messages scroll inside. */
 .compose textarea{flex:1;min-width:0;height:calc(3*var(--ico) + 8px);min-height:0;resize:none}
-@media(max-width:760px){.chat{grid-template-columns:1fr;grid-template-rows:auto minmax(0,1fr)}.chat.compact{grid-template-rows:minmax(0,1fr)}.chat .chans{display:flex;align-items:center;overflow-x:auto;border-right:0;border-bottom:1px solid var(--line);gap:4px;padding:6px}.chat .chans h4{display:none}.chat .chans a{flex:none}.chat .oncrew{flex:none}.chat .oncrew ul{display:flex;gap:12px}.chat .oncrew li{white-space:nowrap}}
+@media(max-width:760px){.chat .chans>*,.chat #dmlinks>*{flex:none}.chat{grid-template-columns:1fr;grid-template-rows:auto minmax(0,1fr)}.chat.compact{grid-template-rows:minmax(0,1fr)}.chat .chans{display:flex;align-items:center;overflow-x:auto;border-right:0;border-bottom:1px solid var(--line);gap:4px;padding:6px}.chat .chans h4{display:none}.chat .chans a{flex:none}.chat .oncrew{flex:none}.chat .oncrew ul{display:flex;gap:12px}.chat .oncrew li{white-space:nowrap}}
 /* dice */
 .rollcard{border:1px solid var(--line);border-left:4px solid var(--brass);border-radius:10px;padding:8px 12px;background:var(--paper2);margin:2px 0}
 .rollcard .total{font:700 26px Cinzel,serif;color:var(--red);float:right;margin-left:12px}
@@ -386,8 +391,8 @@ details.x>div{padding:0 12px 12px}
 .vtt.gm .vtt-map:has(.fcard:not([hidden]):not(.folded)) .vtt-scroll{padding-bottom:190px}
 /* when the bar is short of room its buttons keep only their pictures (each has a title) */
 .vtt.gm .vtt-stage{container-type:inline-size}
-@container (max-width:1330px){.vtt-bar .lbl{display:none}}
-@container (min-width:600px) and (max-width:900px){.vtt-bar .lbl2{display:none}.vtt-bar{gap:4px}.vtt-bar button{padding:4px 7px}}
+@container (max-width:1700px){.vtt-bar .lbl{display:none}}
+@container (min-width:600px) and (max-width:1200px){.vtt.gm #vlive .tag.ok,.vtt-bar .lbl2{display:none}.vtt-bar{gap:4px}.vtt-bar button{padding:4px 7px}}
 /* turn order along the top */
 .fstrip{display:flex;align-items:center;gap:8px;padding:6px 8px;border-bottom:1px solid var(--line);background:var(--paper2)}
 .fstrip[hidden],.fcard[hidden]{display:none}
@@ -448,7 +453,7 @@ body:has(.vtt.gm) #toasts{right:auto;bottom:auto;left:50%;top:190px;transform:tr
 .vfold>.vtt-list{margin:0 6px 6px}
 .vtt-stage{display:flex;flex-direction:column;overflow:hidden;position:relative}
 .vtt-view{position:absolute;inset:52px 12px 12px;z-index:5;display:flex;flex-direction:column;background:var(--paper);border:1px solid var(--gold);border-radius:12px;box-shadow:0 8px 30px rgba(0,0,0,.55);overflow:hidden}
-.vtt-vhead{display:flex;align-items:center;gap:8px;padding:8px 12px;border-bottom:1px solid var(--line);font-family:Cinzel,Georgia,serif}
+.vtt-vhead{display:flex;align-items:center;gap:8px;padding:8px var(--right,12px) 8px var(--left,12px);border-bottom:1px solid var(--line);font-family:Cinzel,Georgia,serif}
 .vtt-vbody{flex:1;overflow:auto;padding:10px;display:flex;flex-direction:column;align-items:center;gap:10px}
 .vcrop{position:relative;overflow:hidden;border-radius:8px;flex:none;touch-action:none}
 .vcrop .vrot{position:absolute;left:0;top:0}
@@ -981,3 +986,39 @@ body.filming{overflow:hidden}
 .ge-book{max-height:55vh;overflow-y:auto;border:1px solid var(--line);border-radius:10px;background:var(--paper);padding:6px 16px}
 .gr-edit{display:flex;flex-wrap:wrap;gap:6px;margin-top:12px}.gr-mine{border:1px dashed var(--brass);border-radius:10px;padding:8px 12px;margin-top:12px}.gr-mine h3{margin:0 0 4px;font-size:16px}.gr-mine .main{overflow-wrap:anywhere}.gr-mine .ge{min-height:30px;padding:2px 8px}.gr-h{display:flex;gap:8px;align-items:flex-start}.gr-h .ge,.gr-next h3 .ge,.gr-off h4 .ge{min-height:28px;padding:1px 7px;vertical-align:middle}
 @media(max-width:600px){.ge-rows>li:not(.muted){flex-direction:column}.ge-b{flex-direction:row}}
+
+/* The bar along the bottom of a phone (phonebar.js). --pb is the room it takes. */
+#pbar{display:none}
+@media(max-width:600px){
+  body.pbar{--pb:calc(56px + env(safe-area-inset-bottom))}
+  #pbar{position:fixed;left:0;right:0;bottom:0;z-index:56;display:grid;grid-auto-flow:column;grid-auto-columns:1fr;height:var(--pb);padding-bottom:env(safe-area-inset-bottom);background:var(--bar);border-top:2px solid var(--gold)}
+  #pbar a{position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;color:var(--onbar);text-decoration:none;font-size:12px;font-weight:600;opacity:.8}
+  #pbar .ic{font-size:20px;line-height:24px}
+  #pbar a.on{opacity:1;background:var(--bar2);box-shadow:inset 0 3px 0 var(--gold)}
+  #pbar a:focus-visible{outline:2px solid var(--gold);outline-offset:-3px}
+  #pbar .badge{position:absolute;top:3px;left:calc(50% + 6px)}
+  body.pbar main#main:not(.full){padding-bottom:calc(var(--pb) + 24px)}
+  body.pbar #nav{bottom:var(--pb)}
+  body.pbar .sheetframe{height:calc(100dvh - 60px - var(--pb))}
+  body.pbar main .chat:not(.compact){height:calc(100dvh - 60px - 30px - var(--pb));min-height:300px}
+  .chat:not(.compact) .pane .head .note{display:none}
+  body.pbar main#main:has(>div>.chat){padding-bottom:0}
+  /* chats: opened from the bar, above it; while the keyboard is up they stand on the keyboard */
+  body.pbar .cwin-list.min{display:none}
+  body.pbar .cdock-row{bottom:max(var(--pb),var(--kb,0px))}
+  body.pbar .cwin{height:calc(100dvh - var(--pb) - 70px);max-height:calc(var(--vvh,100dvh) - 8px);padding-bottom:0}
+  body.pbar .cpops{bottom:calc(var(--pb) + 8px)}
+  body.pbar #toasts{bottom:calc(var(--pb) + 12px)}
+  /* the player's table: the map fills the screen, the tools open over its lower part */
+  body.pbar .vtt.player{padding:0;gap:0}
+  body.pbar .vtt.player .vtt-stage{height:calc(100dvh - 60px - var(--pb));border:0;border-radius:0}
+  body.pbar.vtt-app .vtt.player .vtt-stage{height:calc(100dvh - var(--pb))}
+  body.pbar .vtt.player .vtt-chat{position:fixed;left:0;right:0;bottom:var(--pb);z-index:20;height:min(64dvh,560px);margin:0;border-radius:14px 14px 0 0;border-width:1px 0 0;box-shadow:0 -8px 30px #0007;animation:sheetup .2s}
+  body.pbar .vtt.player:not([data-open]) .vtt-chat{display:none}
+  body.pbar .vtt.player[data-open=sheet] .vtt-chat{height:calc(100dvh - var(--pb) - 116px)}
+  .vtt.player .tool-pane{padding-bottom:14px}
+  .vtt.player #vlive .tag.ok,.vtt.player #vleave,.vtt.player .vtt-bar .lbl{display:none}
+  .vtt.player .vtt-bar{gap:5px;padding:5px 6px}
+  .vtt.player .vtt-bar :is(button,.btn){min-width:40px;min-height:40px;padding:4px 8px}
+  .vtt.player #vtitle{flex:0 1 auto;min-width:56px;overflow:hidden;text-overflow:ellipsis}
+}

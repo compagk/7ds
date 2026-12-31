@@ -45,8 +45,9 @@ export async function chatPage(m, channelId, { compact = false, onChannel } = {}
   const chans = S.channels;
   const ch = chans.find(c => c.id === channelId) || chans[0];
   if (!ch) { m.innerHTML = '<div class="empty">No channels.</div>'; return; }
+  const dms = Object.values(S.unread.dms || {}).reduce((a, b) => a + b, 0);
   m.innerHTML = `<div class="chat ${compact ? 'compact' : ''}" data-chview="${ch.id}">
-   ${compact ? '' : `<div class="chans" role="navigation" aria-label="Channels"><h4>Channels</h4>${chans.map(c => `<a href="${route('chat', c.id)}" class="${c.id === ch.id ? 'on' : ''}" data-ch="${c.id}"># ${esc(c.name)}${S.unread.channels?.[c.id] && c.id !== ch.id ? `<span class="badge">${S.unread.channels[c.id]}</span>` : ''}</a>`).join('')}
+   ${compact ? '' : `<div class="chans" role="navigation" aria-label="Channels"><a class="chswap" href="${route('messages')}">✉️ Private messages${dms ? `<span class="badge">${dms}</span>` : ''}</a><h4>Channels</h4>${chans.map(c => `<a href="${route('chat', c.id)}" class="${c.id === ch.id ? 'on' : ''}" data-ch="${c.id}"># ${esc(c.name)}${S.unread.channels?.[c.id] && c.id !== ch.id ? `<span class="badge">${S.unread.channels[c.id]}</span>` : ''}</a>`).join('')}
      ${isGM() ? `<button class="small ghost" id="newch" style="margin-top:8px">+ Add channel</button>` : ''}${crewList()}</div>`}
    <div class="pane"><div class="head">${compact ? `<select id="chsel" aria-label="Channel" style="width:auto">${chans.map(c => `<option value="${c.id}" ${c.id === ch.id ? 'selected' : ''}># ${esc(c.name)}</option>`).join('')}</select>` : `<h3># ${esc(ch.name)}</h3>`}<span class="note">${esc(ch.topic)}</span><span class="spacer"></span>${compact ? '' : findBtn}${nickBtn()}${isGM() && !compact ? '<button class="small" id="erase" title="Erase messages for everyone">🧹 Erase</button>' : ''}<button class="small" id="pins">📌 Pinned</button></div>
     <div class="msgs" id="msgs" aria-live="polite"><div class="loading"></div></div>
@@ -369,10 +370,10 @@ export async function dmPage(m, threadId, { compact = false, onThread } = {}) {
   const threads = await dmThreads(true);
   const sub = t => t.sub ? ` <small class="nick">${esc(t.sub)}</small>` : '';
   const links = list => list.map(t => `<a href="${route('messages', t.id)}" class="${t.id === threadId ? 'on' : ''}"><span>${dot(t.who)}${esc(t.label)}${sub(t)}</span>${S.unread.dms?.[t.id] && t.id !== threadId ? `<span class="badge">${S.unread.dms[t.id]}</span>` : ''}</a>`).join('') || '<p class="note" style="padding:0 8px">No conversations yet.</p>';
-  const th = threads.find(t => t.id === threadId);
+  const th = threads.find(t => t.id === threadId), chans = Object.values(S.unread.channels || {}).reduce((a, b) => a + b, 0);
   m.innerHTML = compact ? `<div class="chat compact" ${th ? `data-dmview="${th.id}"` : ''}><div class="pane"><div class="head"><select id="dmsel" aria-label="Conversation" style="width:auto;max-width:70%"><option value="">${threads.length ? 'Pick a conversation…' : 'No conversations yet'}</option>${threads.map(t => `<option value="${t.id}" ${t.id === threadId ? 'selected' : ''}>${esc(t.label + (t.sub ? ` · ${t.sub}` : ''))}${S.unread.dms?.[t.id] && t.id !== threadId ? ` (${S.unread.dms[t.id]} new)` : ''}</option>`).join('')}</select><span class="spacer"></span><button class="small" id="newdm" title="New private message">✉️ New</button></div>
       ${th ? `<div class="msgs" id="msgs"><div class="loading"></div></div>${typingLine('dm:' + th.id)}${composer('Private message…')}` : '<div class="empty" style="margin:16px">Pick a conversation above, or start a new one. Only the people in a conversation can read it.</div>'}</div></div>`
-    : `<div class="chat" ${th ? `data-dmview="${th.id}"` : ''}><div class="chans" role="navigation" aria-label="Conversations"><h4>Private conversations</h4>
+    : `<div class="chat" ${th ? `data-dmview="${th.id}"` : ''}><div class="chans" role="navigation" aria-label="Conversations"><a class="chswap" href="${route('chat')}"># Channels${chans ? `<span class="badge">${chans}</span>` : ''}</a><h4>Private conversations</h4>
     <button class="small primary" id="newdm" style="margin:0 4px 8px">✉️ New message</button>
     ${findBtn}${nickBtn()}
     <div id="dmlinks" style="display:contents">${links(threads)}</div>${crewList()}</div>

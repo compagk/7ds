@@ -76,7 +76,13 @@ export function makeRoom(m, { docked, changed }) {
     for (const el of all) if (!el.hidden) place(el, W, H, floor);
 
     // a handout over the map
-    if (!view.hidden) put(view, { bottom: px(H - floor) });
+    if (view.hidden) return;
+    put(view, { bottom: px(H - floor) });
+    // Its title and buttons keep clear of the windows that lie over its left and right end.
+    const V = view.getBoundingClientRect(), mid = V.left + V.width / 2, clear = { left: 0, right: 0 };
+    for (const el of all) { const r = el.getBoundingClientRect(); if (!r.width || r.top > V.top + 50 || r.bottom < V.top) continue; if (r.right < mid) clear.left = Math.max(clear.left, r.right - V.left); else if (r.left > mid) clear.right = Math.max(clear.right, V.right - r.left); }
+    if (V.width - clear.left - clear.right < 420) clear.left = 0; // (narrow: the buttons matter more than the title)
+    for (const k of ['left', 'right']) { const v = px(12 + clear[k]); if (view.style.getPropertyValue('--' + k) !== v) view.style.setProperty('--' + k, v); }
   }
   let raf = 0; const soon = () => { cancelAnimationFrame(raf); raf = requestAnimationFrame(arrange); };
   const sizes = new ResizeObserver(soon); for (const el of [map, dice, card]) sizes.observe(el);

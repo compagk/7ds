@@ -103,7 +103,7 @@ await step('the message box keeps one size', async () => {
     console.log(JSON.stringify({ before, icon: icons[0][2] }));
     await ta.fill('Ahoy, all hands on deck'); 
   }
-  await at(w, 'home'); await w.click('#cdockbtn'); await w.locator('.cdock-dm .cdock-item').first().click(); await w.waitForSelector('.cwin .msg'); await w.waitForSelector('.cpop', { state: 'detached', timeout: 9000 });
+  await at(w, 'home'); await w.click('#pbar [data-p=chat]'); await w.locator('.cdock-dm .cdock-item').first().click(); await w.waitForSelector('.cwin .msg'); await w.waitForSelector('.cpop', { state: 'detached', timeout: 9000 });
   await g.screenshot({ path: `${SHOTS}/chat-box.png` }); await w.screenshot({ path: `${SHOTS}/chat-phone.png` });
   await win(g, dm).locator('#emobtn').click(); await g.waitForSelector('.cpick-emoji'); 
   const inside = async () => { const pick = await g.locator('.cpick-emoji').boundingBox(), body = await win(g, dm).locator('.cwin-body').boundingBox(); assert.ok(pick.y >= body.y, 'the emoji window is cut off'); };
